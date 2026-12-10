@@ -1,0 +1,12 @@
+[package]
+name = "nm-keyring"
+description = "Nevermore secrets in the OS keyring: database key, signer connections, wallet."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+keyring = "4.2"
+thiserror.workspace = true
+zeroize = { version = "1", features = ["derive"] }
+getrandom = "0.3"

@@ -1,0 +1,154 @@
+use super::*;
+use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Tag};
+
+// Throwaway keys generated per test; never a real identity.
+fn note(keys: &Keys, kind: u16, content: &str, at: u64, tags: Vec<Tag>) -> Event {
+    EventBuilder::new(Kind::from(kind), content)
+        .tags(tags)
+        .custom_created_at(Timestamp::from_secs(at))
+        .finalize(keys)
+        .unwrap()
+}
+
+fn store() -> Store {
+    Store::open_in_memory(&[7u8; 32]).unwrap()
+}
+
+const T: u64 = 1_765_000_000;
+
+#[tokio::test]
+async fn saves_queries_and_rejects_duplicates() {
+    let s = store();
+    let k = Keys::generate();
+    let a = note(&k, 1, "first", T, vec![]);
+    let b = note(&k, 1, "second", T + 10, vec![]);
+    assert!(s.save_event(&a).await.unwrap().is_success());
+    assert!(s.save_event(&b).await.unwrap().is_success());
+    assert_eq!(s.save_event(&a).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Duplicate));
+
+    let found = query::run(&s.conn.lock().unwrap(), &Filter::new().kind(Kind::TextNote)).unwrap();
+    assert_eq!(found.iter().map(|e| e.content.as_str()).collect::<Vec<_>>(), ["second", "first"], "newest first");
+
+    let limited = query::run(&s.conn.lock().unwrap(), &Filter::new().kind(Kind::TextNote).limit(1)).unwrap();
+    assert_eq!(limited.len(), 1);
+    assert_eq!(s.event_by_id(&a.id).await.unwrap().unwrap().content, "first");
+}
+
+#[tokio::test]
+async fn filters_by_author_and_tag_and_time() {
+    let s = store();
+    let (k1, k2) = (Keys::generate(), Keys::generate());
+    let tagged = note(&k1, 1, "about nostr", T, vec![Tag::hashtag("nostr")]);
+    let other = note(&k2, 1, "about bitcoin", T + 5, vec![Tag::hashtag("bitcoin")]);
+    s.save_event(&tagged).await.unwrap();
+    s.save_event(&other).await.unwrap();
+
+    let by_author = s.query(Filter::new().author(k2.public_key())).await.unwrap();
+    assert_eq!(by_author.len(), 1);
+    let by_tag = s.query(Filter::new().hashtag("nostr")).await.unwrap();
+    assert_eq!(by_tag.iter().next().unwrap().id, tagged.id);
+    let since = s.query(Filter::new().since(Timestamp::from_secs(T + 1))).await.unwrap();
+    assert_eq!(since.iter().next().unwrap().id, other.id);
+}
+
+#[tokio::test]
+async fn replaceable_keeps_only_newest() {
+    let s = store();
+    let k = Keys::generate();
+    let old = note(&k, 0, "{\"name\":\"old\"}", T, vec![]);
+    let new = note(&k, 0, "{\"name\":\"new\"}", T + 60, vec![]);
+    s.save_event(&old).await.unwrap();
+    s.save_event(&new).await.unwrap();
+    // The superseded version arriving again, or an even older one, is refused.
+    assert_eq!(s.save_event(&old).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Replaced));
+    let older = note(&k, 0, "{\"name\":\"older\"}", T - 60, vec![]);
+    assert_eq!(s.save_event(&older).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Replaced));
+
+    let profiles = s.query(Filter::new().author(k.public_key()).kind(Kind::Metadata)).await.unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles.iter().next().unwrap().id, new.id);
+}
+
+#[tokio::test]
+async fn addressable_is_keyed_by_d_tag() {
+    let s = store();
+    let k = Keys::generate();
+    let a1 = note(&k, 30023, "draft", T, vec![Tag::identifier("post-a")]);
+    let a2 = note(&k, 30023, "final", T + 10, vec![Tag::identifier("post-a")]);
+    let b = note(&k, 30023, "other", T + 5, vec![Tag::identifier("post-b")]);
+    for e in [&a1, &a2, &b] {
+        s.save_event(e).await.unwrap();
+    }
+    let all = s.query(Filter::new().kind(Kind::from(30023u16))).await.unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().any(|e| e.content == "final"));
+    assert!(!all.iter().any(|e| e.content == "draft"));
+}
+
+#[tokio::test]
+async fn deletion_only_by_author_and_is_permanent() {
+    let s = store();
+    let (alice, mallory) = (Keys::generate(), Keys::generate());
+    let post = note(&alice, 1, "oops", T, vec![]);
+    s.save_event(&post).await.unwrap();
+
+    // Someone else can't delete Alice's note.
+    let forged = note(&mallory, 5, "", T + 1, vec![Tag::event(post.id)]);
+    assert_eq!(s.save_event(&forged).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::InvalidDelete));
+    assert!(s.event_by_id(&post.id).await.unwrap().is_some());
+
+    let delete = note(&alice, 5, "", T + 2, vec![Tag::event(post.id)]);
+    assert!(s.save_event(&delete).await.unwrap().is_success());
+    assert!(s.event_by_id(&post.id).await.unwrap().is_none());
+    assert_eq!(s.check_id(&post.id).await.unwrap(), DatabaseEventStatus::Deleted);
+    // A relay sending it again doesn't bring it back.
+    assert_eq!(s.save_event(&post).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Deleted));
+}
+
+#[tokio::test]
+async fn deleting_an_address_blocks_older_versions() {
+    let s = store();
+    let k = Keys::generate();
+    let article = note(&k, 30023, "text", T, vec![Tag::identifier("a")]);
+    s.save_event(&article).await.unwrap();
+    let coord = Coordinate::new(Kind::from(30023u16), k.public_key()).identifier("a");
+    let delete = note(&k, 5, "", T + 5, vec![Tag::coordinate(coord, None)]);
+    assert!(s.save_event(&delete).await.unwrap().is_success());
+    assert!(s.query(Filter::new().kind(Kind::from(30023u16))).await.unwrap().is_empty());
+    // A version from before the deletion is refused; a newer one is allowed.
+    let stale = note(&k, 30023, "stale", T + 1, vec![Tag::identifier("a")]);
+    assert_eq!(s.save_event(&stale).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Deleted));
+    let fresh = note(&k, 30023, "fresh", T + 10, vec![Tag::identifier("a")]);
+    assert!(s.save_event(&fresh).await.unwrap().is_success());
+}
+
+#[tokio::test]
+async fn ephemeral_and_expired_are_not_stored() {
+    let s = store();
+    let k = Keys::generate();
+    let eph = note(&k, 20001, "", T, vec![]);
+    assert_eq!(s.save_event(&eph).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Ephemeral));
+    let expired = note(&k, 1, "gone", T, vec![Tag::expiration(Timestamp::from_secs(T + 1))]);
+    assert_eq!(s.save_event(&expired).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Expired));
+}
+
+#[test]
+fn file_is_encrypted_and_needs_the_key() {
+    let dir = std::env::temp_dir().join(format!("nm-store-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("events.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let s = Store::open(&path, &[42u8; 32]).unwrap();
+        let k = Keys::generate();
+        let e = note(&k, 1, "a secret note body", T, vec![]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(s.save_event(&e)).unwrap();
+    }
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(!bytes.starts_with(b"SQLite format 3"), "header must not be plaintext");
+    assert!(!bytes.windows(18).any(|w| w == b"a secret note body"), "content must not be plaintext");
+    assert!(matches!(Store::open(&path, &[1u8; 32]), Err(OpenError::WrongKeyOrCorrupt)));
+    assert!(Store::open(&path, &[42u8; 32]).is_ok());
+    std::fs::remove_dir_all(&dir).ok();
+}

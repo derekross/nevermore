@@ -1,0 +1,53 @@
+//! Schema migrations, applied in order and tracked with `PRAGMA user_version`.
+
+use rusqlite::Connection;
+
+const MIGRATIONS: &[&str] = &[
+    // 1: events, single-letter tag index, deletion records.
+    "CREATE TABLE events (
+         id          BLOB PRIMARY KEY,
+         pubkey      BLOB NOT NULL,
+         kind        INTEGER NOT NULL,
+         created_at  INTEGER NOT NULL,
+         d_tag       TEXT,
+         expires_at  INTEGER,
+         json        TEXT NOT NULL
+     ) WITHOUT ROWID;
+     CREATE INDEX events_created ON events (created_at DESC);
+     CREATE INDEX events_kind_created ON events (kind, created_at DESC);
+     CREATE INDEX events_author_kind ON events (pubkey, kind, created_at DESC);
+     CREATE INDEX events_address ON events (kind, pubkey, d_tag);
+     CREATE INDEX events_expires ON events (expires_at) WHERE expires_at IS NOT NULL;
+
+     CREATE TABLE tags (
+         event_id  BLOB NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+         name      TEXT NOT NULL,
+         value     TEXT NOT NULL
+     );
+     CREATE INDEX tags_lookup ON tags (name, value);
+     CREATE INDEX tags_event ON tags (event_id);
+
+     CREATE TABLE deleted_ids (
+         id      BLOB PRIMARY KEY,
+         pubkey  BLOB NOT NULL
+     ) WITHOUT ROWID;
+
+     CREATE TABLE deleted_coords (
+         kind        INTEGER NOT NULL,
+         pubkey      BLOB NOT NULL,
+         d_tag       TEXT NOT NULL,
+         deleted_at  INTEGER NOT NULL,
+         PRIMARY KEY (kind, pubkey, d_tag)
+     ) WITHOUT ROWID;",
+];
+
+pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let current: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1))?;
+        tx.commit()?;
+    }
+    Ok(())
+}

@@ -1,0 +1,5 @@
+/target
+*.png
+!crates/*/assets/**/*.png
+.env
+.qmlls.ini

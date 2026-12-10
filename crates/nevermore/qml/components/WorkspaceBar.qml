@@ -1,0 +1,75 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import app.nevermore
+
+// Waybar-style top bar for the Omarchy skin: decks as numbered workspaces.
+Rectangle {
+    id: bar
+    property var decks: []
+    property int currentDeck: 0
+    property string status: ""
+    signal deckSelected(int index)
+    signal paletteRequested()
+
+    implicitHeight: 40
+    color: Skin.bg
+
+    Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Skin.line }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        spacing: 16
+
+        Text { text: "nevermore"; color: Skin.accent; font.family: Skin.monoFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+
+        Row {
+            spacing: 4
+            Repeater {
+                model: bar.decks
+                AbstractButton {
+                    id: tab
+                    required property int index
+                    required property var modelData
+                    implicitHeight: 28
+                    implicitWidth: tabLabel.implicitWidth + 20
+                    focusPolicy: Qt.TabFocus
+                    Accessible.name: "Deck " + (index + 1) + ", " + modelData
+                    onClicked: bar.deckSelected(index)
+                    background: Rectangle {
+                        color: tab.index === bar.currentDeck ? Skin.accent : Skin.surfaceRaised
+                        border.width: tab.visualFocus ? 2 : 0
+                        border.color: Skin.link
+                    }
+                    contentItem: Text {
+                        id: tabLabel
+                        text: (tab.index + 1) + " " + tab.modelData
+                        color: tab.index === bar.currentDeck ? Skin.onAccent : Skin.textMuted
+                        font.family: Skin.monoFont
+                        font.pixelSize: 12
+                        font.weight: tab.index === bar.currentDeck ? Font.DemiBold : Font.Normal
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+        }
+
+        Item { Layout.fillWidth: true }
+
+        Text { text: bar.status; color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
+
+        AbstractButton {
+            id: paletteBtn
+            implicitHeight: 28
+            implicitWidth: pLabel.implicitWidth + 20
+            Accessible.name: "Open command palette"
+            onClicked: bar.paletteRequested()
+            background: Rectangle { color: "transparent"; border.width: paletteBtn.visualFocus ? 2 : 1; border.color: paletteBtn.visualFocus ? Skin.link : Skin.line }
+            contentItem: Text { id: pLabel; text: "ctrl+k"; color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        }
+    }
+}

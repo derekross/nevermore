@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.90"
+
+[workspace.dependencies]
+cxx = "1.0"
+cxx-qt = "=0.10.0"
+cxx-qt-lib = { version = "=0.10.0", features = ["full"] }
+cxx-qt-build = "=0.10.0"
+qt-build-utils = "=0.10.0"
+nostr = { version = "0.45", default-features = false, features = ["std"] }
+nostr-database = "0.45"
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+thiserror = "2"
+notify = "9"
+toml = "1"
+serde = { version = "1", features = ["derive"] }
+dirs = "7"

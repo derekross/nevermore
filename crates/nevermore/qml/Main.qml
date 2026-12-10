@@ -1,0 +1,129 @@
+import QtQuick
+import QtQuick.Window
+import QtQuick.Layouts
+import app.nevermore
+
+Window {
+    id: root
+    width: 1440
+    height: 900
+    minimumWidth: 720
+    minimumHeight: 480
+    visible: true
+    title: "Nevermore"
+    color: Skin.bg
+
+    property int activeColumn: 0
+    readonly property var columns: [
+        { title: "Following", subtitle: "Notes from people you follow", set: "following" },
+        { title: "Notifications", subtitle: "Replies, zaps and follows", set: "notifications" },
+        { title: "Articles", subtitle: "Long-form from your lists", set: "articles" }
+    ]
+
+    Rectangle { anchors.fill: parent; color: Skin.bg }
+
+    // Neon glow fields behind the glass panels.
+    Item {
+        anchors.fill: parent
+        visible: Skin.glow
+        GlowField { x: -380; y: -440; size: 1200; color: Qt.rgba(0.56, 0.27, 1, 0.42) }
+        GlowField { x: parent.width - 700; y: parent.height - 640; size: 1300; color: Qt.rgba(0.27, 0.1, 0.6, 0.55) }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Skin.chrome === "floatingRail" ? 16 : 0
+        spacing: 0
+
+        WorkspaceBar {
+            Layout.fillWidth: true
+            visible: Skin.chrome === "workspaceBar"
+            decks: ["home", "build", "live", "read"]
+            status: OmarchyTheme.themeName.length > 0 ? "theme: " + OmarchyTheme.themeName : ""
+            onPaletteRequested: palette.open()
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: Skin.chrome === "workspaceBar" ? Skin.gap : 0
+            spacing: Skin.gap
+
+            Rail {
+                Layout.fillHeight: true
+                visible: Skin.chrome !== "workspaceBar"
+                onNavigate: (target) => { if (target === "assistant") palette.open() }
+            }
+
+            ListView {
+                id: deck
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                orientation: ListView.Horizontal
+                spacing: Skin.gap
+                clip: true
+                model: root.columns
+                boundsBehavior: Flickable.StopAtBounds
+                currentIndex: root.activeColumn
+                highlightFollowsCurrentItem: true
+                highlightMoveDuration: 150
+                delegate: DeckColumn {
+                    id: col
+                    required property int index
+                    required property var modelData
+                    width: 380
+                    height: ListView.view.height
+                    title: modelData.title
+                    subtitle: modelData.subtitle
+                    active: index === root.activeColumn
+                    model: FeedModel { Component.onCompleted: loadDemo(col.modelData.set) }
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 28
+            visible: Skin.chrome === "workspaceBar"
+            color: Skin.bg
+            Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top } height: 1; color: Skin.line }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 14
+                text: "j/k move    h/l column    ctrl+k assistant    ctrl+shift+s skin"
+                color: Skin.textMuted
+                font.family: Skin.monoFont
+                font.pixelSize: 11
+            }
+        }
+    }
+
+    CommandPalette { id: palette }
+
+    // Developer flags: --skin=<name> forces a skin for this run (not saved);
+    // --screenshot=<path> saves the window after the first columns load, then quits.
+    function arg(name) {
+        const prefix = "--" + name + "="
+        const a = Qt.application.arguments.find(x => x.startsWith(prefix))
+        return a ? a.substring(prefix.length) : ""
+    }
+    Component.onCompleted: {
+        const forced = arg("skin")
+        if (forced.length > 0) Skin.name = forced
+        if (arg("screenshot").length > 0) shotTimer.start()
+    }
+    Timer {
+        id: shotTimer
+        interval: 1500
+        onTriggered: root.contentItem.grabToImage(r => { r.saveToFile(root.arg("screenshot")); Qt.quit() })
+    }
+
+    // Vim-style navigation across the deck.
+    function columnAt(i) { return deck.itemAtIndex(i) }
+    Shortcut { sequence: "l"; enabled: !palette.visible; onActivated: root.activeColumn = Math.min(root.activeColumn + 1, root.columns.length - 1) }
+    Shortcut { sequence: "h"; enabled: !palette.visible; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
+    Shortcut { sequence: "j"; enabled: !palette.visible; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
+    Shortcut { sequence: "k"; enabled: !palette.visible; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
+    Shortcut { sequence: "Ctrl+K"; onActivated: palette.visible ? palette.close() : palette.open() }
+    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: Skin.cycle() }
+}

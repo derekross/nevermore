@@ -1,0 +1,17 @@
+[package]
+name = "nm-signer"
+description = "Nevermore signing: NIP-46 remote signers only (Opal, nsec.app, Amber…). Never holds a user's secret key."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nostr = { workspace = true, features = ["std", "nip44", "nip46", "os-rng"] }
+nostr-connect = "=0.45.4"
+nm-keyring = { path = "../nm-keyring" }
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

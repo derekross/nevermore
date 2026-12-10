@@ -1,0 +1,52 @@
+use cxx_qt_build::{CxxQtBuilder, QResource, QResources, QmlFile, QmlModule};
+use qt_build_utils::QResourceFile;
+
+const QML: &[&str] = &[
+    "qml/Main.qml",
+    "qml/components/CommandPalette.qml",
+    "qml/components/DeckColumn.qml",
+    "qml/components/GlowField.qml",
+    "qml/components/Icon.qml",
+    "qml/components/IconButton.qml",
+    "qml/components/NoteCard.qml",
+    "qml/components/Rail.qml",
+    "qml/components/RavenMark.qml",
+    "qml/components/WorkspaceBar.qml",
+];
+
+const SINGLETONS: &[&str] = &["qml/Skin.qml", "qml/components/Icons.qml"];
+
+const FONTS: &[&str] = &[
+    "IMFellDWPica-Regular.ttf",
+    "IMFellDWPica-Italic.ttf",
+    "Spectral-Regular.ttf",
+    "Spectral-Italic.ttf",
+    "Spectral-Medium.ttf",
+    "Spectral-SemiBold.ttf",
+    "Unbounded-Variable.ttf",
+    "Manrope-Variable.ttf",
+    "IBMPlexSans-Variable.ttf",
+];
+
+fn main() {
+    let mut module = QmlModule::new("app.nevermore").depend("QtQuick");
+    for f in QML {
+        module = module.qml_file(*f);
+    }
+    for f in SINGLETONS {
+        module = module.qml_file(QmlFile::from(*f).singleton(true));
+    }
+
+    let fonts = QResource::new().prefix("/nevermore").files(
+        FONTS
+            .iter()
+            .map(|f| QResourceFile::new(format!("assets/fonts/{f}")).alias(format!("fonts/{f}"))),
+    );
+
+    CxxQtBuilder::new_qml_module(module)
+        .qt_module("Quick")
+        .qt_module("QuickControls2")
+        .files(["src/feed_model.rs", "src/omarchy_theme.rs"])
+        .qrc_resources(QResources::new().resource(fonts))
+        .build();
+}

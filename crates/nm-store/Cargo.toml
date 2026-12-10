@@ -1,0 +1,17 @@
+[package]
+name = "nm-store"
+description = "Nevermore's encrypted local event store (SQLCipher)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nostr.workspace = true
+nostr-database.workspace = true
+rusqlite.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true }
+nostr = { workspace = true, features = ["std", "os-rng"] }

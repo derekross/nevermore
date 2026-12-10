@@ -1,0 +1,99 @@
+//! End-to-end NIP-46 login and signing against a local relay.
+//!
+//! Needs `nak` on PATH (it runs `nak serve` on a spare port), so it's ignored
+//! by default: `cargo test -p nm-signer -- --ignored`.
+//! The remote signer is rust-nostr's NIP-46 signer with throwaway keys,
+//! standing in for Opal. Nothing leaves this machine.
+
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use nm_keyring::Keyring;
+use nm_signer::{connect_bunker, restore, SignerError};
+use nostr::prelude::*;
+use nostr_connect::prelude::{NostrConnectKeys, NostrConnectRemoteSigner, NostrConnectRequest, NostrConnectSignerActions};
+
+struct Relay(Child);
+impl Drop for Relay {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+fn start_relay(port: u16) -> Relay {
+    let child = Command::new("nak")
+        .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("nak must be installed for this test");
+    // Wait until it accepts connections (up to 5 s).
+    for _ in 0..50 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Relay(child)
+}
+
+struct ApproveAll;
+impl NostrConnectSignerActions for ApproveAll {
+    fn approve(&self, _pk: &PublicKey, _req: &NostrConnectRequest) -> bool {
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn bunker_login_sign_encrypt_and_restore() {
+    let _ = tracing_subscriber::fmt().with_env_filter(std::env::var("RUST_LOG").unwrap_or_default()).with_test_writer().try_init();
+    let port = 10_000 + (std::process::id() % 20_000) as u16;
+    let _relay = start_relay(port);
+    let url = format!("ws://127.0.0.1:{port}");
+
+    // Stand-in for Opal: a NIP-46 signer holding a throwaway user key.
+    let user = Keys::generate();
+    let signer_keys = NostrConnectKeys::new(Keys::generate(), user.clone());
+    // No one-time secret: rust-nostr's signer would demand it again on every
+    // reconnect, while Opal acknowledges a known app by its transport key
+    // (opal-signer/src/server.rs, `connect`). This mirrors Opal.
+    let remote = NostrConnectRemoteSigner::new(signer_keys, [url.as_str()], None, None).unwrap();
+    let link = remote.bunker_uri().to_string();
+    tokio::spawn(async move {
+        if let Err(e) = remote.serve(ApproveAll).await {
+            eprintln!("remote signer stopped: {e}");
+        }
+    });
+    // The stand-in subscribes with `since: now`; give it time before we send.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    let keyring = Keyring::in_memory();
+    let signer = connect_bunker(&link, &keyring, Duration::from_secs(20)).await.unwrap();
+    assert_eq!(signer.account(), user.public_key());
+
+    // Signing returns exactly the requested event.
+    let unsigned = EventBuilder::new(Kind::TextNote, "hello from nevermore")
+        .finalize_unsigned(signer.account());
+    let event = signer.sign(unsigned).await.unwrap();
+    assert_eq!(event.content, "hello from nevermore");
+    assert!(event.verify().is_ok());
+
+    // NIP-44 round trip through the signer.
+    let other = Keys::generate();
+    let ciphertext = signer.nip44_encrypt(&other.public_key(), "secret bookmark").await.unwrap();
+    let back = nip44::decrypt(other.secret_key(), &user.public_key(), &ciphertext).unwrap();
+    assert_eq!(back, "secret bookmark");
+
+    // An event for another account is refused before it reaches the signer.
+    let wrong = EventBuilder::new(Kind::TextNote, "x").finalize_unsigned(other.public_key());
+    assert!(matches!(signer.sign(wrong).await, Err(SignerError::Tampered(_))));
+
+    // The saved connection reconnects without the one-time secret.
+    let again = restore(&user.public_key(), &keyring, Duration::from_secs(20)).await.unwrap().unwrap();
+    let e2 = again
+        .sign(EventBuilder::new(Kind::TextNote, "after restart").finalize_unsigned(user.public_key()))
+        .await
+        .unwrap();
+    assert!(e2.verify().is_ok());
+}
