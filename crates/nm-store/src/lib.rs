@@ -96,6 +96,65 @@ impl Store {
     }
 }
 
+/// One entry in the signature audit log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditEntry {
+    pub at: u64,
+    pub account: [u8; 32],
+    pub kind: u16,
+    pub event_id: Option<[u8; 32]>,
+    /// "signed", "declined", "failed", "cancelled".
+    pub outcome: String,
+    pub summary: String,
+}
+
+impl Store {
+    /// Record a signature request and how it ended.
+    pub async fn record_signature(&self, entry: AuditEntry) -> Result<(), DatabaseError> {
+        self.blocking(move |c| {
+            c.execute(
+                "INSERT INTO audit_log (at, account, kind, event_id, outcome, summary) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    entry.at as i64,
+                    entry.account.to_vec(),
+                    entry.kind as i64,
+                    entry.event_id.map(|i| i.to_vec()),
+                    entry.outcome,
+                    entry.summary
+                ],
+            )
+            .map(|_| ())
+            .map_err(storage)
+        })
+        .await
+    }
+
+    /// Newest audit entries first.
+    pub async fn audit_log(&self, limit: usize) -> Result<Vec<AuditEntry>, DatabaseError> {
+        self.blocking(move |c| {
+            let mut stmt = c
+                .prepare("SELECT at, account, kind, event_id, outcome, summary FROM audit_log ORDER BY at DESC, rowid DESC LIMIT ?1")
+                .map_err(storage)?;
+            let rows = stmt
+                .query_map([limit as i64], |r| {
+                    let account: Vec<u8> = r.get(1)?;
+                    let id: Option<Vec<u8>> = r.get(3)?;
+                    Ok(AuditEntry {
+                        at: r.get::<_, i64>(0)? as u64,
+                        account: account.try_into().unwrap_or([0; 32]),
+                        kind: r.get::<_, i64>(2)? as u16,
+                        event_id: id.and_then(|v| v.try_into().ok()),
+                        outcome: r.get(4)?,
+                        summary: r.get(5)?,
+                    })
+                })
+                .map_err(storage)?;
+            rows.collect::<Result<_, _>>().map_err(storage)
+        })
+        .await
+    }
+}
+
 fn storage(e: rusqlite::Error) -> DatabaseError {
     DatabaseError::storage(e)
 }

@@ -1,0 +1,67 @@
+//! Posting preferences, saved as `prefs.json` in the data directory.
+//! (M3 syncs these between machines via NIP-78.)
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::CoreError;
+
+const FILE: &str = "prefs.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    /// Add `["client", "Nevermore"]` to public posts.
+    pub client_tag: bool,
+    /// Proof of work for my posts, in leading zero bits. 0 = off.
+    pub pow_bits: u8,
+    /// Which kinds get proof of work by default (notes and comments).
+    pub pow_kinds: Vec<u16>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { client_tag: true, pow_bits: 0, pow_kinds: vec![1, 1111] }
+    }
+}
+
+impl Prefs {
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read_to_string(dir.join(FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), CoreError> {
+        let path = dir.join(FILE);
+        let tmp = dir.join(format!("{FILE}.tmp"));
+        let text = serde_json::to_string_pretty(self).expect("prefs serialize");
+        std::fs::write(&tmp, text)
+            .and_then(|_| std::fs::rename(&tmp, &path))
+            .map_err(|source| CoreError::Files { path, source })
+    }
+
+    /// Clamp values from the UI to something sane.
+    pub fn sanitized(mut self) -> Self {
+        self.pow_bits = self.pow_bits.min(32);
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_round_trip() {
+        let dir = std::env::temp_dir().join(format!("nm-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = Prefs::load(&dir);
+        assert!(p.client_tag);
+        assert_eq!(p.pow_bits, 0);
+        let changed = Prefs { pow_bits: 20, ..p };
+        changed.save(&dir).unwrap();
+        assert_eq!(Prefs::load(&dir).pow_bits, 20);
+        assert_eq!(Prefs { pow_bits: 99, ..Prefs::default() }.sanitized().pow_bits, 32);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

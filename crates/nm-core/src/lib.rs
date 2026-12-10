@@ -5,6 +5,9 @@
 mod accounts;
 mod client_tag;
 mod feeds;
+pub mod pow;
+mod prefs;
+mod publish;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +25,9 @@ pub use accounts::Accounts;
 pub use client_tag::{CLIENT_NAME, add_client_tag};
 pub use feeds::{FeedKind, display_name};
 pub use nostr_sdk;
+pub use prefs::Prefs;
+pub use publish::{PowChoice, Published};
+pub use settings::{AccountInfo, RelayInfo};
 
 /// Relays used before we know anything about the user, and to find people's
 /// relay lists. Users can change these in settings.
@@ -43,6 +49,12 @@ pub enum CoreError {
     Files { path: PathBuf, source: std::io::Error },
     #[error("not signed in")]
     SignedOut,
+    #[error("couldn't publish: {0}")]
+    Publish(String),
+    #[error("cancelled")]
+    Cancelled,
+    #[error("that event isn't available yet")]
+    NotFound,
 }
 
 /// Something the UI should react to.
@@ -95,6 +107,7 @@ pub struct Core {
     /// The user's relay list (saved in relays.json).
     user_relays: RwLock<Vec<String>>,
     discovery_relays: Vec<RelayUrl>,
+    prefs: RwLock<prefs::Prefs>,
 }
 
 impl Core {
@@ -144,6 +157,7 @@ impl Core {
             .collect();
         let (events, _) = broadcast::channel(256);
         let accounts = Accounts::load(&data_dir)?;
+        let prefs = prefs::Prefs::load(&data_dir);
         let core = Arc::new(Self {
             client,
             store,
@@ -155,6 +169,7 @@ impl Core {
             bootstrap_relays,
             user_relays: RwLock::new(config.relays.clone()),
             discovery_relays: config.discovery_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect(),
+            prefs: RwLock::new(prefs),
         });
         core.clone().spawn_notification_pump();
         Ok(core)

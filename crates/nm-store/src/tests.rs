@@ -152,3 +152,23 @@ fn file_is_encrypted_and_needs_the_key() {
     assert!(Store::open(&path, &[42u8; 32]).is_ok());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+async fn audit_log_records_newest_first() {
+    let s = store();
+    for (i, outcome) in ["signed", "declined"].iter().enumerate() {
+        s.record_signature(AuditEntry {
+            at: 100 + i as u64,
+            account: [1; 32],
+            kind: 1,
+            event_id: None,
+            outcome: outcome.to_string(),
+            summary: format!("note {i}"),
+        })
+        .await
+        .unwrap();
+    }
+    let log = s.audit_log(10).await.unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].outcome, "declined");
+}

@@ -1,0 +1,200 @@
+//! Publishing: the one path every outgoing event takes.
+//!
+//! build → client tag → proof of work (optional, mined locally) → remote
+//! signer (checked: exactly what we asked for) → audit log → encrypted store
+//! → relays (outbox routing) → UI.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use nm_store::AuditEntry;
+use nostr_sdk::prelude::*;
+
+use crate::pow::{self, MiningJob};
+use crate::{Core, CoreError, add_client_tag};
+
+/// Proof of work for one post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PowChoice {
+    /// Use the preference for this kind.
+    #[default]
+    Default,
+    Off,
+    Bits(u8),
+}
+
+/// What happened after publishing.
+#[derive(Debug, Clone)]
+pub struct Published {
+    pub event: Event,
+    /// Relays that accepted it. Zero means it's saved locally but not sent yet.
+    pub accepted_by: usize,
+}
+
+/// Short, readable description for the audit log and approval prompts.
+fn summarize(e: &UnsignedEvent) -> String {
+    let text: String = e.content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text: String = text.chars().take(80).collect();
+    match e.kind {
+        Kind::TextNote => format!("note: {text}"),
+        Kind::Comment => format!("comment: {text}"),
+        Kind::Reaction => format!("reaction {}", if text.is_empty() { "+" } else { &text }),
+        Kind::Repost | Kind::GenericRepost => "repost".into(),
+        k => format!("kind {}", k.as_u16()),
+    }
+}
+
+impl Core {
+    /// Sign and publish an event built by `builder`.
+    pub async fn publish(
+        self: &Arc<Self>,
+        builder: EventBuilder,
+        pow_choice: PowChoice,
+        job: MiningJob,
+    ) -> Result<Published, CoreError> {
+        let signer = self.signer.read().await.clone().ok_or(CoreError::SignedOut)?;
+        let account = signer.account();
+        let prefs = self.prefs.read().await.clone();
+
+        let mut unsigned = add_client_tag(builder.finalize_unsigned(account), prefs.client_tag);
+        let bits = match pow_choice {
+            PowChoice::Off => 0,
+            PowChoice::Bits(b) => b.min(32),
+            PowChoice::Default if prefs.pow_kinds.contains(&unsigned.kind.as_u16()) => prefs.pow_bits,
+            PowChoice::Default => 0,
+        };
+        if bits > 0 {
+            let base = unsigned.clone();
+            let job = job.clone();
+            unsigned = tokio::task::spawn_blocking(move || pow::mine(&base, bits, &job))
+                .await
+                .map_err(|e| CoreError::Publish(e.to_string()))?
+                .ok_or(CoreError::Cancelled)?;
+        }
+
+        let summary = summarize(&unsigned);
+        let kind = unsigned.kind.as_u16();
+        let signed = signer.sign(unsigned).await;
+        let (outcome, event_id) = match &signed {
+            Ok(e) => ("signed", Some(e.id.to_bytes())),
+            Err(nm_signer::SignerError::Declined(_)) => ("declined", None),
+            Err(_) => ("failed", None),
+        };
+        let audit = AuditEntry {
+            at: Timestamp::now().as_secs(),
+            account: account.to_bytes(),
+            kind,
+            event_id,
+            outcome: outcome.into(),
+            summary,
+        };
+        if let Err(e) = self.store.record_signature(audit).await {
+            tracing::warn!("couldn't write the audit log: {e}");
+        }
+        let event = signed?;
+        if bits > 0 && pow::pow_of(&event) < bits {
+            return Err(CoreError::Publish("the signer changed the event and lost its proof of work".into()));
+        }
+
+        // Saved locally first, so a failed send never loses it.
+        use nm_store::nostr_database::NostrDatabase;
+        if let Err(e) = self.store.save_event(&event).await {
+            tracing::warn!("couldn't save my event locally: {e}");
+        }
+        self.announce(vec![event.clone()]);
+
+        let accepted_by = match tokio::time::timeout(Duration::from_secs(15), self.client.send_event(&event)).await {
+            Ok(Ok(output)) => output.success.len(),
+            Ok(Err(e)) => {
+                tracing::warn!("send failed: {e}");
+                0
+            }
+            Err(_) => 0,
+        };
+        Ok(Published { event, accepted_by })
+    }
+
+    /// Look an event up in the local store.
+    pub async fn event(&self, id: &EventId) -> Option<Event> {
+        use nm_store::nostr_database::NostrDatabase;
+        self.store.event_by_id(id).await.ok().flatten()
+    }
+
+    /// A new short note.
+    pub async fn post_note(
+        self: &Arc<Self>,
+        text: &str,
+        pow: PowChoice,
+        job: MiningJob,
+    ) -> Result<Published, CoreError> {
+        self.publish(EventBuilder::new(Kind::TextNote, text), pow, job).await
+    }
+
+    /// Reply to an event: NIP-10 for notes, NIP-22 comments for everything else.
+    pub async fn reply(
+        self: &Arc<Self>,
+        parent: &EventId,
+        text: &str,
+        pow: PowChoice,
+        job: MiningJob,
+    ) -> Result<Published, CoreError> {
+        let parent = self.event(parent).await.ok_or(CoreError::NotFound)?;
+        let builder = if parent.kind == Kind::TextNote {
+            let root_id = parent.tags.iter().find_map(|t| {
+                let s = t.as_slice();
+                (s.first().map(String::as_str) == Some("e") && s.get(3).map(String::as_str) == Some("root"))
+                    .then(|| EventId::from_hex(&s[1]).ok())
+                    .flatten()
+            });
+            let root = match root_id {
+                Some(id) => self.event(&id).await,
+                None => None,
+            };
+            let mut b = TextNoteReplyBuilder::new(text, &parent);
+            if let Some(root) = &root {
+                b = b.root(root);
+            }
+            b.into_event_builder()
+        } else {
+            let target = |e: &Event| CommentTarget::event(e.id, e.kind, Some(e.pubkey), None);
+            let mut b = CommentBuilder::new(text, target(&parent));
+            // Replying to a comment: keep the original root.
+            if parent.kind == Kind::Comment {
+                if let Some(root) = nip22::extract_root(&parent) {
+                    b = b.root(root);
+                }
+            } else {
+                b = b.root(target(&parent));
+            }
+            b.into_event_builder()
+        };
+        self.publish(builder, pow, job).await
+    }
+
+    /// React to an event ("+" is a like).
+    pub async fn react(self: &Arc<Self>, target: &EventId, reaction: &str) -> Result<Published, CoreError> {
+        let target = self.event(target).await.ok_or(CoreError::NotFound)?;
+        let builder = ReactionBuilder::new(ReactionTarget::new(&target, None), reaction).into_event_builder();
+        self.publish(builder, PowChoice::Off, MiningJob::new()).await
+    }
+
+    /// Repost an event (kind 6 for notes, 16 for anything else).
+    pub async fn repost(self: &Arc<Self>, target: &EventId) -> Result<Published, CoreError> {
+        let target = self.event(target).await.ok_or(CoreError::NotFound)?;
+        let builder = RepostBuilder::new(&target).into_event_builder();
+        self.publish(builder, PowChoice::Off, MiningJob::new()).await
+    }
+
+    /// Current posting preferences.
+    pub async fn prefs(&self) -> crate::prefs::Prefs {
+        self.prefs.read().await.clone()
+    }
+
+    /// Change and save posting preferences.
+    pub async fn set_prefs(&self, prefs: crate::prefs::Prefs) -> Result<(), CoreError> {
+        let prefs = prefs.sanitized();
+        prefs.save(&self.data_dir)?;
+        *self.prefs.write().await = prefs;
+        Ok(())
+    }
+}

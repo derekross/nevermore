@@ -39,6 +39,16 @@ const MIGRATIONS: &[&str] = &[
          deleted_at  INTEGER NOT NULL,
          PRIMARY KEY (kind, pubkey, d_tag)
      ) WITHOUT ROWID;",
+    // 2: a record of every signature Nevermore asked for.
+    "CREATE TABLE audit_log (
+         at        INTEGER NOT NULL,
+         account   BLOB NOT NULL,
+         kind      INTEGER NOT NULL,
+         event_id  BLOB,
+         outcome   TEXT NOT NULL,
+         summary   TEXT NOT NULL
+     );
+     CREATE INDEX audit_log_at ON audit_log (at DESC);",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
