@@ -110,8 +110,9 @@ impl Backend for MemoryBackend {
 }
 
 /// Access to Nevermore's secrets.
+#[derive(Clone)]
 pub struct Keyring {
-    backend: Box<dyn Backend>,
+    backend: std::sync::Arc<dyn Backend>,
 }
 
 impl std::fmt::Debug for Keyring {
@@ -123,12 +124,12 @@ impl std::fmt::Debug for Keyring {
 impl Keyring {
     /// The OS keyring (Secret Service, macOS Keychain, Windows Credential Manager).
     pub fn system() -> Self {
-        Self { backend: Box::new(OsBackend) }
+        Self { backend: std::sync::Arc::new(OsBackend) }
     }
 
-    /// A keyring that lives only in memory. For tests.
+    /// A keyring that lives only in memory. For tests. Clones share it.
     pub fn in_memory() -> Self {
-        Self { backend: Box::new(MemoryBackend::default()) }
+        Self { backend: std::sync::Arc::new(MemoryBackend::default()) }
     }
 
     /// The database key, created on first use.

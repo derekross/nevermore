@@ -232,7 +232,10 @@ impl Core {
         // not be known yet, so outbox routing has nothing to go on.
         let target = ReqTarget::manual(self.bootstrap_relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
         match self.client.fetch_events(target).timeout(Duration::from_secs(10)).await {
-            Ok(events) => tracing::debug!("fetched {} account list events", events.len()),
+            Ok(events) => {
+                tracing::debug!("fetched {} account list events", events.len());
+                self.announce(events.into_iter().collect());
+            }
             Err(e) => tracing::warn!("couldn't fetch account lists: {e}"),
         }
     }
@@ -258,6 +261,14 @@ impl Core {
                 }
             }
         });
+    }
+
+    /// One-off fetches don't produce live notifications; tell the UI about
+    /// their results the same way (timelines ignore ids they already have).
+    pub(crate) fn announce(&self, events: Vec<Event>) {
+        if !events.is_empty() {
+            let _ = self.events.send(CoreEvent::Stored(events));
+        }
     }
 
     pub async fn shutdown(&self) {

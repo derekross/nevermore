@@ -97,7 +97,8 @@ async fn following_feed_receives_followed_notes() {
     let dir = std::env::temp_dir().join(format!("nm-core-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let config = Config { paths: Paths { data: dir.clone() }, relays: vec![url.clone()], discovery_relays: vec![] };
-    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let keyring = Keyring::in_memory();
+    let core = Core::start(config, keyring.clone()).await.unwrap();
     let mut events = core.subscribe();
 
     let account = tokio::time::timeout(Duration::from_secs(20), core.sign_in_with_bunker(&link))
@@ -128,6 +129,24 @@ async fn following_feed_receives_followed_notes() {
     assert!(page.iter().any(|e| e.content == "from my friend"));
     assert!(!page.iter().any(|e| e.content == "from a stranger"));
     assert!(page.iter().all(|e| feed.matches(e)));
+
+    core.shutdown().await;
+    drop(core);
+
+    // Offline: restart against a relay that doesn't exist. The account comes
+    // back from the saved signer connection (no network needed until the
+    // first signature) and the feed still shows what was stored.
+    let offline = Config {
+        paths: Paths { data: dir.clone() },
+        relays: vec!["ws://127.0.0.1:1".into()],
+        discovery_relays: vec![],
+    };
+    let core = Core::start(offline, keyring).await.unwrap();
+    let restored = tokio::time::timeout(Duration::from_secs(5), core.restore_session()).await;
+    assert_eq!(restored.expect("restore must not wait for the network").unwrap(), Some(me.public_key()));
+    let feed = core.open_feed(FeedKind::Following).await.unwrap();
+    let page = core.feed_page(&feed, None, 50).await;
+    assert!(page.iter().any(|e| e.content == "from my friend"), "saved notes are readable offline");
 
     core.shutdown().await;
     std::fs::remove_dir_all(&dir).ok();

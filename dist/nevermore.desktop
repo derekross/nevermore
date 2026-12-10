@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nevermore
+GenericName=Nostr client
+Comment=A Nostr client for organizing what you see
+Exec=nevermore %u
+Icon=nevermore
+Terminal=false
+Categories=Network;Chat;
+MimeType=x-scheme-handler/nostr;
+StartupWMClass=nevermore

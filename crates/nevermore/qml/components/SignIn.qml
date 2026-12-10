@@ -15,7 +15,7 @@ Rectangle {
         width: Math.min(520, parent.width - 48)
         spacing: 18
 
-        RavenMark { Layout.alignment: Qt.AlignHCenter; size: 56 }
+        RavenMark { Layout.alignment: Qt.AlignHCenter; size: 64; tiled: true }
 
         Text {
             Layout.fillWidth: true

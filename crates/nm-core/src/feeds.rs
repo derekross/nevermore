@@ -167,7 +167,9 @@ impl Core {
             let missing: Vec<PublicKey> = pubkeys.into_iter().filter(|p| !have.contains(p)).collect();
             for chunk in missing.chunks(200) {
                 let filter = Filter::new().authors(chunk.iter().copied()).kind(Kind::Metadata);
-                let _ = core.client.fetch_events(filter).timeout(Duration::from_secs(8)).await;
+                if let Ok(events) = core.client.fetch_events(filter).timeout(Duration::from_secs(8)).await {
+                    core.announce(events.into_iter().collect());
+                }
             }
         });
     }
