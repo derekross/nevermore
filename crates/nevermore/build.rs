@@ -11,6 +11,7 @@ const QML: &[&str] = &[
     "qml/components/NoteCard.qml",
     "qml/components/Rail.qml",
     "qml/components/RavenMark.qml",
+    "qml/components/SignIn.qml",
     "qml/components/WorkspaceBar.qml",
 ];
 
@@ -37,16 +38,14 @@ fn main() {
         module = module.qml_file(QmlFile::from(*f).singleton(true));
     }
 
-    let fonts = QResource::new().prefix("/nevermore").files(
-        FONTS
-            .iter()
-            .map(|f| QResourceFile::new(format!("assets/fonts/{f}")).alias(format!("fonts/{f}"))),
-    );
+    let fonts = QResource::new()
+        .prefix("/nevermore")
+        .files(FONTS.iter().map(|f| QResourceFile::new(format!("assets/fonts/{f}")).alias(format!("fonts/{f}"))));
 
     CxxQtBuilder::new_qml_module(module)
         .qt_module("Quick")
         .qt_module("QuickControls2")
-        .files(["src/feed_model.rs", "src/omarchy_theme.rs"])
+        .files(["src/omarchy_theme.rs", "src/session.rs", "src/timeline.rs"])
         .qrc_resources(QResources::new().resource(fonts))
         .build();
 }

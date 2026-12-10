@@ -8,6 +8,7 @@ Item {
     property string author: ""
     property string content: ""
     property string age: ""
+    property string action: ""
     property bool current: false
 
     implicitHeight: body.implicitHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
@@ -35,7 +36,7 @@ Item {
         Text {
             Layout.fillWidth: true
             textFormat: Text.PlainText
-            text: card.author + "  ·  " + card.age
+            text: card.author + (card.action.length > 0 ? " " + card.action : "") + "  ·  " + card.age
             color: Skin.textMuted
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 1
@@ -43,6 +44,7 @@ Item {
         }
         Text {
             Layout.fillWidth: true
+            visible: card.content.length > 0
             // Untrusted content: always plain text, never rich text or HTML.
             textFormat: Text.PlainText
             text: card.content

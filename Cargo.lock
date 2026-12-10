@@ -1740,10 +1740,34 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "dirs",
+ "nm-core",
+ "nm-keyring",
  "notify",
  "qt-build-utils",
  "serde",
+ "tokio",
  "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "nm-core"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "nm-keyring",
+ "nm-signer",
+ "nm-store",
+ "nostr-connect",
+ "nostr-gossip-memory",
+ "nostr-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1765,6 +1789,7 @@ dependencies = [
  "nostr-connect",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "tracing-subscriber",
 ]
 
@@ -1838,6 +1863,19 @@ checksum = "4ea822fd48ff6b84b81ddf84169e6edf1dc0bc9b312c8e41685b2278debaac3d"
 dependencies = [
  "nostr",
  "opaquerr",
+]
+
+[[package]]
+name = "nostr-gossip-memory"
+version = "0.45.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b587ad7684cfbc320a3b40d4677d7e5add07efdd6c9f497d5c36855cb902b535"
+dependencies = [
+ "indexmap",
+ "lru",
+ "nostr",
+ "nostr-gossip",
+ "tokio",
 ]
 
 [[package]]

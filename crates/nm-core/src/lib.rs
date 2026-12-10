@@ -1,0 +1,296 @@
+//! Nevermore's core: one relay pool (rust-nostr) writing into the encrypted
+//! store, outbox routing from NIP-65 relay lists, accounts, and the first
+//! feeds. The UI talks to this through the bridge; nothing here knows Qt.
+
+mod accounts;
+mod feeds;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use nm_keyring::{Keyring, KeyringError};
+use nm_signer::{PendingConnection, RemoteSigner, SignerError};
+use nm_store::{OpenError, Store};
+use nostr_gossip_memory::prelude::NostrGossipMemory;
+use nostr_sdk::prelude::*;
+use tokio::sync::{RwLock, broadcast};
+
+pub use accounts::Accounts;
+pub use feeds::{FeedKind, display_name};
+pub use nostr_sdk;
+
+/// Relays used before we know anything about the user, and to find people's
+/// relay lists. Users can change these in settings.
+pub const DEFAULT_RELAYS: &[&str] =
+    &["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub"];
+pub const DISCOVERY_RELAYS: &[&str] = &["wss://purplepag.es", "wss://user.kindpag.es"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum CoreError {
+    #[error(transparent)]
+    Keyring(#[from] KeyringError),
+    #[error(transparent)]
+    Store(#[from] OpenError),
+    #[error(transparent)]
+    Signer(#[from] SignerError),
+    #[error("relay pool: {0}")]
+    Relays(String),
+    #[error("couldn't read or write {path}: {source}")]
+    Files { path: PathBuf, source: std::io::Error },
+    #[error("not signed in")]
+    SignedOut,
+}
+
+/// Something the UI should react to.
+#[derive(Debug, Clone)]
+pub enum CoreEvent {
+    /// New events were stored (already deduplicated and validated).
+    Stored(Vec<Event>),
+    SignedIn(PublicKey),
+    SignedOut,
+}
+
+/// Where Nevermore keeps its files.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub data: PathBuf,
+}
+
+impl Paths {
+    pub fn default_for_user() -> Option<Self> {
+        Some(Self { data: dirs::data_dir()?.join("nevermore") })
+    }
+}
+
+pub struct Config {
+    pub paths: Paths,
+    pub relays: Vec<String>,
+    pub discovery_relays: Vec<String>,
+}
+
+impl Config {
+    pub fn new(paths: Paths) -> Self {
+        Self {
+            paths,
+            relays: DEFAULT_RELAYS.iter().map(|s| s.to_string()).collect(),
+            discovery_relays: DISCOVERY_RELAYS.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+}
+
+pub struct Core {
+    client: Client,
+    store: Store,
+    keyring: Arc<Keyring>,
+    accounts: RwLock<Accounts>,
+    signer: RwLock<Option<RemoteSigner>>,
+    events: broadcast::Sender<CoreEvent>,
+    data_dir: PathBuf,
+    /// Relays from settings: where we look for the account's own lists.
+    bootstrap_relays: Vec<RelayUrl>,
+}
+
+impl Core {
+    /// Open the store (creating its key on first run) and start the relay pool.
+    pub async fn start(config: Config, keyring: Keyring) -> Result<Arc<Self>, CoreError> {
+        let data_dir = config.paths.data.clone();
+        std::fs::create_dir_all(&data_dir).map_err(|source| CoreError::Files { path: data_dir.clone(), source })?;
+        restrict_permissions(&data_dir);
+
+        let key = keyring.database_key()?;
+        let store = Store::open(&data_dir.join("events.db"), &key)?;
+        drop(key);
+
+        let gossip = NostrGossipMemory::unbounded();
+        seed_gossip(&store, &gossip).await;
+
+        // Don't hold a new feed back for long while relay lists sync; the
+        // background refresher keeps filling them in.
+        let gossip_config = GossipConfig::default()
+            .sync_initial_timeout(Duration::from_secs(3))
+            .sync_idle_timeout(Duration::from_secs(1));
+        let client = Client::builder().database(store.clone()).gossip(gossip).gossip_config(gossip_config).build();
+        for url in &config.relays {
+            client.add_relay(url.as_str()).await.map_err(|e| CoreError::Relays(e.to_string()))?;
+        }
+        for url in &config.discovery_relays {
+            client
+                .add_relay(url.as_str())
+                .capabilities(RelayCapabilities::DISCOVERY)
+                .await
+                .map_err(|e| CoreError::Relays(e.to_string()))?;
+        }
+        client.connect().await;
+
+        let bootstrap_relays: Vec<RelayUrl> = config
+            .relays
+            .iter()
+            .chain(config.discovery_relays.iter())
+            .filter_map(|u| RelayUrl::parse(u).ok())
+            .collect();
+        let (events, _) = broadcast::channel(256);
+        let accounts = Accounts::load(&data_dir)?;
+        let core = Arc::new(Self {
+            client,
+            store,
+            keyring: Arc::new(keyring),
+            accounts: RwLock::new(accounts),
+            signer: RwLock::new(None),
+            events,
+            data_dir,
+            bootstrap_relays,
+        });
+        core.clone().spawn_notification_pump();
+        Ok(core)
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// The signed-in account, if any.
+    pub async fn account(&self) -> Option<PublicKey> {
+        self.signer.read().await.as_ref().map(|s| s.account())
+    }
+
+    /// Reconnect the last active account's signer, if one was saved.
+    pub async fn restore_session(self: &Arc<Self>) -> Result<Option<PublicKey>, CoreError> {
+        let Some(active) = self.accounts.read().await.active() else { return Ok(None) };
+        match nm_signer::restore(&active, &self.keyring, nm_signer::DEFAULT_TIMEOUT).await? {
+            Some(signer) => Ok(Some(self.signed_in(signer).await)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn sign_in_with_bunker(self: &Arc<Self>, link: &str) -> Result<PublicKey, CoreError> {
+        tracing::debug!("connecting to bunker");
+        let signer = nm_signer::connect_bunker(link, &self.keyring, nm_signer::DEFAULT_TIMEOUT).await?;
+        tracing::debug!("bunker connected");
+        Ok(self.signed_in(signer).await)
+    }
+
+    /// Start a nostrconnect:// sign-in; show `link()` and then `finish_connection`.
+    pub fn begin_connection(&self) -> Result<PendingConnection, CoreError> {
+        let relays: Vec<&str> = nm_signer_relays();
+        Ok(nm_signer::request_connection(&relays, "Nevermore", nm_signer::DEFAULT_TIMEOUT)?)
+    }
+
+    pub async fn finish_connection(self: &Arc<Self>, pending: PendingConnection) -> Result<PublicKey, CoreError> {
+        let signer = pending.wait(&self.keyring).await?;
+        Ok(self.signed_in(signer).await)
+    }
+
+    /// Sign out the active account and forget its signer connection.
+    pub async fn sign_out(&self) -> Result<(), CoreError> {
+        let Some(signer) = self.signer.write().await.take() else { return Ok(()) };
+        let account = signer.account();
+        nm_signer::forget(&account, &self.keyring)?;
+        let mut accounts = self.accounts.write().await;
+        accounts.remove(&account);
+        accounts.save(&self.data_dir)?;
+        let _ = self.events.send(CoreEvent::SignedOut);
+        Ok(())
+    }
+
+    async fn signed_in(self: &Arc<Self>, signer: RemoteSigner) -> PublicKey {
+        let account = signer.account();
+        *self.signer.write().await = Some(signer);
+        tracing::debug!("signer stored");
+        {
+            let mut accounts = self.accounts.write().await;
+            accounts.add_and_activate(account);
+            if let Err(e) = accounts.save(&self.data_dir) {
+                tracing::warn!("couldn't save the account list: {e}");
+            }
+        }
+        let _ = self.events.send(CoreEvent::SignedIn(account));
+        // Fetch the account's own profile, follows and relay lists in the background.
+        let core = self.clone();
+        tokio::spawn(async move { core.refresh_account(account).await });
+        account
+    }
+
+    /// Fetch the user's profile, contact list and relay lists.
+    async fn refresh_account(&self, account: PublicKey) {
+        let filter = Filter::new().author(account).kinds([
+            Kind::Metadata,
+            Kind::ContactList,
+            Kind::RelayList,
+            Kind::InboxRelays,
+            Kind::MuteList,
+        ]);
+        // Ask the configured relays directly: the account's own relay list may
+        // not be known yet, so outbox routing has nothing to go on.
+        let target = ReqTarget::manual(self.bootstrap_relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
+        match self.client.fetch_events(target).timeout(Duration::from_secs(10)).await {
+            Ok(events) => tracing::debug!("fetched {} account list events", events.len()),
+            Err(e) => tracing::warn!("couldn't fetch account lists: {e}"),
+        }
+    }
+
+    /// Forward newly stored events to the UI in small batches.
+    fn spawn_notification_pump(self: Arc<Self>) {
+        let mut notifications = self.client.notifications();
+        tokio::spawn(async move {
+            let mut batch: Vec<Event> = Vec::new();
+            let mut tick = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                tokio::select! {
+                    n = notifications.next() => match n {
+                        Some(ClientNotification::Event { event, .. }) => batch.push(*event),
+                        Some(ClientNotification::Shutdown) | None => break,
+                        Some(_) => {}
+                    },
+                    _ = tick.tick() => {
+                        if !batch.is_empty() {
+                            let _ = self.events.send(CoreEvent::Stored(std::mem::take(&mut batch)));
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    pub async fn shutdown(&self) {
+        self.client.shutdown().await;
+    }
+}
+
+/// Relays the signer and Nevermore meet on for nostrconnect://. Opal listens
+/// on the ones in the link it is given.
+fn nm_signer_relays() -> Vec<&'static str> {
+    vec!["wss://relay.nsec.app", "wss://relay.primal.net"]
+}
+
+/// Relay lists already in the store tell the gossip layer where people post,
+/// so outbox routing works right after a restart.
+async fn seed_gossip(store: &Store, gossip: &NostrGossipMemory) {
+    use nm_store::nostr_database::NostrDatabase;
+    let filter = Filter::new().kinds([Kind::RelayList, Kind::InboxRelays]);
+    match store.query(filter).await {
+        Ok(events) => {
+            for e in events.iter() {
+                let _ = gossip.process(e, None).await;
+            }
+        }
+        Err(e) => tracing::warn!("couldn't seed relay lists from the store: {e}"),
+    }
+}
+
+#[cfg(unix)]
+fn restrict_permissions(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(not(unix))]
+fn restrict_permissions(_dir: &Path) {}

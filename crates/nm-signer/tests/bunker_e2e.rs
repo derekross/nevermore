@@ -9,17 +9,21 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use nm_keyring::Keyring;
-use nm_signer::{connect_bunker, restore, SignerError};
+use nm_signer::{SignerError, connect_bunker, restore};
 use nostr::prelude::*;
-use nostr_connect::prelude::{NostrConnectKeys, NostrConnectRemoteSigner, NostrConnectRequest, NostrConnectSignerActions};
+use nostr_connect::prelude::{
+    NostrConnectKeys, NostrConnectRemoteSigner, NostrConnectRequest, NostrConnectSignerActions,
+};
 
 struct Relay(Child);
 impl Drop for Relay {
     fn drop(&mut self) {
         let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
+#[allow(clippy::zombie_processes)] // reaped in Relay::drop
 fn start_relay(port: u16) -> Relay {
     let child = Command::new("nak")
         .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
@@ -37,6 +41,11 @@ fn start_relay(port: u16) -> Relay {
     Relay(child)
 }
 
+/// Ask the OS for a free port.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
 struct ApproveAll;
 impl NostrConnectSignerActions for ApproveAll {
     fn approve(&self, _pk: &PublicKey, _req: &NostrConnectRequest) -> bool {
@@ -47,8 +56,11 @@ impl NostrConnectSignerActions for ApproveAll {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs nak; run with --ignored"]
 async fn bunker_login_sign_encrypt_and_restore() {
-    let _ = tracing_subscriber::fmt().with_env_filter(std::env::var("RUST_LOG").unwrap_or_default()).with_test_writer().try_init();
-    let port = 10_000 + (std::process::id() % 20_000) as u16;
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(std::env::var("RUST_LOG").unwrap_or_default())
+        .with_test_writer()
+        .try_init();
+    let port = free_port();
     let _relay = start_relay(port);
     let url = format!("ws://127.0.0.1:{port}");
 
@@ -73,8 +85,7 @@ async fn bunker_login_sign_encrypt_and_restore() {
     assert_eq!(signer.account(), user.public_key());
 
     // Signing returns exactly the requested event.
-    let unsigned = EventBuilder::new(Kind::TextNote, "hello from nevermore")
-        .finalize_unsigned(signer.account());
+    let unsigned = EventBuilder::new(Kind::TextNote, "hello from nevermore").finalize_unsigned(signer.account());
     let event = signer.sign(unsigned).await.unwrap();
     assert_eq!(event.content, "hello from nevermore");
     assert!(event.verify().is_ok());

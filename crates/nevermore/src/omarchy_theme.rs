@@ -104,10 +104,7 @@ fn q(v: &Option<String>) -> QString {
 
 /// The system monospace family, as fontconfig resolves it (Omarchy sets this).
 fn system_mono_family() -> Option<String> {
-    let out = std::process::Command::new("fc-match")
-        .args(["-f", "%{family[0]}", "monospace"])
-        .output()
-        .ok()?;
+    let out = std::process::Command::new("fc-match").args(["-f", "%{family[0]}", "monospace"]).output().ok()?;
     let name = String::from_utf8(out.stdout).ok()?.trim().to_owned();
     (!name.is_empty() && name.len() < 128).then_some(name)
 }

@@ -82,8 +82,13 @@ impl PendingConnection {
 }
 
 /// Start a `nostrconnect://` connection that the signer accepts.
-pub fn request_connection(relays: &[&str], app_name: &str, timeout: Duration) -> Result<PendingConnection, SignerError> {
-    let relays: Vec<RelayUrl> = relays.iter().map(|r| RelayUrl::parse(r)).collect::<Result<_, _>>().map_err(|_| SignerError::InvalidLink)?;
+pub fn request_connection(
+    relays: &[&str],
+    app_name: &str,
+    timeout: Duration,
+) -> Result<PendingConnection, SignerError> {
+    let relays: Vec<RelayUrl> =
+        relays.iter().map(|r| RelayUrl::parse(r)).collect::<Result<_, _>>().map_err(|_| SignerError::InvalidLink)?;
     let client_keys = Keys::generate();
     let secret = hex_secret();
     let uri = NostrConnectUri::Client {
@@ -107,7 +112,11 @@ pub async fn connect_bunker(link: &str, keyring: &Keyring, timeout: Duration) ->
 }
 
 /// Reconnect a saved account. `Ok(None)` if nothing is saved for it.
-pub async fn restore(account: &PublicKey, keyring: &Keyring, timeout: Duration) -> Result<Option<RemoteSigner>, SignerError> {
+pub async fn restore(
+    account: &PublicKey,
+    keyring: &Keyring,
+    timeout: Duration,
+) -> Result<Option<RemoteSigner>, SignerError> {
     let hex = account.to_hex();
     let (Some(link), Some(client_key)) = (
         keyring.get(&Secret::SignerConnection { account: hex.clone() })?,
@@ -133,8 +142,10 @@ pub fn forget(account: &PublicKey, keyring: &Keyring) -> Result<(), SignerError>
 
 async fn finish(connect: NostrConnect, client_keys: Keys, keyring: &Keyring) -> Result<RemoteSigner, SignerError> {
     let account = connect.get_public_key_async().await.map_err(from_connect)?;
+    tracing::debug!("signer returned the account key");
     // The bunker form needs no one-time secret, so it can reconnect later.
     let saved = connect.bunker_uri().await.map_err(from_connect)?;
+    tracing::debug!("saving signer connection");
     let hex = account.to_hex();
     keyring.put(&Secret::SignerConnection { account: hex.clone() }, &saved.to_string())?;
     keyring.put(&Secret::SignerClientKey { account: hex }, &client_keys.secret_key().to_secret_hex())?;

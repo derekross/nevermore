@@ -135,7 +135,8 @@ impl Keyring {
     pub fn database_key(&self) -> Result<Zeroizing<[u8; 32]>, KeyringError> {
         let name = Secret::DatabaseKey.name();
         if let Some(bytes) = self.backend.get(&name)? {
-            let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| KeyringError::Damaged("database key has the wrong length"))?;
+            let key: [u8; 32] =
+                bytes.as_slice().try_into().map_err(|_| KeyringError::Damaged("database key has the wrong length"))?;
             return Ok(Zeroizing::new(key));
         }
         let mut key = Zeroizing::new([0u8; 32]);

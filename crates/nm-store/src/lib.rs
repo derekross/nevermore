@@ -26,7 +26,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 type BoxedFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub use nostr_database;
 
@@ -126,11 +126,8 @@ fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, Databas
     let kind = event.kind.as_u16() as i64;
     let created = event.created_at.as_secs() as i64;
 
-    let exists: bool = tx
-        .query_row("SELECT 1 FROM events WHERE id = ?1", [&id], |_| Ok(()))
-        .optional()
-        .map_err(storage)?
-        .is_some();
+    let exists: bool =
+        tx.query_row("SELECT 1 FROM events WHERE id = ?1", [&id], |_| Ok(())).optional().map_err(storage)?.is_some();
     if exists {
         return reject(Duplicate);
     }
@@ -187,9 +184,7 @@ fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, Databas
         for target in event.tags.event_ids() {
             let t = target.as_bytes().to_vec();
             let found: Option<(Vec<u8>, i64)> = tx
-                .query_row("SELECT pubkey, created_at FROM events WHERE id = ?1", [&t], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+                .query_row("SELECT pubkey, created_at FROM events WHERE id = ?1", [&t], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()
                 .map_err(storage)?;
             match found {
@@ -241,9 +236,8 @@ fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, Databas
     )
     .map_err(storage)?;
     {
-        let mut stmt = tx
-            .prepare_cached("INSERT INTO tags (event_id, name, value) VALUES (?1, ?2, ?3)")
-            .map_err(storage)?;
+        let mut stmt =
+            tx.prepare_cached("INSERT INTO tags (event_id, name, value) VALUES (?1, ?2, ?3)").map_err(storage)?;
         for tag in event.tags.iter() {
             if let (Some(letter), Some(value)) = (tag.single_letter_tag(), tag.content()) {
                 stmt.execute(params![id, letter.to_string(), value]).map_err(storage)?;
@@ -276,12 +270,15 @@ impl NostrDatabase for Store {
         let id = event_id.as_bytes().to_vec();
         Box::pin(async move {
             self.blocking(move |c| {
-                let saved = c.query_row("SELECT 1 FROM events WHERE id = ?1", [&id], |_| Ok(())).optional().map_err(storage)?;
+                let saved =
+                    c.query_row("SELECT 1 FROM events WHERE id = ?1", [&id], |_| Ok(())).optional().map_err(storage)?;
                 if saved.is_some() {
                     return Ok(DatabaseEventStatus::Saved);
                 }
-                let deleted =
-                    c.query_row("SELECT 1 FROM deleted_ids WHERE id = ?1", [&id], |_| Ok(())).optional().map_err(storage)?;
+                let deleted = c
+                    .query_row("SELECT 1 FROM deleted_ids WHERE id = ?1", [&id], |_| Ok(()))
+                    .optional()
+                    .map_err(storage)?;
                 Ok(if deleted.is_some() { DatabaseEventStatus::Deleted } else { DatabaseEventStatus::NotExistent })
             })
             .await
@@ -292,8 +289,10 @@ impl NostrDatabase for Store {
         let id = event_id.as_bytes().to_vec();
         Box::pin(async move {
             self.blocking(move |c| {
-                let json: Option<String> =
-                    c.query_row("SELECT json FROM events WHERE id = ?1", [&id], |r| r.get(0)).optional().map_err(storage)?;
+                let json: Option<String> = c
+                    .query_row("SELECT json FROM events WHERE id = ?1", [&id], |r| r.get(0))
+                    .optional()
+                    .map_err(storage)?;
                 json.map(decode).transpose()
             })
             .await
@@ -328,7 +327,8 @@ impl NostrDatabase for Store {
     fn wipe(&self) -> BoxedFuture<'_, Result<(), DatabaseError>> {
         Box::pin(async move {
             self.blocking(|c| {
-                c.execute_batch("DELETE FROM events; DELETE FROM deleted_ids; DELETE FROM deleted_coords;").map_err(storage)
+                c.execute_batch("DELETE FROM events; DELETE FROM deleted_ids; DELETE FROM deleted_coords;")
+                    .map_err(storage)
             })
             .await
         })

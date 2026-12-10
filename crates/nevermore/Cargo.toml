@@ -12,6 +12,11 @@ notify.workspace = true
 toml.workspace = true
 serde.workspace = true
 dirs.workspace = true
+nm-core = { path = "../nm-core" }
+nm-keyring = { path = "../nm-keyring" }
+tokio.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [build-dependencies]
 cxx-qt-build = { workspace = true, features = ["link_qt_object_files"] }

@@ -53,8 +53,8 @@ FocusScope {
             }
             Text {
                 width: parent.width - 40
-                visible: column.subtitle.length > 0
-                text: column.subtitle
+                visible: text.length > 0
+                text: column.model && column.model.status && column.model.status.length > 0 ? column.model.status : column.subtitle
                 color: Skin.textMuted
                 font.family: Skin.chrome === "workspaceBar" ? Skin.monoFont : Skin.bodyFont
                 font.pixelSize: Skin.chrome === "workspaceBar" ? 11 : 13
@@ -85,6 +85,7 @@ FocusScope {
                 author: model.author
                 content: model.content
                 age: model.age
+                action: model.action
                 width: ListView.view.width
                 current: column.active && ListView.isCurrentItem
             }

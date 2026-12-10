@@ -30,8 +30,15 @@ Window {
         GlowField { x: parent.width - 700; y: parent.height - 640; size: 1300; color: Qt.rgba(0.27, 0.1, 0.6, 0.55) }
     }
 
+    SignIn {
+        anchors.fill: parent
+        visible: Session.state !== "signedIn"
+        z: 1
+    }
+
     ColumnLayout {
         anchors.fill: parent
+        visible: Session.state === "signedIn"
         anchors.margins: Skin.chrome === "floatingRail" ? 16 : 0
         spacing: 0
 
@@ -76,7 +83,7 @@ Window {
                     title: modelData.title
                     subtitle: modelData.subtitle
                     active: index === root.activeColumn
-                    model: FeedModel { Component.onCompleted: loadDemo(col.modelData.set) }
+                    model: Timeline { Component.onCompleted: open(col.modelData.set) }
                 }
             }
         }
@@ -110,7 +117,11 @@ Window {
     Component.onCompleted: {
         const forced = arg("skin")
         if (forced.length > 0) Skin.name = forced
-        if (arg("screenshot").length > 0) shotTimer.start()
+        if (arg("screenshot").length > 0) {
+            const delay = parseInt(arg("screenshot-delay"))
+            if (delay > 0) shotTimer.interval = delay
+            shotTimer.start()
+        }
     }
     Timer {
         id: shotTimer
@@ -120,10 +131,10 @@ Window {
 
     // Vim-style navigation across the deck.
     function columnAt(i) { return deck.itemAtIndex(i) }
-    Shortcut { sequence: "l"; enabled: !palette.visible; onActivated: root.activeColumn = Math.min(root.activeColumn + 1, root.columns.length - 1) }
-    Shortcut { sequence: "h"; enabled: !palette.visible; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
-    Shortcut { sequence: "j"; enabled: !palette.visible; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
-    Shortcut { sequence: "k"; enabled: !palette.visible; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
+    Shortcut { sequence: "l"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: root.activeColumn = Math.min(root.activeColumn + 1, root.columns.length - 1) }
+    Shortcut { sequence: "h"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
+    Shortcut { sequence: "j"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
+    Shortcut { sequence: "k"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
     Shortcut { sequence: "Ctrl+K"; onActivated: palette.visible ? palette.close() : palette.open() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: Skin.cycle() }
 }

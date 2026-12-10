@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Arch matches Omarchy: same Qt 6 and toolchain versions.
+    container: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rustup qt6-base qt6-declarative \
+            qt6-multimedia qt6-svg qt6-shadertools openssl perl go
+          rustup default stable
+          rustup component add rustfmt clippy
+      - uses: actions/checkout@v4
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: End-to-end tests (local nak relay, throwaway keys)
+        run: |
+          go install fiatjaf.com/nak@latest
+          export PATH="$HOME/go/bin:$PATH"
+          cargo test --workspace --locked -- --ignored
+      - name: Offscreen smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cargo build --locked -p nevermore
+          ./target/debug/nevermore --ephemeral --relays=ws://127.0.0.1:1 --screenshot=/tmp/smoke.png
+          test -s /tmp/smoke.png
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Audit
+        run: cargo install cargo-audit --locked && cargo audit

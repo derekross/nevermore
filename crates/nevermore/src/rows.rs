@@ -1,0 +1,145 @@
+//! Turning events into what a column row shows. Pure functions, tested here;
+//! the list model only stores the results.
+
+use nm_core::nostr_sdk::prelude::*;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: EventId,
+    pub author: PublicKey,
+    pub created_at: Timestamp,
+    /// What to show under the author line.
+    pub text: String,
+    /// A short label for non-note kinds ("reacted", "zapped", "article").
+    pub action: String,
+}
+
+/// Short, readable fallback for someone without a profile name.
+pub fn short_npub(pk: &PublicKey) -> String {
+    let npub = pk.to_bech32().unwrap_or_default();
+    if npub.len() > 16 { format!("{}…{}", &npub[..10], &npub[npub.len() - 4..]) } else { npub }
+}
+
+fn tag_value(event: &Event, name: &str) -> Option<String> {
+    event.tags.iter().find(|t| t.kind() == name).and_then(|t| t.content()).map(|s| s.to_string())
+}
+
+/// Collapse whitespace and cap the length, for one-line previews.
+fn preview(text: &str, max: usize) -> String {
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() > max {
+        let mut s: String = joined.chars().take(max).collect();
+        s.push('…');
+        s
+    } else {
+        joined
+    }
+}
+
+/// Amount in sats from a zap receipt's bolt11 description, if readable.
+fn zap_sats(event: &Event) -> Option<u64> {
+    let request = tag_value(event, "description")?;
+    let request = Event::from_json(request).ok()?;
+    let msats: u64 = tag_value(&request, "amount")?.parse().ok()?;
+    Some(msats / 1000)
+}
+
+pub fn row(event: &Event) -> Row {
+    let (text, action) = match event.kind {
+        Kind::LongFormTextNote => {
+            let title = tag_value(event, "title").unwrap_or_else(|| "Untitled article".into());
+            let summary = tag_value(event, "summary").unwrap_or_else(|| preview(&event.content, 200));
+            (format!("{title}\n{}", preview(&summary, 280)), String::new())
+        }
+        Kind::Reaction => {
+            let r = match event.content.trim() {
+                "" | "+" => "liked".to_string(),
+                "-" => "disliked".to_string(),
+                other => format!("reacted {}", preview(other, 16)),
+            };
+            (String::new(), r)
+        }
+        Kind::Repost | Kind::GenericRepost => (String::new(), "reposted".into()),
+        Kind::ZapReceipt => {
+            let action = match zap_sats(event) {
+                Some(sats) => format!("zapped {sats} sats"),
+                None => "zapped".to_string(),
+            };
+            (String::new(), action)
+        }
+        _ => (preview(&event.content, 2000), String::new()),
+    };
+    // A zap receipt is signed by the wallet service; the zapper is the `P` tag
+    // or the request's author.
+    let author = if event.kind == Kind::ZapReceipt {
+        tag_value(event, "description").and_then(|d| Event::from_json(d).ok()).map(|r| r.pubkey).unwrap_or(event.pubkey)
+    } else {
+        event.pubkey
+    };
+    Row { id: event.id, author, created_at: event.created_at, text, action }
+}
+
+/// "now", "4m", "3h", "2d", then a date.
+pub fn age(created_at: Timestamp, now: Timestamp) -> String {
+    let secs = now.as_secs().saturating_sub(created_at.as_secs());
+    match secs {
+        0..=59 => "now".into(),
+        60..=3_599 => format!("{}m", secs / 60),
+        3_600..=86_399 => format!("{}h", secs / 3_600),
+        86_400..=604_799 => format!("{}d", secs / 86_400),
+        _ => format!("{}w", secs / 604_800),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(keys: &Keys, kind: Kind, content: &str, tags: Vec<Tag>) -> Event {
+        EventBuilder::new(kind, content).tags(tags).finalize(keys).unwrap()
+    }
+
+    #[test]
+    fn notes_keep_text_and_collapse_whitespace() {
+        let k = Keys::generate();
+        let r = row(&ev(&k, Kind::TextNote, "hello\n\n  world", vec![]));
+        assert_eq!(r.text, "hello world");
+        assert_eq!(r.action, "");
+    }
+
+    #[test]
+    fn articles_show_title_and_summary() {
+        let k = Keys::generate();
+        let tags =
+            vec![Tag::parse(["title", "Your key got owned"]).unwrap(), Tag::parse(["summary", "Now what?"]).unwrap()];
+        let r = row(&ev(&k, Kind::LongFormTextNote, "# body", tags));
+        assert_eq!(r.text, "Your key got owned\nNow what?");
+        assert_eq!(r.action, "");
+    }
+
+    #[test]
+    fn reactions_describe_themselves() {
+        let k = Keys::generate();
+        assert_eq!(row(&ev(&k, Kind::Reaction, "+", vec![])).action, "liked");
+        assert_eq!(row(&ev(&k, Kind::Reaction, "🔥", vec![])).action, "reacted 🔥");
+    }
+
+    #[test]
+    fn zap_receipts_credit_the_zapper_and_amount() {
+        let (zapper, wallet) = (Keys::generate(), Keys::generate());
+        let request = ev(&zapper, Kind::ZapRequest, "", vec![Tag::parse(["amount", "21000"]).unwrap()]);
+        let receipt = ev(&wallet, Kind::ZapReceipt, "", vec![Tag::parse(["description", &request.as_json()]).unwrap()]);
+        let r = row(&receipt);
+        assert_eq!(r.author, zapper.public_key());
+        assert_eq!(r.action, "zapped 21 sats");
+    }
+
+    #[test]
+    fn ages_are_short() {
+        let now = Timestamp::from_secs(1_000_000);
+        assert_eq!(age(Timestamp::from_secs(999_990), now), "now");
+        assert_eq!(age(Timestamp::from_secs(1_000_000 - 240), now), "4m");
+        assert_eq!(age(Timestamp::from_secs(1_000_000 - 3 * 3600), now), "3h");
+        assert_eq!(age(Timestamp::from_secs(1_000_000 - 2 * 86400), now), "2d");
+    }
+}

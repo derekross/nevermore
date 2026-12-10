@@ -1,0 +1,285 @@
+//! `Timeline`: one column's list model. It paints from the local store first,
+//! then merges events as relays deliver them, and fills in author names as
+//! profiles arrive. All event handling happens on the core runtime; only
+//! finished rows cross to the GUI thread.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++Qt" {
+        include!(<QtCore/QAbstractListModel>);
+        #[qobject]
+        type QAbstractListModel;
+    }
+
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qhash.h");
+        type QHash_i32_QByteArray = cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_i32_QByteArray>;
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qmodelindex.h");
+        type QModelIndex = cxx_qt_lib::QModelIndex;
+        include!("cxx-qt-lib/qvector.h");
+        type QVector_i32 = cxx_qt_lib::QVector<i32>;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[base = QAbstractListModel]
+        #[qml_element]
+        #[qproperty(bool, loading, READ, NOTIFY = status_changed)]
+        #[qproperty(QString, status, READ, NOTIFY = status_changed)]
+        type Timeline = super::TimelineRust;
+
+        #[qsignal]
+        #[cxx_name = "statusChanged"]
+        fn status_changed(self: Pin<&mut Timeline>);
+
+        /// Start the feed: "following", "notifications" or "articles".
+        #[qinvokable]
+        fn open(self: Pin<&mut Timeline>, feed: &QString);
+
+        #[qinvokable]
+        #[cxx_override]
+        fn data(self: &Timeline, index: &QModelIndex, role: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "roleNames"]
+        fn role_names(self: &Timeline) -> QHash_i32_QByteArray;
+
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "rowCount"]
+        fn row_count(self: &Timeline, parent: &QModelIndex) -> i32;
+    }
+
+    impl cxx_qt::Threading for Timeline {}
+
+    unsafe extern "RustQt" {
+        #[inherit]
+        #[qsignal]
+        #[cxx_name = "dataChanged"]
+        fn data_changed(
+            self: Pin<&mut Timeline>,
+            top_left: &QModelIndex,
+            bottom_right: &QModelIndex,
+            roles: &QVector_i32,
+        );
+
+        #[inherit]
+        fn index(self: &Timeline, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
+
+        #[inherit]
+        #[cxx_name = "beginInsertRows"]
+        unsafe fn begin_insert_rows(self: Pin<&mut Timeline>, parent: &QModelIndex, first: i32, last: i32);
+        #[inherit]
+        #[cxx_name = "endInsertRows"]
+        unsafe fn end_insert_rows(self: Pin<&mut Timeline>);
+        #[inherit]
+        #[cxx_name = "beginResetModel"]
+        unsafe fn begin_reset_model(self: Pin<&mut Timeline>);
+        #[inherit]
+        #[cxx_name = "endResetModel"]
+        unsafe fn end_reset_model(self: Pin<&mut Timeline>);
+    }
+}
+
+use core::pin::Pin;
+use std::collections::{HashMap, HashSet};
+
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
+use nm_core::nostr_sdk::prelude::*;
+use nm_core::{CoreEvent, FeedKind, display_name};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::app;
+use crate::rows::{Row, age, row, short_npub};
+
+const ROLE_ID: i32 = 0x0101;
+const ROLE_AUTHOR: i32 = 0x0102;
+const ROLE_CONTENT: i32 = 0x0103;
+const ROLE_AGE: i32 = 0x0104;
+const ROLE_ACTION: i32 = 0x0105;
+
+pub struct TimelineRust {
+    loading: bool,
+    status: QString,
+    started: bool,
+    rows: Vec<Row>,
+    ids: HashSet<EventId>,
+    names: HashMap<PublicKey, String>,
+}
+
+impl Default for TimelineRust {
+    fn default() -> Self {
+        Self {
+            loading: true,
+            status: QString::from("Waiting for sign-in"),
+            started: false,
+            rows: Vec::new(),
+            ids: HashSet::new(),
+            names: HashMap::new(),
+        }
+    }
+}
+
+impl qobject::Timeline {
+    fn set_status(mut self: Pin<&mut Self>, loading: bool, status: &str) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.loading = loading;
+            r.status = QString::from(status);
+        }
+        self.status_changed();
+    }
+
+    /// Insert rows we haven't seen, keeping newest first.
+    fn merge(mut self: Pin<&mut Self>, incoming: Vec<Row>) {
+        for row in incoming {
+            if self.ids.contains(&row.id) {
+                continue;
+            }
+            let pos = self.rows.partition_point(|r| {
+                (r.created_at, std::cmp::Reverse(r.id)) > (row.created_at, std::cmp::Reverse(row.id))
+            });
+            unsafe {
+                self.as_mut().begin_insert_rows(&QModelIndex::default(), pos as i32, pos as i32);
+                let mut r = self.as_mut().rust_mut();
+                r.ids.insert(row.id);
+                r.rows.insert(pos, row);
+                self.as_mut().end_insert_rows();
+            }
+        }
+    }
+
+    /// New author names: update affected rows in place.
+    fn names(mut self: Pin<&mut Self>, names: HashMap<PublicKey, String>) {
+        let touched: Vec<i32> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| names.contains_key(&r.author))
+            .map(|(i, _)| i as i32)
+            .collect();
+        self.as_mut().rust_mut().names.extend(names);
+        let mut roles = QVector::<i32>::default();
+        roles.append(ROLE_AUTHOR);
+        for i in touched {
+            let idx = self.index(i, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&idx, &idx, &roles);
+        }
+    }
+
+    pub fn open(mut self: Pin<&mut Self>, feed: &QString) {
+        if self.started {
+            return;
+        }
+        let Some(kind) = FeedKind::parse(&feed.to_string()) else {
+            return self.set_status(false, "Unknown feed");
+        };
+        let Some(core) = app::core() else { return self.set_status(false, "Nevermore couldn't start") };
+        self.as_mut().rust_mut().started = true;
+        let qt = self.qt_thread();
+
+        app::spawn(async move {
+            let mut events = core.subscribe();
+            // Wait until an account is signed in.
+            while core.account().await.is_none() {
+                match events.recv().await {
+                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                }
+            }
+            let _ = qt.queue(|this| this.set_status(true, "Loading"));
+            let feed = match core.open_feed(kind).await {
+                Ok(f) => f,
+                Err(e) => {
+                    let msg = e.to_string();
+                    let _ = qt.queue(move |this| this.set_status(false, &msg));
+                    return;
+                }
+            };
+
+            // Paint from the store right away.
+            let page = core.feed_page(&feed, None, 300).await;
+            let rows: Vec<Row> = page.iter().map(row).collect();
+            let authors: Vec<PublicKey> = rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
+            let names = names_for(&core.profiles(&authors).await);
+            core.fetch_missing_profiles(authors);
+            let empty = rows.is_empty();
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().names(names);
+                this.as_mut().merge(rows);
+                this.set_status(empty, if empty { "Looking on your relays…" } else { "" });
+            });
+
+            // Then follow new events.
+            loop {
+                let batch = match events.recv().await {
+                    Ok(CoreEvent::Stored(batch)) => batch,
+                    Ok(CoreEvent::SignedOut) | Err(RecvError::Closed) => break,
+                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                };
+                let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
+                let fresh: Vec<Row> = batch.iter().filter(|e| feed.matches(e)).map(row).collect();
+                let new_authors: Vec<PublicKey> = fresh.iter().map(|r| r.author).collect();
+                if !new_authors.is_empty() {
+                    core.fetch_missing_profiles(new_authors);
+                }
+                let names = names_for(&profiles);
+                if fresh.is_empty() && names.is_empty() {
+                    continue;
+                }
+                if qt
+                    .queue(move |mut this| {
+                        if !names.is_empty() {
+                            this.as_mut().names(names);
+                        }
+                        if !fresh.is_empty() {
+                            this.as_mut().merge(fresh);
+                            this.set_status(false, "");
+                        }
+                    })
+                    .is_err()
+                {
+                    break; // the column was closed
+                }
+            }
+            core.close_feed(&feed).await;
+        });
+    }
+
+    pub fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        let Some(r) = self.rows.get(index.row() as usize) else { return QVariant::default() };
+        let s = |v: &str| QVariant::from(&QString::from(v));
+        match role {
+            ROLE_ID => s(&r.id.to_hex()),
+            ROLE_AUTHOR => s(&self.names.get(&r.author).cloned().unwrap_or_else(|| short_npub(&r.author))),
+            ROLE_CONTENT => s(&r.text),
+            ROLE_AGE => s(&age(r.created_at, Timestamp::now())),
+            ROLE_ACTION => s(&r.action),
+            _ => QVariant::default(),
+        }
+    }
+
+    pub fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+        let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
+        roles.insert(ROLE_ID, QByteArray::from("eventId"));
+        roles.insert(ROLE_AUTHOR, QByteArray::from("author"));
+        roles.insert(ROLE_CONTENT, QByteArray::from("content"));
+        roles.insert(ROLE_AGE, QByteArray::from("age"));
+        roles.insert(ROLE_ACTION, QByteArray::from("action"));
+        roles
+    }
+
+    pub fn row_count(&self, _parent: &QModelIndex) -> i32 {
+        self.rows.len() as i32
+    }
+}
+
+fn names_for(profiles: &[Event]) -> HashMap<PublicKey, String> {
+    profiles.iter().filter_map(|p| display_name(p).map(|n| (p.pubkey, n))).collect()
+}

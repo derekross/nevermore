@@ -2,8 +2,8 @@
 
 use nostr::prelude::{Event, Filter, Timestamp};
 use nostr_database::error::{Error as DatabaseError, ErrorKind};
-use rusqlite::types::Value;
 use rusqlite::Connection;
+use rusqlite::types::Value;
 
 fn storage(e: rusqlite::Error) -> DatabaseError {
     DatabaseError::storage(e)
@@ -28,7 +28,12 @@ fn where_clause(filter: &Filter) -> Result<(String, Vec<Value>), DatabaseError> 
         list("e.id", ids.iter().map(|i| Value::Blob(i.as_bytes().to_vec())).collect(), &mut clauses, &mut params);
     }
     if let Some(authors) = &filter.authors {
-        list("e.pubkey", authors.iter().map(|p| Value::Blob(p.to_bytes().to_vec())).collect(), &mut clauses, &mut params);
+        list(
+            "e.pubkey",
+            authors.iter().map(|p| Value::Blob(p.to_bytes().to_vec())).collect(),
+            &mut clauses,
+            &mut params,
+        );
     }
     if let Some(kinds) = &filter.kinds {
         list("e.kind", kinds.iter().map(|k| Value::Integer(k.as_u16() as i64)).collect(), &mut clauses, &mut params);
@@ -68,9 +73,7 @@ pub fn run(conn: &Connection, filter: &Filter) -> Result<Vec<Event>, DatabaseErr
         params.push(Value::Integer(limit as i64));
     }
     let mut stmt = conn.prepare_cached(&sql).map_err(storage)?;
-    let rows = stmt
-        .query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0))
-        .map_err(storage)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0)).map_err(storage)?;
     let mut out = Vec::new();
     for json in rows {
         out.push(Event::from_json(json.map_err(storage)?).map_err(DatabaseError::storage)?);

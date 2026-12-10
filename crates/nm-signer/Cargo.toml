@@ -11,6 +11,7 @@ nostr-connect = "=0.45.4"
 nm-keyring = { path = "../nm-keyring" }
 thiserror.workspace = true
 tokio.workspace = true
+tracing = "0.1"
 
 [dev-dependencies]
 tokio = { workspace = true }
