@@ -17,10 +17,37 @@ pub mod qobject {
         #[qproperty(QString, npub, READ, NOTIFY = changed)]
         #[qproperty(QString, message, READ, NOTIFY = changed)]
         #[qproperty(QString, connect_link, cxx_name = "connectLink", READ, NOTIFY = changed)]
+        /// The connect link as a QR code: an SVG path on a `connectQrSize` grid.
+        #[qproperty(QString, connect_qr, cxx_name = "connectQr", READ, NOTIFY = changed)]
+        #[qproperty(i32, connect_qr_size, cxx_name = "connectQrSize", READ, NOTIFY = changed)]
+        /// Settings data as JSON arrays (see nm_core::AccountInfo / RelayInfo).
+        #[qproperty(QString, accounts_json, cxx_name = "accountsJson", READ, NOTIFY = settings_changed)]
+        #[qproperty(QString, relays_json, cxx_name = "relaysJson", READ, NOTIFY = settings_changed)]
         type Session = super::SessionRust;
 
         #[qsignal]
         fn changed(self: Pin<&mut Session>);
+
+        #[qsignal]
+        #[cxx_name = "settingsChanged"]
+        fn settings_changed(self: Pin<&mut Session>);
+
+        /// Reload accounts and relay status into accountsJson / relaysJson.
+        #[qinvokable]
+        #[cxx_name = "refreshSettings"]
+        fn refresh_settings(self: Pin<&mut Session>);
+
+        #[qinvokable]
+        #[cxx_name = "switchAccount"]
+        fn switch_account(self: Pin<&mut Session>, pubkey_hex: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "addRelay"]
+        fn add_relay(self: Pin<&mut Session>, url: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "removeRelay"]
+        fn remove_relay(self: Pin<&mut Session>, url: &QString);
 
         #[qinvokable]
         #[cxx_name = "signInWithBunker"]
@@ -29,6 +56,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "startConnect"]
         fn start_connect(self: Pin<&mut Session>);
+
+        /// Stop waiting for a signer; a late approval won't sign in.
+        #[qinvokable]
+        #[cxx_name = "cancelConnect"]
+        fn cancel_connect(self: Pin<&mut Session>);
 
         #[qinvokable]
         #[cxx_name = "signOut"]
@@ -52,6 +84,11 @@ pub struct SessionRust {
     npub: QString,
     message: QString,
     connect_link: QString,
+    connect_qr: QString,
+    connect_qr_size: i32,
+    pending: Option<tokio::task::AbortHandle>,
+    accounts_json: QString,
+    relays_json: QString,
 }
 
 impl Default for SessionRust {
@@ -61,6 +98,11 @@ impl Default for SessionRust {
             npub: QString::default(),
             message: QString::default(),
             connect_link: QString::default(),
+            connect_qr: QString::default(),
+            connect_qr_size: 0,
+            pending: None,
+            accounts_json: QString::from("[]"),
+            relays_json: QString::from("[]"),
         }
     }
 }
@@ -73,6 +115,8 @@ impl qobject::Session {
             r.message = QString::from(message);
             if state != "connecting" {
                 r.connect_link = QString::default();
+                r.connect_qr = QString::default();
+                r.connect_qr_size = 0;
             }
         }
         self.changed();
@@ -92,13 +136,17 @@ impl qobject::Session {
         let link = link.to_string();
         self.as_mut().set("connecting", "Waiting for your signer to approve…");
         let qt = self.qt_thread();
-        app::spawn(async move {
+        let handle = app::spawn(async move {
             let result = core.sign_in_with_bunker(&link).await;
             let _ = qt.queue(move |this| match result {
                 Ok(account) => this.set_account(Some(account)),
-                Err(e) => this.set("signedOut", &e.to_string()),
+                Err(e) => {
+                    let back = this.fallback_state();
+                    this.set(back, &e.to_string())
+                }
             });
         });
+        self.as_mut().rust_mut().pending = Some(handle);
     }
 
     pub fn start_connect(mut self: Pin<&mut Self>) {
@@ -107,16 +155,97 @@ impl qobject::Session {
             Ok(p) => p,
             Err(e) => return self.set("signedOut", &e.to_string()),
         };
-        self.as_mut().rust_mut().connect_link = QString::from(pending.link().as_str());
+        let link = pending.link();
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.connect_link = QString::from(link.as_str());
+            if let Some((path, size)) = crate::qr::svg_path(&link) {
+                r.connect_qr = QString::from(path.as_str());
+                r.connect_qr_size = size as i32;
+            }
+        }
         self.as_mut().set("connecting", "Approve Nevermore in your signer.");
         let qt = self.qt_thread();
-        app::spawn(async move {
+        let handle = app::spawn(async move {
             let result = core.finish_connection(pending).await;
             let _ = qt.queue(move |this| match result {
                 Ok(account) => this.set_account(Some(account)),
-                Err(e) => this.set("signedOut", &e.to_string()),
+                Err(e) => {
+                    let back = this.fallback_state();
+                    this.set(back, &e.to_string())
+                }
             });
         });
+        self.as_mut().rust_mut().pending = Some(handle);
+    }
+
+    pub fn refresh_settings(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let accounts = serde_json::to_string(&core.account_list().await).unwrap_or_else(|_| "[]".into());
+            let relays = serde_json::to_string(&core.relay_list().await).unwrap_or_else(|_| "[]".into());
+            let _ = qt.queue(move |mut this| {
+                {
+                    let mut r = this.as_mut().rust_mut();
+                    r.accounts_json = QString::from(accounts.as_str());
+                    r.relays_json = QString::from(relays.as_str());
+                }
+                this.settings_changed();
+            });
+        });
+    }
+
+    pub fn switch_account(self: Pin<&mut Self>, pubkey_hex: &QString) {
+        let Some(core) = app::core() else { return };
+        let Ok(account) = PublicKey::from_hex(&pubkey_hex.to_string()) else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.switch_account(&account).await;
+            let _ = qt.queue(move |mut this| {
+                if let Err(e) = result {
+                    this.as_mut().rust_mut().message = QString::from(e.to_string().as_str());
+                    this.as_mut().changed();
+                }
+                this.refresh_settings();
+            });
+        });
+    }
+
+    pub fn add_relay(self: Pin<&mut Self>, url: &QString) {
+        self.relay_change(url.to_string(), true);
+    }
+
+    pub fn remove_relay(self: Pin<&mut Self>, url: &QString) {
+        self.relay_change(url.to_string(), false);
+    }
+
+    fn relay_change(self: Pin<&mut Self>, url: String, add: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = if add { core.add_user_relay(&url).await } else { core.remove_user_relay(&url).await };
+            let _ = qt.queue(move |mut this| {
+                let msg = result.err().map(|e| e.to_string()).unwrap_or_default();
+                this.as_mut().rust_mut().message = QString::from(msg.as_str());
+                this.as_mut().changed();
+                this.refresh_settings();
+            });
+        });
+    }
+
+    pub fn cancel_connect(mut self: Pin<&mut Self>) {
+        if let Some(handle) = self.as_mut().rust_mut().pending.take() {
+            handle.abort();
+        }
+        let back = self.fallback_state();
+        self.set(back, "");
+    }
+
+    /// Where to return after a cancelled or failed sign-in: back to the
+    /// current account if there is one (adding a second account), else signed out.
+    fn fallback_state(&self) -> &'static str {
+        if self.npub.is_empty() { "signedOut" } else { "signedIn" }
     }
 
     pub fn sign_out(self: Pin<&mut Self>) {
@@ -140,6 +269,9 @@ impl cxx_qt::Initialize for qobject::Session {
         };
         // Test mode only: sign in with a throwaway bunker from the environment
         // (never argv). Ignored unless started with --ephemeral.
+        if app::get().ephemeral && std::env::args().any(|a| a == "--demo-connect") {
+            return self.start_connect();
+        }
         if app::get().ephemeral
             && let Ok(link) = std::env::var("NEVERMORE_TEST_BUNKER")
         {

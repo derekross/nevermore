@@ -11,6 +11,7 @@ const QML: &[&str] = &[
     "qml/components/NoteCard.qml",
     "qml/components/Rail.qml",
     "qml/components/RavenMark.qml",
+    "qml/components/SettingsPanel.qml",
     "qml/components/SignIn.qml",
     "qml/components/WorkspaceBar.qml",
 ];

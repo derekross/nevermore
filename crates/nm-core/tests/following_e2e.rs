@@ -101,10 +101,15 @@ async fn following_feed_receives_followed_notes() {
     let core = Core::start(config, keyring.clone()).await.unwrap();
     let mut events = core.subscribe();
 
-    let account = tokio::time::timeout(Duration::from_secs(20), core.sign_in_with_bunker(&link))
-        .await
-        .expect("sign-in timed out")
-        .unwrap();
+    // Retry: the stand-in signer may miss a request sent before it subscribed.
+    let mut account = None;
+    for _ in 0..3 {
+        if let Ok(Ok(a)) = tokio::time::timeout(Duration::from_secs(8), core.sign_in_with_bunker(&link)).await {
+            account = Some(a);
+            break;
+        }
+    }
+    let account = account.expect("signed in within three tries");
     assert_eq!(account, me.public_key());
 
     let feed = core.open_feed(FeedKind::Following).await.unwrap();

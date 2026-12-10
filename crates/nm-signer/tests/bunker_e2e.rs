@@ -81,7 +81,20 @@ async fn bunker_login_sign_encrypt_and_restore() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
     let keyring = Keyring::in_memory();
-    let signer = connect_bunker(&link, &keyring, Duration::from_secs(20)).await.unwrap();
+    // The stand-in may miss a request sent before its subscription is live;
+    // retry instead of guessing how long it needs. (Opal is always running.)
+    let mut signer = None;
+    for _ in 0..3 {
+        match connect_bunker(&link, &keyring, Duration::from_secs(8)).await {
+            Ok(s) => {
+                signer = Some(s);
+                break;
+            }
+            Err(SignerError::Timeout) => continue,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    let signer = signer.expect("signer answered within three tries");
     assert_eq!(signer.account(), user.public_key());
 
     // Signing returns exactly the requested event.

@@ -1,0 +1,190 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import app.nevermore
+
+// Settings: appearance, accounts, relays. Opens over the deck.
+// (Not named "Settings": that would shadow QtCore.Settings, which Skin uses.)
+Popup {
+    id: settings
+    signal addAccountRequested()
+
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(760, parent.width - 48)
+    height: Math.min(820, parent.height - 48)
+    modal: true
+    focus: true
+    padding: 0
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
+
+    readonly property var accounts: JSON.parse(Session.accountsJson)
+    readonly property var relays: JSON.parse(Session.relaysJson)
+
+    onOpened: Session.refreshSettings()
+    // Relay status changes while the screen is open.
+    Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: Session.refreshSettings() }
+
+    background: Rectangle {
+        color: Skin.chrome === "floatingRail" ? "#120c1e" : Skin.surface
+        radius: Skin.radius
+        border.width: Skin.borderWidth
+        border.color: Skin.lineActive
+    }
+
+    component SectionTitle: Text {
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        color: Skin.text
+        font.family: Skin.displayFont
+        font.pixelSize: Skin.titleSize - 4
+        font.weight: Skin.titleWeight
+        Accessible.role: Accessible.Heading
+    }
+    component Quiet: Text {
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        color: Skin.textMuted
+        font.family: Skin.bodyFont
+        font.pixelSize: Skin.bodySize - 1
+    }
+    component SmallButton: Button {
+        id: b
+        property bool danger: false
+        contentItem: Text { text: b.text; color: b.danger ? Skin.dangerText : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        background: Rectangle { implicitHeight: 34; implicitWidth: 84; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
+            border.width: b.visualFocus ? 2 : 1; border.color: b.visualFocus ? Skin.link : (b.danger ? Skin.danger : Skin.line) }
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 0
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: 20
+            Text {
+                Layout.fillWidth: true
+                text: "Settings"
+                color: Skin.text
+                font.family: Skin.displayFont
+                font.pixelSize: Skin.titleSize
+                font.weight: Skin.titleWeight
+                Accessible.role: Accessible.Heading
+            }
+            IconButton { iconPath: Icons.close; label: "Close settings"; onClicked: settings.close() }
+        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
+
+        ScrollView {
+            id: scroller
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+
+            ColumnLayout {
+                width: scroller.availableWidth - 40
+                x: 20
+                spacing: 12
+
+                Item { Layout.preferredHeight: 4 }
+
+                // ---- Appearance
+                SectionTitle { text: "Appearance" }
+                RowLayout {
+                    spacing: 8
+                    Repeater {
+                        model: Skin.available
+                        SmallButton {
+                            required property string modelData
+                            text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                            checkable: true
+                            checked: Skin.active === modelData
+                            onClicked: Skin.use(modelData)
+                            background: Rectangle { implicitHeight: 34; implicitWidth: 100; radius: Skin.pill > 0 ? 17 : 0
+                                color: parent.checked ? Skin.accent : "transparent"
+                                border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
+                            contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                font.family: Skin.bodyFont; font.pixelSize: 13
+                                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        }
+                    }
+                }
+                Quiet {
+                    text: Skin.omarchyAvailable
+                          ? "Omarchy follows your desktop theme (now: " + OmarchyTheme.themeName + ") and changes when you switch themes."
+                          : "The Omarchy skin appears when Nevermore runs on Omarchy."
+                }
+
+                // ---- Accounts
+                SectionTitle { text: "Accounts" }
+                Repeater {
+                    model: settings.accounts
+                    RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 10
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Text { text: (modelData.name || "Unnamed") + (modelData.active ? "  ·  active" : "")
+                                color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; textFormat: Text.PlainText }
+                            Text { Layout.fillWidth: true; text: modelData.npub; elide: Text.ElideMiddle
+                                color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 11 }
+                        }
+                        SmallButton { visible: !modelData.active; text: "Switch"; onClicked: Session.switchAccount(modelData.pubkey) }
+                        SmallButton { visible: modelData.active; text: "Sign out"; danger: true; onClicked: { Session.signOut(); settings.close() } }
+                    }
+                }
+                SmallButton { text: "Add another account"; onClicked: { settings.close(); settings.addAccountRequested() } }
+                Quiet { text: "Each account signs through its own signer connection, kept in your system keyring." }
+
+                // ---- Relays
+                SectionTitle { text: "Relays" }
+                Quiet { text: "Your relays are where Nevermore starts looking. It also connects to the relays people you follow post to (outbox), and adds them below as needed." }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    TextField {
+                        id: relayField
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        placeholderText: "wss://relay.example.com"
+                        placeholderTextColor: Skin.textMuted
+                        color: Skin.text
+                        font.family: Skin.monoFont
+                        font.pixelSize: 13
+                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                            border.width: relayField.activeFocus ? 2 : 1; border.color: relayField.activeFocus ? Skin.link : Skin.line }
+                        Accessible.name: "Relay address"
+                        onAccepted: if (text.length > 0) { Session.addRelay(text); text = "" }
+                    }
+                    SmallButton { text: "Add relay"; enabled: relayField.text.length > 0
+                        onClicked: { Session.addRelay(relayField.text); relayField.text = "" } }
+                }
+                Quiet { visible: Session.message.length > 0; text: Session.message; color: Skin.dangerText }
+                Repeater {
+                    model: settings.relays
+                    RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Rectangle {
+                            width: 9; height: 9; radius: 4.5
+                            color: modelData.status === "connected" ? Skin.live
+                                 : modelData.status === "connecting" ? Skin.warn : Skin.danger
+                            Accessible.name: modelData.status
+                        }
+                        Text { Layout.fillWidth: true; text: modelData.url; elide: Text.ElideRight; textFormat: Text.PlainText
+                            color: modelData.role === "yours" ? Skin.text : Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
+                        Text { text: modelData.role === "yours" ? modelData.status : modelData.role + " · " + modelData.status
+                            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        SmallButton { visible: modelData.role === "yours"; text: "Remove"; onClicked: Session.removeRelay(modelData.url) }
+                    }
+                }
+                Item { Layout.preferredHeight: 16 }
+            }
+        }
+    }
+}

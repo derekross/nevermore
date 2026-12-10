@@ -3,6 +3,7 @@
 mod app;
 mod omarchy;
 mod omarchy_theme;
+mod qr;
 mod rows;
 mod session;
 mod timeline;

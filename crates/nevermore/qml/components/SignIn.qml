@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Shapes
 import app.nevermore
 
 // Sign-in: a remote signer only. Nevermore never asks for a secret key.
@@ -8,6 +9,7 @@ Rectangle {
     id: signIn
     color: Skin.bg
 
+    signal back()
     readonly property bool busy: Session.state === "connecting" || Session.state === "starting"
 
     ColumnLayout {
@@ -15,6 +17,15 @@ Rectangle {
         width: Math.min(520, parent.width - 48)
         spacing: 18
 
+        // Adding a second account: a way back to the current one.
+        Button {
+            id: backButton
+            visible: Session.npub.length > 0
+            text: "← Back to your account"
+            onClicked: { if (Session.state === "connecting") Session.cancelConnect(); signIn.back() }
+            contentItem: Text { text: backButton.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 14 }
+            background: Rectangle { color: "transparent"; border.width: backButton.visualFocus ? 2 : 0; border.color: Skin.link }
+        }
         RavenMark { Layout.alignment: Qt.AlignHCenter; size: 64; tiled: true }
 
         Text {
@@ -71,7 +82,7 @@ Rectangle {
                 enabled: !signIn.busy
                 text: "Connect with Opal or another signer"
                 onClicked: Session.startConnect()
-                contentItem: Text { text: connectButton.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 15
+                contentItem: Text { text: connectButton.text; color: connectButton.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 15
                     font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: Skin.pill > 0 ? 24 : 0; color: connectButton.enabled ? Skin.accent : Skin.surfaceRaised
                     border.width: connectButton.visualFocus ? 2 : 0; border.color: Skin.link }
@@ -82,10 +93,33 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: Session.connectLink.length > 0
                 spacing: 8
+                // Scan with a phone signer (Amber, nsec.app) or open on this computer.
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: Session.connectQrSize > 0
+                    width: 196; height: 196
+                    color: "#ffffff"
+                    radius: Skin.radius / 2
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: "QR code of the connection link"
+                    Shape {
+                        anchors.centerIn: parent
+                        width: Session.connectQrSize
+                        height: Session.connectQrSize
+                        scale: 188 / Math.max(1, Session.connectQrSize)
+                        preferredRendererType: Shape.GeometryRenderer
+                        ShapePath {
+                            fillColor: "#000000"
+                            strokeWidth: -1
+                            PathSvg { path: Session.connectQr }
+                        }
+                    }
+                }
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: "Open this link with your signer, then approve Nevermore there."
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "Scan with your phone's signer, or open the link with a signer on this computer. Then approve Nevermore there."
                     color: Skin.textMuted
                     font.family: Skin.bodyFont
                     font.pixelSize: Skin.bodySize
@@ -101,6 +135,15 @@ Rectangle {
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         background: Rectangle { implicitHeight: 40; implicitWidth: 140; radius: Skin.pill > 0 ? 20 : 0
                             color: "transparent"; border.width: openLink.visualFocus ? 2 : 1; border.color: openLink.visualFocus ? Skin.link : Skin.line }
+                    }
+                    Button {
+                        id: cancelLink
+                        text: "Cancel"
+                        onClicked: Session.cancelConnect()
+                        contentItem: Text { text: cancelLink.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 14
+                            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        background: Rectangle { implicitHeight: 40; implicitWidth: 90; color: "transparent"
+                            border.width: cancelLink.visualFocus ? 2 : 0; border.color: Skin.link }
                     }
                     Button {
                         id: copyLink

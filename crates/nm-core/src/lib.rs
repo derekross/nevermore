@@ -3,7 +3,9 @@
 //! feeds. The UI talks to this through the bridge; nothing here knows Qt.
 
 mod accounts;
+mod client_tag;
 mod feeds;
+mod settings;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,6 +19,7 @@ use nostr_sdk::prelude::*;
 use tokio::sync::{RwLock, broadcast};
 
 pub use accounts::Accounts;
+pub use client_tag::{CLIENT_NAME, add_client_tag};
 pub use feeds::{FeedKind, display_name};
 pub use nostr_sdk;
 
@@ -89,6 +92,9 @@ pub struct Core {
     data_dir: PathBuf,
     /// Relays from settings: where we look for the account's own lists.
     bootstrap_relays: Vec<RelayUrl>,
+    /// The user's relay list (saved in relays.json).
+    user_relays: RwLock<Vec<String>>,
+    discovery_relays: Vec<RelayUrl>,
 }
 
 impl Core {
@@ -110,6 +116,13 @@ impl Core {
         let gossip_config = GossipConfig::default()
             .sync_initial_timeout(Duration::from_secs(3))
             .sync_idle_timeout(Duration::from_secs(1));
+        // A saved relay list (from Settings) replaces the defaults.
+        let mut config = config;
+        if let Some(saved) = settings::SavedRelays::load(&data_dir)
+            && !saved.relays.is_empty()
+        {
+            config.relays = saved.relays;
+        }
         let client = Client::builder().database(store.clone()).gossip(gossip).gossip_config(gossip_config).build();
         for url in &config.relays {
             client.add_relay(url.as_str()).await.map_err(|e| CoreError::Relays(e.to_string()))?;
@@ -140,6 +153,8 @@ impl Core {
             events,
             data_dir,
             bootstrap_relays,
+            user_relays: RwLock::new(config.relays.clone()),
+            discovery_relays: config.discovery_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect(),
         });
         core.clone().spawn_notification_pump();
         Ok(core)
@@ -201,7 +216,7 @@ impl Core {
         Ok(())
     }
 
-    async fn signed_in(self: &Arc<Self>, signer: RemoteSigner) -> PublicKey {
+    pub(crate) async fn signed_in(self: &Arc<Self>, signer: RemoteSigner) -> PublicKey {
         let account = signer.account();
         *self.signer.write().await = Some(signer);
         tracing::debug!("signer stored");

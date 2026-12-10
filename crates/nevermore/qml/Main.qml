@@ -14,6 +14,18 @@ Window {
     color: Skin.bg
 
     property int activeColumn: 0
+    // Adding another account shows the sign-in screen over the deck.
+    property bool addingAccount: false
+    // Signing in to a different account ends "adding an account".
+    property string lastNpub: ""
+    Connections {
+        target: Session
+        function onChanged() {
+            if (Session.state === "signedIn" && Session.npub !== root.lastNpub) root.addingAccount = false
+            if (Session.state === "signedIn") root.lastNpub = Session.npub
+            if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
+        }
+    }
     readonly property var columns: [
         { title: "Following", subtitle: "Notes from people you follow", set: "following" },
         { title: "Notifications", subtitle: "Replies, zaps and follows", set: "notifications" },
@@ -32,8 +44,9 @@ Window {
 
     SignIn {
         anchors.fill: parent
-        visible: Session.state !== "signedIn"
+        visible: Session.state !== "signedIn" || root.addingAccount
         z: 1
+        onBack: root.addingAccount = false
     }
 
     ColumnLayout {
@@ -59,11 +72,16 @@ Window {
             Rail {
                 Layout.fillHeight: true
                 visible: Skin.chrome !== "workspaceBar"
-                onNavigate: (target) => { if (target === "assistant") palette.open() }
+                onNavigate: (target) => {
+                    if (target === "assistant") palette.open()
+                    else if (target === "settings") settingsPanel.open()
+                }
             }
 
             ListView {
                 id: deck
+                property string account: Session.npub
+                onAccountChanged: { model = []; model = root.columns }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 orientation: ListView.Horizontal
@@ -97,7 +115,7 @@ Window {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
-                text: "j/k move    h/l column    ctrl+k assistant    ctrl+shift+s skin"
+                text: "j/k move    h/l column    ctrl+k assistant    ctrl+, settings    ctrl+shift+s skin"
                 color: Skin.textMuted
                 font.family: Skin.monoFont
                 font.pixelSize: 11
@@ -106,6 +124,7 @@ Window {
     }
 
     CommandPalette { id: palette }
+    SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true }
 
     // Developer flags: --skin=<name> forces a skin for this run (not saved);
     // --screenshot=<path> saves the window after the first columns load, then quits.
@@ -135,6 +154,7 @@ Window {
     Shortcut { sequence: "h"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
     Shortcut { sequence: "j"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
     Shortcut { sequence: "k"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
+    Shortcut { sequence: "Ctrl+,"; enabled: Session.state === "signedIn"; onActivated: settingsPanel.open() }
     Shortcut { sequence: "Ctrl+K"; onActivated: palette.visible ? palette.close() : palette.open() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: Skin.cycle() }
 }

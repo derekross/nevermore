@@ -65,9 +65,9 @@ pub fn core() -> Option<Arc<Core>> {
     get().core.as_ref().ok().cloned()
 }
 
-pub fn spawn<F>(future: F)
+pub fn spawn<F>(future: F) -> tokio::task::AbortHandle
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    get().runtime.spawn(future);
+    get().runtime.spawn(future).abort_handle()
 }
