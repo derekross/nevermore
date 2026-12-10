@@ -9,9 +9,13 @@ Item {
     property string content: ""
     property string age: ""
     property string action: ""
+    property string eventId: ""
+    signal replyRequested()
     property bool current: false
 
     implicitHeight: body.implicitHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
+    readonly property bool showActions: card.current || hover.hovered || card.activeFocus
+    HoverHandler { id: hover }
 
     Rectangle {
         anchors.fill: parent
@@ -54,5 +58,34 @@ Item {
             wrapMode: Text.Wrap
             lineHeight: 1.15
         }
+
     }
+
+        // Reply, repost, like. Shown on hover or for the selected note
+        // (always there for keyboard and screen-reader users via r / b / f).
+    Row {
+        anchors { top: parent.top; right: parent.right; topMargin: 6; rightMargin: 10 }
+        visible: card.eventId.length > 0 && card.action === "" && card.showActions
+        spacing: 2
+        z: 2
+            Repeater {
+                model: [
+                    { label: "Reply", key: "r", path: "M9 14L4 9l5-5M4 9h11a5 5 0 015 5v6" },
+                    { label: "Repost", key: "b", path: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3" },
+                    { label: "Like", key: "f", path: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z" }
+                ]
+                IconButton {
+                    required property var modelData
+                    implicitWidth: 36
+                    implicitHeight: 32
+                    iconPath: modelData.path
+                    label: modelData.label + " (" + modelData.key + ")"
+                    onClicked: {
+                        if (modelData.label === "Reply") card.replyRequested()
+                        else if (modelData.label === "Repost") Actions.repost(card.eventId)
+                        else Actions.like(card.eventId)
+                    }
+                }
+            }
+        }
 }

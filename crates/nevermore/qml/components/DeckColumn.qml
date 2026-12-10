@@ -11,6 +11,12 @@ FocusScope {
     property alias model: list.model
     property alias currentIndex: list.currentIndex
 
+    signal replyRequested(var note)
+    // The selected note, for keyboard actions: { id, author, content } or null.
+    function currentNote() {
+        const item = list.currentItem
+        return item && item.eventId.length > 0 ? { id: item.eventId, author: item.author, content: item.content } : null
+    }
     function next() { list.incrementCurrentIndex() }
     function previous() { list.decrementCurrentIndex() }
 
@@ -86,6 +92,8 @@ FocusScope {
                 content: model.content
                 age: model.age
                 action: model.action
+                eventId: model.eventId
+                onReplyRequested: column.replyRequested({ id: eventId, author: author, content: content })
                 width: ListView.view.width
                 current: column.active && ListView.isCurrentItem
             }

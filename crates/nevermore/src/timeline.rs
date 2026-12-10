@@ -208,6 +208,7 @@ impl qobject::Timeline {
             let rows: Vec<Row> = page.iter().map(row).collect();
             let authors: Vec<PublicKey> = rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
             let names = names_for(&core.profiles(&authors).await);
+            let all_authors = authors.clone();
             core.fetch_missing_profiles(authors);
             let empty = rows.is_empty();
             let _ = qt.queue(move |mut this| {
@@ -215,6 +216,21 @@ impl qobject::Timeline {
                 this.as_mut().merge(rows);
                 this.set_status(empty, if empty { "Looking on your relays…" } else { "" });
             });
+
+            // Profiles can land just before this column started listening;
+            // look again for names still missing a few times early on.
+            {
+                let (core, qt, authors) = (core.clone(), qt.clone(), all_authors.clone());
+                app::spawn(async move {
+                    for delay in [1u64, 3, 8] {
+                        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                        let names = names_for(&core.profiles(&authors).await);
+                        if qt.queue(move |this| this.names(names)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
 
             // Then follow new events.
             loop {
@@ -225,11 +241,15 @@ impl qobject::Timeline {
                 };
                 let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
                 let fresh: Vec<Row> = batch.iter().filter(|e| feed.matches(e)).map(row).collect();
-                let new_authors: Vec<PublicKey> = fresh.iter().map(|r| r.author).collect();
+                let new_authors: Vec<PublicKey> =
+                    fresh.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
+                // Names for new authors: from the store if we have their
+                // profile, otherwise fetched (and announced when they land).
+                let mut names = names_for(&profiles);
                 if !new_authors.is_empty() {
+                    names.extend(names_for(&core.profiles(&new_authors).await));
                     core.fetch_missing_profiles(new_authors);
                 }
-                let names = names_for(&profiles);
                 if fresh.is_empty() && names.is_empty() {
                     continue;
                 }

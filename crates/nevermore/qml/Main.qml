@@ -24,6 +24,7 @@ Window {
             if (Session.state === "signedIn" && Session.npub !== root.lastNpub) root.addingAccount = false
             if (Session.state === "signedIn") root.lastNpub = Session.npub
             if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
+            if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
         }
     }
     readonly property var columns: [
@@ -73,7 +74,8 @@ Window {
                 Layout.fillHeight: true
                 visible: Skin.chrome !== "workspaceBar"
                 onNavigate: (target) => {
-                    if (target === "assistant") palette.open()
+                    if (target === "compose") composer.compose()
+                    else if (target === "assistant") palette.open()
                     else if (target === "settings") settingsPanel.open()
                 }
             }
@@ -102,6 +104,7 @@ Window {
                     subtitle: modelData.subtitle
                     active: index === root.activeColumn
                     model: Timeline { Component.onCompleted: open(col.modelData.set) }
+                    onReplyRequested: (note) => composer.replyToNote(note)
                 }
             }
         }
@@ -115,7 +118,7 @@ Window {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
-                text: "j/k move    h/l column    ctrl+k assistant    ctrl+, settings    ctrl+shift+s skin"
+                text: "j/k move    h/l column    n new    r reply    f like    b repost    ctrl+k assistant    ctrl+, settings"
                 color: Skin.textMuted
                 font.family: Skin.monoFont
                 font.pixelSize: 11
@@ -124,6 +127,8 @@ Window {
     }
 
     CommandPalette { id: palette }
+    Composer { id: composer }
+    Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
     SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true }
 
     // Developer flags: --skin=<name> forces a skin for this run (not saved);
@@ -150,10 +155,17 @@ Window {
 
     // Vim-style navigation across the deck.
     function columnAt(i) { return deck.itemAtIndex(i) }
-    Shortcut { sequence: "l"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: root.activeColumn = Math.min(root.activeColumn + 1, root.columns.length - 1) }
-    Shortcut { sequence: "h"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
-    Shortcut { sequence: "j"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
-    Shortcut { sequence: "k"; enabled: !palette.visible && Session.state === "signedIn"; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
+    Shortcut { sequence: "l"; enabled: root.keysLive; onActivated: root.activeColumn = Math.min(root.activeColumn + 1, root.columns.length - 1) }
+    Shortcut { sequence: "h"; enabled: root.keysLive; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
+    Shortcut { sequence: "j"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
+    Shortcut { sequence: "k"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
+    // Note actions on the selected note.
+    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible
+    function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
+    Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
+    Shortcut { sequence: "r"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) composer.replyToNote(n) } }
+    Shortcut { sequence: "f"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.like(n.id) } }
+    Shortcut { sequence: "b"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.repost(n.id) } }
     Shortcut { sequence: "Ctrl+,"; enabled: Session.state === "signedIn"; onActivated: settingsPanel.open() }
     Shortcut { sequence: "Ctrl+K"; onActivated: palette.visible ? palette.close() : palette.open() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: Skin.cycle() }

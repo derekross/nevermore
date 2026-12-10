@@ -117,6 +117,31 @@ Popup {
                           : "The Omarchy skin appears when Nevermore runs on Omarchy."
                 }
 
+                // ---- Posting
+                SectionTitle { text: "Posting" }
+                CheckBox {
+                    id: clientTagBox
+                    checked: Actions.clientTag
+                    onToggled: Actions.setClientTag(checked)
+                    contentItem: Text { leftPadding: clientTagBox.indicator.width + 8; text: "Show \"Nevermore\" as the app on my posts"
+                        color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; verticalAlignment: Text.AlignVCenter }
+                }
+                Quiet { text: "Adds a client tag to public posts. Never added to private messages." }
+                RowLayout {
+                    spacing: 10
+                    Text { text: "Proof of work on my notes"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize }
+                    Slider {
+                        id: powSlider
+                        from: 0; to: 32; stepSize: 1
+                        value: Actions.powBits
+                        onMoved: Actions.setPowBits(value)
+                        Accessible.name: "Proof of work bits"
+                    }
+                    Text { text: powSlider.value > 0 ? powSlider.value + " bits · " + Actions.powEstimate(powSlider.value) : "off"
+                        color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                }
+                Quiet { text: "Mined on this computer before your signer signs. Applies to notes and replies; you can change it per post." }
+
                 // ---- Accounts
                 SectionTitle { text: "Accounts" }
                 Repeater {

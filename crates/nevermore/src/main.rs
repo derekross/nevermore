@@ -1,5 +1,6 @@
 //! Nevermore desktop entry point.
 
+mod actions;
 mod app;
 mod omarchy;
 mod omarchy_theme;
