@@ -119,14 +119,24 @@ Popup {
 
                 // ---- Posting
                 SectionTitle { text: "Posting" }
-                CheckBox {
-                    id: clientTagBox
-                    checked: Actions.clientTag
-                    onToggled: Actions.setClientTag(checked)
-                    contentItem: Text { leftPadding: clientTagBox.indicator.width + 8; text: "Show \"Nevermore\" as the app on my posts"
-                        color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; verticalAlignment: Text.AlignVCenter }
+                RowLayout {
+                    spacing: 8
+                    CheckBox {
+                        id: clientTagBox
+                        checked: Actions.clientTag
+                        onToggled: Actions.setClientTag(checked)
+                        Accessible.name: clientTagLabel.text
+                    }
+                    Text {
+                        id: clientTagLabel
+                        text: "Use Nevermore client ID tag"
+                        color: Skin.text
+                        font.family: Skin.bodyFont
+                        font.pixelSize: Skin.bodySize
+                        TapHandler { onTapped: { clientTagBox.toggle(); Actions.setClientTag(clientTagBox.checked) } }
+                    }
                 }
-                Quiet { text: "Adds a client tag to public posts. Never added to private messages." }
+                Quiet { text: "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages." }
                 RowLayout {
                     spacing: 10
                     Text { text: "Proof of work on my notes"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize }
