@@ -32,6 +32,12 @@ pub(crate) struct TrustState {
     pub compromised: std::collections::HashMap<PublicKey, Option<Timestamp>>,
     /// Authors collapsed this session: (why, how many of their posts).
     pub filtered: std::collections::HashMap<PublicKey, (String, u32)>,
+    /// NIP-85: you have a rank provider.
+    pub provider_on: bool,
+    pub provider_fetcher: bool,
+    /// Ranks your provider gave (0 = no card), and who to ask about next.
+    pub provider_ranks: std::collections::HashMap<PublicKey, u8>,
+    pub provider_wanted: HashSet<PublicKey>,
 }
 
 /// What the Safety screen shows.
@@ -39,6 +45,8 @@ pub(crate) struct TrustState {
 pub struct SafetyReport {
     pub safelist: Vec<PersonNote>,
     pub filtered: Vec<PersonNote>,
+    /// NIP-85 rank providers: service key (as `pubkey`), name, relay (as `reason`).
+    pub providers: Vec<PersonNote>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -84,6 +92,7 @@ impl Core {
             t.ready = true;
         }
         self.refresh_compromised(&follows).await;
+        self.start_rank_fetcher().await;
         let _ = self.events.send(CoreEvent::TrustUpdated);
     }
 
@@ -171,9 +180,17 @@ impl Core {
             policy.min_rank = 0;
         }
         t.duplicates.observe(event);
+        let mut score = t.graph.score(&event.pubkey);
+        // Outside your network your graph knows little: your NIP-85
+        // provider's rank counts there (whichever is higher).
+        if matches!(score.hop, nm_trust::wot::Hop::Unknown | nm_trust::wot::Hop::FollowOfFollow)
+            && let Some(r) = Core::provider_rank(&mut t, &event.pubkey)
+        {
+            score.rank = score.rank.max(r);
+        }
         let facts = Facts {
             event,
-            score: t.graph.score(&event.pubkey),
+            score,
             safelisted: t.safelist.contains(&event.pubkey),
             muted: t.mutes.hides(event),
             flooding: t.duplicates.is_flooding(&event.pubkey),
@@ -296,8 +313,10 @@ impl Core {
             f.truncate(200);
             (t.safelist.iter().copied().collect(), f)
         };
+        let providers = self.trust_providers().await;
         let mut people: Vec<PublicKey> = safe.clone();
         people.extend(filtered.iter().map(|(k, _)| *k));
+        people.extend(providers.iter().filter_map(|p| PublicKey::from_hex(&p.service).ok()));
         self.fetch_missing_profiles(people.clone());
         let names: std::collections::HashMap<PublicKey, String> =
             self.profiles(&people).await.iter().filter_map(|p| crate::display_name(p).map(|n| (p.pubkey, n))).collect();
@@ -308,6 +327,17 @@ impl Core {
             .collect();
         safelist.sort_by_key(|p| p.name.to_lowercase());
         SafetyReport {
+            providers: providers
+                .iter()
+                .filter_map(|p| {
+                    let k = PublicKey::from_hex(&p.service).ok()?;
+                    let mut relay = p.relay.clone();
+                    if p.private {
+                        relay = format!("{relay} (private)").trim().to_string();
+                    }
+                    Some(PersonNote { pubkey: k.to_hex(), name: name(&k), reason: relay, count: 0 })
+                })
+                .collect(),
             safelist,
             filtered: filtered
                 .iter()

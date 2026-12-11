@@ -166,6 +166,10 @@ pub mod qobject {
         /// Take an author off the "not spam" list.
         #[qinvokable]
         fn unsafelist(self: Pin<&mut Actions>, pubkey_hex: &QString);
+        /// Add or remove a NIP-85 trust provider (rank cards for strangers).
+        #[qinvokable]
+        #[cxx_name = "setTrustProvider"]
+        fn set_trust_provider(self: Pin<&mut Actions>, service: &QString, relay: &QString, add: bool);
         /// Load the Safety screen's lists into safetyJson.
         #[qinvokable]
         #[cxx_name = "refreshSafety"]
@@ -804,6 +808,25 @@ impl qobject::Actions {
         app::spawn(async move {
             core.unsafelist(pk).await;
             let _ = qt.queue(|this| this.refresh_safety());
+        });
+    }
+
+    pub fn set_trust_provider(self: Pin<&mut Self>, service: &QString, relay: &QString, add: bool) {
+        let Some(core) = app::core() else { return };
+        let (service, relay) = (service.to_string(), relay.to_string());
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.set_trust_provider(&service, &relay, add).await;
+            let _ = qt.queue(move |mut this| {
+                let msg = match result {
+                    Ok(_) if add => "Trust provider added. Its ranks apply to people outside your network.".to_string(),
+                    Ok(_) => "Trust provider removed.".to_string(),
+                    Err(e) => format!("Couldn't change your trust providers: {e}"),
+                };
+                this.as_mut().rust_mut().notice = QString::from(&msg);
+                this.as_mut().changed();
+                this.refresh_safety();
+            });
         });
     }
 

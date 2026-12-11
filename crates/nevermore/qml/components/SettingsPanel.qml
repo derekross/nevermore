@@ -315,6 +315,50 @@ Popup {
                     }
                     Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
 
+                    Text { text: "Trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Quiet { text: "Your own network can't vouch for people far outside it. A trust provider (NIP-85) publishes rank cards for accounts; Nevermore uses them for strangers, and your network still decides for everyone else. Saved in your public provider list (kind 10040)." }
+                    Quiet { visible: (settings.safety.providers || []).length === 0; text: "None. Your web of trust alone decides." }
+                    Repeater {
+                        model: settings.safety.providers || []
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { Layout.fillWidth: true; text: modelData.name + (modelData.reason ? "  ·  " + modelData.reason : "")
+                                textFormat: Text.PlainText; elide: Text.ElideRight; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                            SmallButton { text: "Remove"; visible: modelData.reason.indexOf("(private)") < 0
+                                onClicked: Actions.setTrustProvider(modelData.pubkey, "", false) }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        TextField {
+                            id: providerKey
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            placeholderText: "Service key (npub)"
+                            placeholderTextColor: Skin.textMuted
+                            color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12
+                            background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                border.width: providerKey.activeFocus ? 2 : 1; border.color: providerKey.activeFocus ? Skin.link : Skin.line }
+                            Accessible.name: "Trust provider service key"
+                        }
+                        TextField {
+                            id: providerRelay
+                            Layout.preferredWidth: 220
+                            Layout.preferredHeight: 34
+                            placeholderText: "wss://relay"
+                            placeholderTextColor: Skin.textMuted
+                            color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12
+                            background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                border.width: providerRelay.activeFocus ? 2 : 1; border.color: providerRelay.activeFocus ? Skin.link : Skin.line }
+                            Accessible.name: "Trust provider relay"
+                        }
+                        SmallButton { text: "Add"; enabled: providerKey.text.length > 0
+                            onClicked: { Actions.setTrustProvider(providerKey.text, providerRelay.text, true); providerKey.text = ""; providerRelay.text = "" } }
+                    }
+
                     Text { text: "Not spam"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "People you marked \"Not spam\". Filters never collapse their posts. Kept with your settings." }
                     Quiet { visible: (settings.safety.safelist || []).length === 0; text: "Nobody yet." }

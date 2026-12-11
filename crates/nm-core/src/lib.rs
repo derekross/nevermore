@@ -22,6 +22,7 @@ pub mod links;
 mod lists;
 pub mod live;
 pub mod mcp;
+pub mod nip85;
 pub mod polls;
 pub mod pow;
 mod prefs;
@@ -90,6 +91,7 @@ pub const ACCOUNT_LISTS: &[u16] = &[
     10018, // git repositories
     10020, // media follows
     10030, // emoji
+    10040, // trust providers (NIP-85)
     10050, // DM relays
     10063, // Blossom servers
     16767, // profile theme
