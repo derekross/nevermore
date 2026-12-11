@@ -106,7 +106,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 - [ ] A long column scrolls smoothly back through thousands of notes.
 - [ ] The Arch package installs and shows up in the launcher.
-- [ ] macOS and Windows: not built yet. CI needs the code on GitHub.
+- [ ] macOS and Windows: built and tested in CI on every push (passed in run 48878071917); try the
+      interface on a real Mac or Windows machine.
 
 ## Next up (from your review, 2026-12-11)
 
