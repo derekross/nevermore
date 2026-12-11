@@ -243,8 +243,8 @@ impl Core {
             .get(endpoint.clone())
             .send()
             .await
-            .map_err(|e| zap_err(format!("couldn't reach their lightning address: {e}")))?
-            .json()
+            .map_err(|e| zap_err(format!("couldn't reach their lightning address: {e}")))
+            .map(json_capped)?
             .await
             .map_err(|_| zap_err("their lightning address didn't answer properly"))?;
         if !params.allows_nostr || params.nostr_pubkey.is_none() {
@@ -309,8 +309,8 @@ impl Core {
             .get(url)
             .send()
             .await
-            .map_err(|e| zap_err(format!("their wallet didn't make an invoice: {e}")))?
-            .json()
+            .map_err(|e| zap_err(format!("their wallet didn't make an invoice: {e}")))
+            .map(json_capped)?
             .await
             .map_err(|_| zap_err("their wallet sent a bad invoice"))?;
         let pr = invoice.pr.ok_or_else(|| zap_err(invoice.reason.unwrap_or_else(|| "their wallet refused".into())))?;
@@ -318,16 +318,28 @@ impl Core {
             return Err(zap_err("their invoice was for a different amount, so it wasn't paid"));
         }
 
-        // Count it against today's budget before paying (a failed payment
-        // over-counts, which errs on the safe side).
-        let mut spend = Spend::load(&self.data_dir);
-        spend.sats += target.sats;
-        spend.save(&self.data_dir);
+        // Count it against today's budget before paying (a failed payment is
+        // given back). Checked again and reserved under one lock, so two zaps
+        // at once can't both fit under the budget.
+        {
+            let _guard = BUDGET.lock().await;
+            let daily = self.prefs.read().await.zap_daily_sats;
+            let mut spend = Spend::load(&self.data_dir);
+            if spend.sats + target.sats > daily {
+                return Err(zap_err(format!(
+                    "that would pass your daily budget of {daily} sats ({} spent today; Settings › Wallet)",
+                    spend.sats
+                )));
+            }
+            spend.sats += target.sats;
+            spend.save(&self.data_dir);
+        }
         let paid = nwc.pay_invoice(PayInvoiceRequest { id: None, invoice: pr, amount: None }).await;
         nwc.shutdown().await;
         match paid {
             Ok(_) => Ok(target.sats),
             Err(e) => {
+                let _guard = BUDGET.lock().await;
                 let mut spend = Spend::load(&self.data_dir);
                 spend.sats = spend.sats.saturating_sub(target.sats);
                 spend.save(&self.data_dir);
@@ -384,6 +396,27 @@ pub fn check_receipt(receipt: &Event) -> Result<ZapFacts, &'static str> {
     Ok(ZapFacts { zapper: request.pubkey, recipient, msats, event })
 }
 
+/// Held while reading and updating today's zap spending.
+static BUDGET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Lightning servers answer with small JSON: refuse anything bigger than
+/// this rather than reading an endless body.
+const MAX_LNURL_BODY: usize = 64 * 1024;
+
+async fn json_capped<T: serde::de::DeserializeOwned>(mut r: reqwest::Response) -> Result<T, String> {
+    if r.content_length().is_some_and(|n| n as usize > MAX_LNURL_BODY) {
+        return Err("response too large".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX_LNURL_BODY {
+            return Err("response too large".into());
+        }
+    }
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
 /// Recipients' wallet-service keys (LNURL `nostrPubkey`), looked up once per
 /// session. `None` inside: they have no zap-capable wallet.
 static PROVIDERS: std::sync::LazyLock<tokio::sync::Mutex<std::collections::HashMap<PublicKey, Option<PublicKey>>>> =
@@ -392,9 +425,21 @@ static PROVIDERS: std::sync::LazyLock<tokio::sync::Mutex<std::collections::HashM
 impl Core {
     /// The key that signs zap receipts for this person, from their lightning
     /// address. `Err` when it couldn't be looked up right now.
-    async fn zap_provider(&self, recipient: &PublicKey) -> Result<Option<PublicKey>, ()> {
+    async fn zap_provider(&self, recipient: &PublicKey, lookup: bool) -> Result<Option<PublicKey>, ()> {
         if let Some(known) = PROVIDERS.lock().await.get(recipient) {
             return Ok(*known);
+        }
+        // Looking it up contacts their lightning server, which sees your IP:
+        // only for you and people you follow, unless you opened their page.
+        let me = self.account().await;
+        if !lookup && me != Some(*recipient) {
+            let follows = match me {
+                Some(m) => self.follows(&m).await,
+                None => Vec::new(),
+            };
+            if !follows.contains(recipient) {
+                return Err(());
+            }
         }
         let profile = self
             .store
@@ -410,7 +455,7 @@ impl Core {
         };
         let http =
             reqwest::Client::builder().timeout(Duration::from_secs(5)).https_only(true).build().map_err(|_| ())?;
-        let params: PayParams = http.get(endpoint).send().await.map_err(|_| ())?.json().await.map_err(|_| ())?;
+        let params: PayParams = json_capped(http.get(endpoint).send().await.map_err(|_| ())?).await.map_err(|_| ())?;
         let key =
             params.allows_nostr.then_some(params.nostr_pubkey).flatten().and_then(|k| PublicKey::from_hex(&k).ok());
         PROVIDERS.lock().await.insert(*recipient, key);
@@ -421,8 +466,14 @@ impl Core {
     /// service couldn't be reached to confirm who signed it. `Err(reason)`:
     /// not a genuine zap.
     pub async fn verify_zap(&self, receipt: &Event) -> Result<Option<ZapFacts>, &'static str> {
+        self.verify_zap_with(receipt, false).await
+    }
+
+    /// As `verify_zap`, looking up the recipient's wallet even if you don't
+    /// follow them (you opened their stream or page).
+    pub async fn verify_zap_with(&self, receipt: &Event, lookup: bool) -> Result<Option<ZapFacts>, &'static str> {
         let facts = check_receipt(receipt)?;
-        match self.zap_provider(&facts.recipient).await {
+        match self.zap_provider(&facts.recipient, lookup).await {
             Ok(Some(key)) if key == receipt.pubkey => Ok(Some(facts)),
             Ok(Some(_)) => Err("it wasn't signed by their wallet service"),
             Ok(None) => Err("they have no zap-capable lightning address"),

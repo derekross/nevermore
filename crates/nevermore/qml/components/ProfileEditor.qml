@@ -41,6 +41,7 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 10
         Text {
+            textFormat: Text.PlainText
             text: "Edit profile"
             color: Skin.text
             font.family: Skin.displayFont
@@ -63,7 +64,7 @@ Popup {
                         required property var modelData
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: modelData.label; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                        Text { textFormat: Text.PlainText; text: modelData.label; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
                         TextArea {
                             id: field
                             Layout.fillWidth: true
@@ -84,6 +85,7 @@ Popup {
         }
         RowLayout {
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: "Your signer will ask you to approve."
                 color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
@@ -92,7 +94,8 @@ Popup {
                 id: cancelEdit
                 text: "Cancel"
                 onClicked: editor.close()
-                contentItem: Text { text: cancelEdit.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: cancelEdit.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 90; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0; color: "transparent"
                     border.width: cancelEdit.visualFocus ? 2 : 1; border.color: cancelEdit.visualFocus ? Skin.link : Skin.line }
@@ -102,7 +105,8 @@ Popup {
                 text: "Save"
                 enabled: !editor.profile.busy
                 onClicked: { editor.profile.save(JSON.stringify(editor.fields)); editor.close() }
-                contentItem: Text { text: saveEdit.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: saveEdit.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 14
                     font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 100; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0; color: Skin.accent
                     border.width: saveEdit.visualFocus ? 2 : 0; border.color: Skin.link }

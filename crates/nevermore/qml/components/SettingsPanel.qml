@@ -50,6 +50,7 @@ Popup {
     }
 
     component SectionTitle: Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         Layout.topMargin: 8
         color: Skin.text
@@ -59,6 +60,7 @@ Popup {
         Accessible.role: Accessible.Heading
     }
     component Quiet: Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         color: Skin.textMuted
@@ -68,7 +70,8 @@ Popup {
     component SmallButton: Button {
         id: b
         property bool danger: false
-        contentItem: Text { text: b.text; color: b.danger ? Skin.dangerText : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+        contentItem: Text {
+            textFormat: Text.PlainText; text: b.text; color: b.danger ? Skin.dangerText : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         background: Rectangle { implicitHeight: 34; implicitWidth: 84; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
             border.width: b.visualFocus ? 2 : 1; border.color: b.visualFocus ? Skin.link : (b.danger ? Skin.danger : Skin.line) }
@@ -81,6 +84,7 @@ Popup {
             Layout.fillWidth: true
             Layout.margins: 20
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: "Settings"
                 color: Skin.text
@@ -123,6 +127,7 @@ Popup {
                 color: active ? Skin.surfaceRaised : (tabHover.hovered ? Qt.rgba(1, 1, 1, 0.04) : "transparent")
                 Rectangle { visible: tabItem.active && Skin.pill === 0; width: 2; height: parent.height - 12; anchors.verticalCenter: parent.verticalCenter; color: Skin.accent }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     x: 14
                     text: tabItem.modelData.label
@@ -174,7 +179,8 @@ Popup {
                                 background: Rectangle { implicitHeight: 34; implicitWidth: 100; radius: Skin.pill > 0 ? 17 : 0
                                     color: parent.checked ? Skin.accent : "transparent"
                                     border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
-                                contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                contentItem: Text {
+                                    textFormat: Text.PlainText; text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
                                     font.family: Skin.bodyFont; font.pixelSize: 13
                                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             }
@@ -202,6 +208,7 @@ Popup {
                             Accessible.name: clientTagLabel.text
                         }
                         Text {
+                            textFormat: Text.PlainText
                             id: clientTagLabel
                             text: "Use Nevermore client ID tag"
                             color: Skin.text
@@ -228,12 +235,13 @@ Popup {
                             font.pixelSize: 12
                             Accessible.name: "Proof of work bits"
                         }
-                        Text { visible: Actions.powBits > 0; text: "bits · " + Actions.powEstimate(Actions.powBits)
+                        Text {
+                            textFormat: Text.PlainText; visible: Actions.powBits > 0; text: "bits · " + Actions.powEstimate(Actions.powBits)
                             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
                     RowLayout {
                         spacing: 8
-                        Text { text: "Show ⛏ on notes with at least"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        Text { textFormat: Text.PlainText; text: "Show ⛏ on notes with at least"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                         Stepper {
                             from: 1; to: 64
                             value: Math.max(1, Actions.powBadgeMin)
@@ -242,7 +250,7 @@ Popup {
                             font.pixelSize: 12
                             Accessible.name: "Proof of work badge threshold, bits"
                         }
-                        Text { text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        Text { textFormat: Text.PlainText; text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
 
                 }
@@ -304,7 +312,7 @@ Popup {
                             checked: Actions.spamFilter
                             onToggled: Actions.setSpamFilter(checked, Actions.spamThreshold)
                         }
-                        Text { visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                         Stepper {
                             visible: Actions.spamFilter
                             from: 50; to: 99
@@ -314,11 +322,11 @@ Popup {
                             font.pixelSize: 12
                             Accessible.name: "Spam score threshold, percent"
                         }
-                        Text { visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
                     Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
 
-                    Text { text: "Trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Text { textFormat: Text.PlainText; text: "Trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "Your own network can't vouch for people far outside it. A trust provider (NIP-85) publishes rank cards for accounts; Nevermore uses them for strangers, and your network still decides for everyone else. Saved in your public provider list (kind 10040)." }
                     Quiet { visible: (settings.safety.providers || []).length === 0; text: "None. Your web of trust alone decides." }
                     Repeater {
@@ -362,7 +370,7 @@ Popup {
                             onClicked: { Actions.setTrustProvider(providerKey.text, providerRelay.text, true); providerKey.text = ""; providerRelay.text = "" } }
                     }
 
-                    Text { text: "Not spam"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Text { textFormat: Text.PlainText; text: "Not spam"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "People you marked \"Not spam\". Filters never collapse their posts. Kept with your settings." }
                     Quiet { visible: (settings.safety.safelist || []).length === 0; text: "Nobody yet." }
                     Repeater {
@@ -379,7 +387,7 @@ Popup {
                         }
                     }
 
-                    Text { text: "Filtered this session"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Text { textFormat: Text.PlainText; text: "Filtered this session"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "Authors whose posts were collapsed since Nevermore started, and why. Nothing is deleted: collapsed posts open with a click." }
                     Quiet { visible: (settings.safety.filtered || []).length === 0; text: "Nothing filtered yet." }
                     Repeater {
@@ -422,7 +430,8 @@ Popup {
                                 background: Rectangle { implicitHeight: 34; implicitWidth: 170; radius: Skin.pill > 0 ? 17 : 0
                                     color: parent.checked ? Skin.accent : "transparent"
                                     border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
-                                contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                contentItem: Text {
+                                    textFormat: Text.PlainText; text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
                                     font.family: Skin.bodyFont; font.pixelSize: 13
                                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             }
@@ -455,6 +464,7 @@ Popup {
                                 Accessible.name: modelData.label
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 text: modelData.label
                                 color: Skin.text
                                 font.family: Skin.bodyFont
@@ -482,8 +492,9 @@ Popup {
                                 Layout.fillWidth: true
                                 spacing: 0
                                 Text { text: (modelData.name || "Unnamed") + (modelData.active ? "  ·  active" : "")
-                                    color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; textFormat: Text.PlainText }
-                                Text { Layout.fillWidth: true; text: modelData.npub; elide: Text.ElideMiddle
+                                    color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; textFormat: Text.PlainText; }
+                                Text {
+                                    textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.npub; elide: Text.ElideMiddle
                                     color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 11 }
                             }
                             SmallButton { visible: !modelData.active; text: "Switch"; onClicked: Session.switchAccount(modelData.pubkey) }
@@ -530,7 +541,7 @@ Popup {
                         readonly property var acct: migration.accountJson.length > 0 ? JSON.parse(migration.accountJson) : null
                         visible: wiz.acct !== null
                         spacing: 8
-                        Text { text: wiz.acct && wiz.acct.claim ? "1. Claim  ✓ posted" : "1. Say what happened"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; text: wiz.acct && wiz.acct.claim ? "1. Claim  ✓ posted" : "1. Say what happened"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
                         Quiet { visible: !(wiz.acct && wiz.acct.claim); text: "A normal note from your new key naming " + (wiz.acct && wiz.acct.name ? wiz.acct.name : "your old key") + ". Everyone can read it; it's what friends vouch for." }
                         TextArea {
                             id: claimText
@@ -555,7 +566,7 @@ Popup {
                         }
 
                         // 2. Ask friends
-                        Text { text: "2. Ask people who know you to vouch"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                        Text { textFormat: Text.PlainText; text: "2. Ask people who know you to vouch"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
                         Quiet { text: !wiz.acct || wiz.acct.friends.length === 0 ? "Nobody found who follows your old key back." : "People your old key followed who follow it back. They'll see the request in their notifications and can vouch after checking with you." }
                         Flow {
                             id: friendFlow
@@ -590,7 +601,7 @@ Popup {
                         }
 
                         // 3. Profile and follows
-                        Text { text: "3. Bring over your profile and follows"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                        Text { textFormat: Text.PlainText; text: "3. Bring over your profile and follows"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
                         Quiet { text: "Copies only the profile fields your new key doesn't have yet. Follows are added in batches; nobody you already follow is removed." }
                         RowLayout {
                             spacing: 8
@@ -645,7 +656,8 @@ Popup {
                                 { key: "daily", label: "Most per day" },
                                 { key: "confirmAbove", label: "Ask before zapping more than" }
                             ]
-                            Text { required property var modelData; required property int index; Layout.row: 0; Layout.column: index; text: modelData.label
+                            Text {
+                                textFormat: Text.PlainText; required property var modelData; required property int index; Layout.row: 0; Layout.column: index; text: modelData.label
                                 color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                         }
                         Stepper { id: zapMax; Layout.row: 1; Layout.column: 0; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
@@ -725,7 +737,8 @@ Popup {
                             Layout.fillWidth: true
                             spacing: 4
                             readonly property var urls: (JSON.parse(Session.relayConfigJson || "{}")[modelData.list]) || []
-                            Text { text: modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
+                            Text {
+                                textFormat: Text.PlainText; text: modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
                                 font.weight: Font.DemiBold; Layout.topMargin: 6 }
                             Quiet { visible: relaySection.urls.length === 0; text: "None yet." }
                             Repeater {
@@ -760,7 +773,8 @@ Popup {
                         }
                     }
                     Quiet { visible: Session.message.length > 0; text: Session.message; color: Skin.dangerText }
-                    Text { text: "Connected relays"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
+                    Text {
+                        textFormat: Text.PlainText; text: "Connected relays"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
                         font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "Everything Nevermore is connected to right now, including relays it reached to read people you follow (outbox)." }
                     Repeater {
@@ -777,7 +791,8 @@ Popup {
                             }
                             Text { Layout.fillWidth: true; text: modelData.url; elide: Text.ElideRight; textFormat: Text.PlainText
                                 color: modelData.role === "yours" ? Skin.text : Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
-                            Text { text: modelData.role === "yours" ? modelData.status : modelData.role + " · " + modelData.status
+                            Text {
+                                textFormat: Text.PlainText; text: modelData.role === "yours" ? modelData.status : modelData.role + " · " + modelData.status
                                 color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                             SmallButton { visible: modelData.role === "yours"; text: "Remove"; onClicked: Session.removeRelay(modelData.url) }
                         }

@@ -34,6 +34,7 @@ ScrollView {
         spacing: 12
 
         Text {
+            textFormat: Text.PlainText
             visible: article.state !== "ready"
             Layout.fillWidth: true
             text: article.state === "missing" ? "Couldn't find this article on your relays or the author's." : "Loading the article…"
@@ -150,6 +151,7 @@ ScrollView {
                             asynchronous: true
                         }
                         Text {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             visible: img.status !== Image.Ready
                             text: !imgItem.show ? "Show image" + (block.modelData.alt ? ": " + block.modelData.alt : "")
@@ -173,6 +175,7 @@ ScrollView {
             Layout.topMargin: 8
             spacing: 10
             Text {
+                textFormat: Text.PlainText
                 text: reader.highlights.length === 1 ? "1 highlight" : reader.highlights.length + " highlights"
                 color: Skin.text
                 font.family: Skin.displayFont
@@ -227,6 +230,7 @@ ScrollView {
             Repeater {
                 model: article.state === "ready" ? JSON.parse(article.hashtagsJson || "[]") : []
                 Text {
+                    textFormat: Text.PlainText
                     required property string modelData
                     text: "#" + modelData
                     color: Skin.link
@@ -313,7 +317,8 @@ ScrollView {
                     id: hlButton
                     text: "Highlight"
                     onClicked: article.highlight(reader.selection, noteBox.text)
-                    contentItem: Text { text: hlButton.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: hlButton.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitHeight: 32; implicitWidth: 90; radius: Skin.pill > 0 ? 16 : 0; color: Skin.accent
                         border.width: hlButton.visualFocus ? 2 : 0; border.color: Skin.link }
@@ -325,6 +330,7 @@ ScrollView {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: article.error.length > 0
                 text: article.error
                 color: Skin.dangerText

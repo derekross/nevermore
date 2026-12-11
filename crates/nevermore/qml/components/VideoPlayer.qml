@@ -47,7 +47,8 @@ Rectangle {
         visible: !player.started
         text: "▶  Play video from " + player.hostOf(player.url)
         onClicked: { player.started = true; MediaPrefs.playing = player.url }
-        contentItem: Text { text: playButton.text; color: "white"; font.family: Skin.bodyFont; font.pixelSize: 14
+        contentItem: Text {
+            textFormat: Text.PlainText; text: playButton.text; color: "white"; font.family: Skin.bodyFont; font.pixelSize: 14
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideMiddle }
         background: Rectangle { color: "#111"; border.width: playButton.visualFocus ? 2 : 0; border.color: Skin.link }
     }
@@ -62,7 +63,7 @@ Rectangle {
             onClicked: {
                 if (player.active) { MediaPrefs.playing = "" } else { MediaPrefs.playing = player.url }
             }
-            contentItem: Text { text: pauseButton.text; color: "white"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            contentItem: Text { textFormat: Text.PlainText; text: pauseButton.text; color: "white"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             background: Rectangle { implicitWidth: 56; implicitHeight: 28; radius: 14; color: Qt.rgba(0, 0, 0, 0.6) }
         }
         Button {
@@ -70,7 +71,7 @@ Rectangle {
             text: MediaPrefs.videoMuted ? "Unmute" : "Mute"
             // Remembered for every video, now and next time.
             onClicked: MediaPrefs.videoMuted = !MediaPrefs.videoMuted
-            contentItem: Text { text: soundButton.text; color: "white"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            contentItem: Text { textFormat: Text.PlainText; text: soundButton.text; color: "white"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             background: Rectangle { implicitWidth: 64; implicitHeight: 28; radius: 14; color: Qt.rgba(0, 0, 0, 0.6) }
         }
     }

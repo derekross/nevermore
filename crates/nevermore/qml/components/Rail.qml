@@ -60,6 +60,7 @@ Rectangle {
                     radius: 8
                     color: Skin.accent
                     Text {
+                        textFormat: Text.PlainText
                         id: badgeText
                         anchors.centerIn: parent
                         text: railButton.count > 9 ? "9+" : railButton.count

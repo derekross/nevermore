@@ -142,7 +142,8 @@ Item {
                     visible: profile.isMe
                     text: "Edit profile"
                     onClicked: profileEditor.edit()
-                    contentItem: Text { text: editButton.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: editButton.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitWidth: 110; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
                         border.width: editButton.visualFocus ? 2 : 1; border.color: editButton.visualFocus ? Skin.link : Skin.line }
@@ -160,7 +161,8 @@ Item {
                     text: profile.busy ? "…" : (profile.followed ? "Following" : "Follow")
                     onClicked: profile.toggleFollow()
                     Accessible.name: profile.followed ? "Unfollow" : "Follow"
-                    contentItem: Text { text: followButton.text; color: profile.followed ? Skin.text : Skin.onAccent
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: followButton.text; color: profile.followed ? Skin.text : Skin.onAccent
                         font.family: header.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitWidth: 96; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0
@@ -195,6 +197,7 @@ Item {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
                 spacing: 6
                 Text {
+                    textFormat: Text.PlainText
                     id: attestTitle
                     Layout.fillWidth: true
                     font.family: header.bodyFont
@@ -241,7 +244,8 @@ Item {
                     visible: profile.attestOther.length > 0 && profile.attest !== "disputed"
                     text: profile.attest === "migrated" ? "Go to new account" : "See previous account"
                     onClicked: header.openProfile(profile.attestOther)
-                    contentItem: Text { text: gotoNew.text; color: profile.attest === "migrated" ? Skin.onAccent : Skin.text
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: gotoNew.text; color: profile.attest === "migrated" ? Skin.onAccent : Skin.text
                         font.family: header.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitWidth: 160; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0
@@ -256,7 +260,8 @@ Item {
                     enabled: !profile.busy
                     text: profile.myVouch === "valid" ? "Revoke my vouch" : "Vouch…"
                     onClicked: profile.myVouch === "valid" ? profile.attestMigration("revoked", "Revoked.") : vouchDialog.open()
-                    contentItem: Text { text: vouchToggle.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: vouchToggle.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitWidth: 130; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
                         border.width: vouchToggle.visualFocus ? 2 : 1; border.color: vouchToggle.visualFocus ? Skin.link : Skin.line }
@@ -278,6 +283,7 @@ Item {
             font.pixelSize: Skin.bodySize - 1
         }
         Text {
+            textFormat: Text.PlainText
             visible: profile.website.length > 0
             text: profile.website.replace(/^https?:\/\//, "")
             color: Skin.link

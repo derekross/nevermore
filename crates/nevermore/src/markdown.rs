@@ -23,6 +23,8 @@ pub enum Block {
 }
 
 const LINK: &str = "color:#010203;text-decoration:none";
+/// The real host shown after a link (muted).
+const HOST: &str = "color:#888888;font-size:small";
 
 fn safe_href(url: &str) -> Option<String> {
     let u = url.trim();
@@ -36,6 +38,11 @@ pub fn render(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> Vec<Bloc
     // Inside a link: its text is plain (no nested anchors).
     let mut in_link = 0usize;
     let mut in_code = false;
+    // The open link's real host and its visible text, so a link whose text
+    // names somewhere else (`[mybank.com](https://evil.example)`) shows where
+    // it really goes.
+    let mut link_host: Option<String> = None;
+    let mut link_text = String::new();
     let mut image: Option<(String, String)> = None;
     let flush = |html: &mut String, out: &mut Vec<Block>| {
         if !html.trim().is_empty() {
@@ -81,6 +88,11 @@ pub fn render(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> Vec<Bloc
                 Tag::Strikethrough => html.push_str("<s>"),
                 Tag::Link { dest_url, .. } => {
                     in_link += 1;
+                    link_text.clear();
+                    link_host = Url::parse(dest_url.trim())
+                        .ok()
+                        .filter(|u| matches!(u.scheme(), "http" | "https"))
+                        .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_lowercase()));
                     match safe_href(&dest_url) {
                         Some(href) => html.push_str(&format!("<a href=\"{href}\" style=\"{LINK}\">")),
                         None => html.push_str("<span>"),
@@ -123,13 +135,24 @@ pub fn render(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> Vec<Bloc
                     in_link = in_link.saturating_sub(1);
                     // Closes whichever opened (<a> or <span>): Qt accepts either.
                     html.push_str("</a>");
+                    if let Some(host) = link_host.take() {
+                        let text = link_text.trim().to_lowercase();
+                        if !text.contains(&host) {
+                            html.push_str(&format!(" <span style=\"{HOST}\">({})</span>", escape(&host)));
+                        }
+                    }
                 }
                 TagEnd::Table => html.push_str("</table>"),
                 TagEnd::TableHead | TagEnd::TableRow => html.push_str("</tr>"),
                 TagEnd::TableCell => html.push_str("</td>"),
                 _ => {}
             },
-            Md::Text(t) if in_code || in_link > 0 => html.push_str(&escape(&t)),
+            Md::Text(t) if in_code || in_link > 0 => {
+                if in_link > 0 {
+                    link_text.push_str(&t);
+                }
+                html.push_str(&escape(&t))
+            }
             // Plain text: nostr mentions, bare links and hashtags as in notes.
             Md::Text(t) => {
                 let c = crate::content::parse_with_emoji(&t, &Default::default());
@@ -166,6 +189,18 @@ pub fn reading_minutes(md: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_show_where_they_really_go() {
+        let html = |md: &str| match &render(md, |_| None)[0] {
+            Block::Html { html } => html.clone(),
+            _ => panic!(),
+        };
+        let fake = html("[https://mybank.com](https://evil.example/login)");
+        assert!(fake.contains("(evil.example)"), "{fake}");
+        let honest = html("[evil.example docs](https://www.evil.example/docs)");
+        assert!(!honest.contains("(evil.example)"), "{honest}");
+    }
 
     fn html_of(blocks: &[Block]) -> String {
         blocks

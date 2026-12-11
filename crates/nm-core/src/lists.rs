@@ -293,7 +293,7 @@ impl Core {
         mute: bool,
         private: bool,
     ) -> Result<Published, CoreError> {
-        if !*self.lists_loaded.read().await {
+        if !self.lists_ready().await {
             return Err(CoreError::Publish(
                 "your lists haven't loaded from your relays yet, so changing mutes now could erase them. Try again in a moment.".into(),
             ));

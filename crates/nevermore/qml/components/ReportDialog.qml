@@ -40,6 +40,7 @@ Popup {
             Accessible.role: Accessible.Heading
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: "Reports are public and signed by you. People who follow you can use them to filter. To just stop seeing someone, mute them instead."
@@ -63,7 +64,8 @@ Popup {
                 text: modelData.label
                 checked: dialog.kind === modelData.k
                 onToggled: dialog.kind = modelData.k
-                contentItem: Text { leftPadding: choice.indicator.width + 8; text: choice.text; color: Skin.text
+                contentItem: Text {
+                    textFormat: Text.PlainText; leftPadding: choice.indicator.width + 8; text: choice.text; color: Skin.text
                     font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; verticalAlignment: Text.AlignVCenter }
             }
         }
@@ -85,7 +87,8 @@ Popup {
                 id: cancelReport
                 text: "Cancel"
                 onClicked: dialog.close()
-                contentItem: Text { text: cancelReport.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: cancelReport.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 90; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0; color: "transparent"
                     border.width: cancelReport.visualFocus ? 2 : 1; border.color: cancelReport.visualFocus ? Skin.link : Skin.line }
@@ -94,7 +97,8 @@ Popup {
                 id: sendReport
                 text: "Report"
                 onClicked: { Actions.report(dialog.pubkey, dialog.eventId, dialog.kind, reason.text); dialog.close() }
-                contentItem: Text { text: sendReport.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: sendReport.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 14
                     font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 100; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0; color: Skin.danger
                     border.width: sendReport.visualFocus ? 2 : 0; border.color: Skin.link }

@@ -14,6 +14,7 @@ Item {
     readonly property var chat: JSON.parse(live.chatJson || "[]")
 
     Text {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         visible: live.state !== "ready"
         text: live.state === "missing" ? "Couldn't find this stream." : "Loading the stream…"
@@ -52,6 +53,7 @@ Item {
             Layout.preferredHeight: 120
             color: Skin.inset
             Text {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: parent.width - 32
                 horizontalAlignment: Text.AlignHCenter
@@ -79,18 +81,20 @@ Item {
             RowLayout {
                 spacing: 8
                 Text {
+                    textFormat: Text.PlainText
                     text: (live.status === "live" ? "🔴 Live" : live.status === "ended" ? "Ended" : "Planned")
                     color: live.status === "live" ? Skin.dangerText : Skin.textMuted
                     font.family: Skin.bodyFont; font.pixelSize: 12
                 }
                 Text {
+                    textFormat: Text.PlainText
                     text: live.host
                     color: Skin.link
                     font.family: Skin.bodyFont; font.pixelSize: 12
                     TapHandler { onTapped: view.linkActivated("profile:" + live.hostPubkey) }
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                 }
-                Text { visible: live.viewers > 0; text: live.viewers + " watching"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                Text { textFormat: Text.PlainText; visible: live.viewers > 0; text: live.viewers + " watching"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 Item { Layout.fillWidth: true }
                 IconButton {
                     iconPath: "M13 2L4 14h7l-1 8 9-12h-7z"
@@ -102,7 +106,7 @@ Item {
                     visible: live.room && live.webUrl.length > 0
                     text: "Open in Nests  ↗"
                     onClicked: Qt.openUrlExternally(live.webUrl)
-                    contentItem: Text { text: webBtn.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                    contentItem: Text { textFormat: Text.PlainText; text: webBtn.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
                     background: Rectangle { color: "transparent"; border.width: webBtn.visualFocus ? 2 : 0; border.color: Skin.link }
                 }
             }
@@ -150,6 +154,7 @@ Item {
                 onLinkActivated: (link) => view.linkActivated(link)
             }
             Text {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 visible: chatList.count === 0
                 text: "No chat yet."
@@ -159,6 +164,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             visible: live.error.length > 0
             Layout.leftMargin: 14
             text: live.error

@@ -90,6 +90,7 @@ Popup {
     }
 
     component Label: Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         color: Skin.textMuted
         font.family: Skin.bodyFont
@@ -99,7 +100,8 @@ Popup {
     component Action: Button {
         id: a
         property bool primary: false
-        contentItem: Text { text: a.text; color: a.primary ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+        contentItem: Text {
+            textFormat: Text.PlainText; text: a.text; color: a.primary ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         background: Rectangle { implicitHeight: 34; implicitWidth: 96; radius: Skin.pill > 0 ? 17 : 0
             color: a.primary ? (a.enabled ? Skin.accent : Skin.surfaceRaised) : "transparent"
@@ -110,7 +112,7 @@ Popup {
         implicitHeight: 34
         font.family: Skin.bodyFont
         font.pixelSize: 13
-        contentItem: Text { leftPadding: 10; text: p.displayText; color: Skin.text; font: p.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+        contentItem: Text { textFormat: Text.PlainText; leftPadding: 10; text: p.displayText; color: Skin.text; font: p.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
         background: Rectangle { color: Skin.inset; radius: Skin.radius / 3; border.width: p.visualFocus ? 2 : 1; border.color: p.visualFocus ? Skin.link : Skin.line }
     }
 
@@ -120,6 +122,7 @@ Popup {
             Layout.fillWidth: true
             Layout.margins: 16
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: builder.editing ? "Edit column" : "New column"
                 color: Skin.text
@@ -171,12 +174,13 @@ Popup {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: Decks.thinking || builder.explanation.length > 0
                     text: Decks.thinking ? Decks.assistant + " is building the column. Nothing is saved or posted until you press Save."
                                          : "✦ " + builder.explanation + " Check it below, then save."
                     color: Decks.thinking ? Skin.textMuted : Skin.text
                 }
-                Label { visible: !builder.editing; text: "Start from" }
+                Label { textFormat: Text.PlainText; visible: !builder.editing; text: "Start from" }
                 Flow {
                     visible: !builder.editing
                     Layout.fillWidth: true
@@ -192,7 +196,7 @@ Popup {
                     }
                 }
 
-                Label { visible: !builder.editing; text: "Or add a widget" }
+                Label { textFormat: Text.PlainText; visible: !builder.editing; text: "Or add a widget" }
                 Flow {
                     visible: !builder.editing
                     Layout.fillWidth: true
@@ -221,6 +225,7 @@ Popup {
                 }
 
                 Text {
+                    textFormat: Text.PlainText
                     Layout.topMargin: 6
                     text: builder.form.sources.length > 1 ? "Sources (posts from any of these)" : "Source"
                     color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 15
@@ -247,7 +252,8 @@ Popup {
                             RowLayout {
                                 visible: !!srcBox.src.raw
                                 Layout.fillWidth: true
-                                Text { Layout.fillWidth: true; text: srcBox.src.summary || ""; wrapMode: Text.Wrap
+                                Text {
+                                    textFormat: Text.PlainText; Layout.fillWidth: true; text: srcBox.src.summary || ""; wrapMode: Text.Wrap
                                     color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
                             }
 
@@ -349,7 +355,7 @@ Popup {
                     onClicked: builder.update(f => f.sources.push({ kinds: [1], who: "follows" }))
                 }
 
-                Text { Layout.topMargin: 6; text: "Show"; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 15 }
+                Text { textFormat: Text.PlainText; Layout.topMargin: 6; text: "Show"; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 15 }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 12
@@ -391,7 +397,7 @@ Popup {
                 RowLayout {
                     visible: (builder.form.about || "").trim().length > 0
                     spacing: 8
-                    Label { Layout.fillWidth: false; text: "How closely" }
+                    Label { textFormat: Text.PlainText; Layout.fillWidth: false; text: "How closely" }
                     Picker {
                         Layout.preferredWidth: 150
                         model: ["Loosely", "Normal", "Strictly"]
@@ -400,11 +406,11 @@ Popup {
                         onActivated: (i) => builder.form.closeness = values[i]
                         Accessible.name: "How closely posts must match"
                     }
-                    Label { Layout.fillWidth: true; text: "Checked on this computer; nothing is sent anywhere."; color: Skin.textMuted; font.pixelSize: 12 }
+                    Label { textFormat: Text.PlainText; Layout.fillWidth: true; text: "Checked on this computer; nothing is sent anywhere."; color: Skin.textMuted; font.pixelSize: 12 }
                 }
                 RowLayout {
                     spacing: 8
-                    Label { Layout.fillWidth: false; text: "Strangers need a trust score of at least" }
+                    Label { textFormat: Text.PlainText; Layout.fillWidth: false; text: "Strangers need a trust score of at least" }
                     Stepper {
                         from: 0; to: 100
                         value: builder.form.min_rank || 0
@@ -416,7 +422,7 @@ Popup {
                 }
                 RowLayout {
                     spacing: 8
-                    Label { Layout.fillWidth: false; text: "Proof of work of at least" }
+                    Label { textFormat: Text.PlainText; Layout.fillWidth: false; text: "Proof of work of at least" }
                     Stepper {
                         from: 0; to: 40
                         value: builder.form.min_pow || 0
@@ -425,10 +431,11 @@ Popup {
                         font.pixelSize: 12
                         Accessible.name: "Minimum proof of work, bits"
                     }
-                    Label { Layout.fillWidth: false; text: "bits (0 = any)" }
+                    Label { textFormat: Text.PlainText; Layout.fillWidth: false; text: "bits (0 = any)" }
                 }
 
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: builder.error.length > 0
                     text: builder.error
@@ -458,7 +465,7 @@ Popup {
             Layout.fillWidth: true
             Layout.margins: 16
             spacing: 10
-            Label { text: "Paste a shared column (naddr) or a spell (nevent). You get your own copy to change." }
+            Label { textFormat: Text.PlainText; text: "Paste a shared column (naddr) or a spell (nevent). You get your own copy to change." }
             RowLayout {
                 Layout.fillWidth: true
                 Field {
@@ -472,6 +479,7 @@ Popup {
                     onClicked: Decks.previewImport(importLink.text) }
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: !!builder.preview && !builder.preview.ok
                 text: builder.preview && builder.preview.error ? builder.preview.error : ""
@@ -494,7 +502,7 @@ Popup {
                     spacing: 6
                     Text { Layout.fillWidth: true; text: builder.preview && builder.preview.ok ? builder.preview.title : ""
                         textFormat: Text.PlainText; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 17; elide: Text.ElideRight }
-                    Label { text: builder.preview && builder.preview.ok ? "Shared by " + builder.preview.author : ""; textFormat: Text.PlainText }
+                    Label { text: builder.preview && builder.preview.ok ? "Shared by " + builder.preview.author : ""; textFormat: Text.PlainText; }
                     Label { visible: text.length > 0; text: builder.preview && builder.preview.ok ? builder.preview.description : ""; textFormat: Text.PlainText; color: Skin.text }
                     Repeater {
                         model: builder.preview && builder.preview.ok ? builder.preview.sources : []
@@ -507,11 +515,12 @@ Popup {
                         textFormat: Text.PlainText
                         color: Skin.dangerText
                     }
-                    Label { text: "“People I follow” in a shared column means your follows, not the author's." }
+                    Label { textFormat: Text.PlainText; text: "“People I follow” in a shared column means your follows, not the author's." }
                     Toggle { id: keepSync; text: "Keep in sync with the author's changes" }
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: builder.shared.length > 0 && !(builder.preview && builder.preview.ok)
                 Layout.topMargin: 6
                 text: "Columns from your network"

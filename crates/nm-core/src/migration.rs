@@ -245,7 +245,7 @@ impl Core {
     /// were added and how many are left; call again for the next batch.
     pub async fn adopt_follows(self: &Arc<Self>, old: &PublicKey) -> Result<(usize, usize), CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
-        if !*self.lists_loaded.read().await {
+        if !self.lists_ready().await {
             return Err(CoreError::Publish(
                 "your lists haven't loaded from your relays yet, so changing follows now could erase them. Try again in a moment.".into(),
             ));

@@ -10,6 +10,7 @@ Button {
     leftPadding: 12
     rightPadding: 12
     contentItem: Text {
+        textFormat: Text.PlainText
         text: chip.text
         color: chip.checked ? Skin.onAccent : Skin.text
         font.family: Skin.bodyFont

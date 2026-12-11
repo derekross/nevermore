@@ -93,7 +93,13 @@ async fn chat_json(core: &std::sync::Arc<nm_core::Core>, chat: &[Event]) -> Stri
         }
         let who = chat_author(e);
         let (html, sats) = if e.kind == Kind::ZapReceipt {
-            let facts = nm_core::zaps::check_receipt(e).ok();
+            // Genuine zaps only: signed by the recipient's wallet service
+            // (looked up: you opened this stream). Unreachable wallet: shown.
+            let facts = match core.verify_zap_with(e, true).await {
+                Ok(Some(f)) => Some(f),
+                Ok(None) => nm_core::zaps::check_receipt(e).ok(),
+                Err(_) => None,
+            };
             let comment = tag(e, "description");
             let comment = Event::from_json(&comment).map(|r| r.content).unwrap_or_default();
             (crate::content::escape(&comment), facts.map(|f| f.msats / 1000).unwrap_or(0))

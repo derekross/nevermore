@@ -6,6 +6,8 @@ mod article;
 mod assistant;
 mod content;
 mod decks;
+#[cfg(test)]
+mod fuzz;
 mod kinds;
 mod links;
 mod live;

@@ -46,6 +46,7 @@ Popup {
         spacing: 12
 
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.topMargin: 18
             Layout.leftMargin: 20
@@ -117,7 +118,8 @@ Popup {
                     clip: true
                     AnimatedImage { anchors.fill: parent; anchors.margins: 1; visible: modelData.mime.startsWith("image/")
                         source: visible ? modelData.url : ""; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 200 }
-                    Text { anchors.centerIn: parent; visible: !modelData.mime.startsWith("image/"); text: modelData.mime.split("/")[0]
+                    Text {
+                        textFormat: Text.PlainText; anchors.centerIn: parent; visible: !modelData.mime.startsWith("image/"); text: modelData.mime.split("/")[0]
                         color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     IconButton { anchors.top: parent.top; anchors.right: parent.right; iconPath: Icons.close; label: "Remove attachment"
                         onClicked: Actions.removeAttachment(index) }
@@ -128,7 +130,8 @@ Popup {
                 enabled: !Actions.uploading && !Actions.busy
                 text: Actions.uploading ? "Uploading…" : "Add photo or video"
                 onClicked: fileDialog.open()
-                contentItem: Text { text: attachButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: attachButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 32; implicitWidth: attachButton.contentItem.implicitWidth + 24
                     radius: Skin.pill > 0 ? 16 : 0; color: "transparent"
@@ -140,7 +143,8 @@ Popup {
                 text: "GIF"
                 Accessible.name: "Add a GIF"
                 onClicked: gifPicker.open()
-                contentItem: Text { text: gifButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: gifButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 32; implicitWidth: 56
                     radius: Skin.pill > 0 ? 16 : 0; color: "transparent"
@@ -156,7 +160,8 @@ Popup {
             text: recording ? "■ Stop and " + (composer.replyTo ? "send" : "post") + "  " + voiceRecorder.clock : "🎙 Voice note"
             Accessible.name: recording ? "Stop recording and post the voice note" : "Record a voice note"
             onClicked: recording ? voiceRecorder.item.finish() : voiceRecorder.active = true
-            contentItem: Text { text: voiceButton.text; color: voiceButton.recording ? Skin.dangerText : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+            contentItem: Text {
+                textFormat: Text.PlainText; text: voiceButton.text; color: voiceButton.recording ? Skin.dangerText : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             background: Rectangle { implicitHeight: 32; implicitWidth: voiceButton.contentItem.implicitWidth + 24
                 radius: Skin.pill > 0 ? 16 : 0; color: "transparent"
@@ -226,6 +231,7 @@ Popup {
                 Accessible.name: "Proof of work bits"
             }
             Text {
+                textFormat: Text.PlainText
                 visible: composer.effectiveBits > 0
                 text: "bits · " + Actions.powEstimate(composer.effectiveBits)
                 color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
@@ -240,6 +246,7 @@ Popup {
             Layout.bottomMargin: 16
             spacing: 10
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: Actions.busy ? Actions.progress : "Your signer will ask you to approve.  Ctrl+Enter to post."
                 color: Skin.textMuted
@@ -254,7 +261,8 @@ Popup {
                     if (voiceRecorder.active) { voiceRecorder.discard = true; voiceRecorder.item.finish(); return }
                     Actions.busy ? Actions.cancel() : composer.close()
                 }
-                contentItem: Text { text: cancelButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: cancelButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 90; implicitHeight: 40; radius: Skin.pill > 0 ? 20 : 0; color: "transparent"
                     border.width: cancelButton.visualFocus ? 2 : 1; border.color: cancelButton.visualFocus ? Skin.link : Skin.line }
@@ -264,7 +272,8 @@ Popup {
                 enabled: !Actions.busy && !Actions.uploading && (editor.text.trim().length > 0 || (Actions.attachmentsJson !== "[]" && Actions.attachmentsJson !== ""))
                 text: composer.replyTo ? "Reply" : "Post"
                 onClicked: composer.send()
-                contentItem: Text { text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted
                     font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 100; implicitHeight: 40; radius: Skin.pill > 0 ? 20 : 0

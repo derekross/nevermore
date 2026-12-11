@@ -39,7 +39,8 @@ Item {
                     readonly property bool on: view.requests === modelData.req
                     text: modelData.label + (modelData.req && messages.requestCount > 0 ? "  " + messages.requestCount : "")
                     onClicked: view.requests = modelData.req
-                    contentItem: Text { text: seg.text; color: seg.on ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: seg.text; color: seg.on ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitHeight: 32; implicitWidth: 96; radius: Skin.pill > 0 ? 16 : 0
                         color: seg.on ? Skin.accent : "transparent"; border.width: 1; border.color: seg.on ? Skin.accent : Skin.line }
@@ -47,6 +48,7 @@ Item {
             }
             Item { Layout.fillWidth: true }
             Text {
+                textFormat: Text.PlainText
                 visible: messages.syncing || messages.progress.length > 0
                 text: messages.progress.length > 0 ? messages.progress : "Checking…"
                 color: Skin.textMuted
@@ -55,6 +57,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.leftMargin: 16
             Layout.rightMargin: 16
@@ -67,6 +70,7 @@ Item {
             font.pixelSize: 12
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.margins: 16
             visible: view.shown.length === 0 && !messages.syncing
@@ -115,7 +119,7 @@ Item {
                             Layout.fillWidth: true
                             Text { Layout.fillWidth: true; text: row.modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
                                 color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; font.weight: Font.DemiBold }
-                            Text { text: view.ago(row.modelData.last_at); color: row.modelData.unread ? Skin.accent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                            Text { textFormat: Text.PlainText; text: view.ago(row.modelData.last_at); color: row.modelData.unread ? Skin.accent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                         }
                         RowLayout {
                             Layout.fillWidth: true

@@ -23,7 +23,7 @@ Rectangle {
         anchors.rightMargin: 14
         spacing: 16
 
-        Text { text: "nevermore"; color: Skin.accent; font.family: Skin.monoFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+        Text { textFormat: Text.PlainText; text: "nevermore"; color: Skin.accent; font.family: Skin.monoFont; font.pixelSize: 12; font.weight: Font.DemiBold }
 
         Row {
             spacing: 4
@@ -44,6 +44,7 @@ Rectangle {
                         border.color: Skin.link
                     }
                     contentItem: Text {
+                        textFormat: Text.PlainText
                         id: tabLabel
                         text: (tab.index + 1) + " " + tab.modelData
                         color: tab.index === bar.currentDeck ? Skin.onAccent : Skin.textMuted
@@ -59,7 +60,7 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
-        Text { text: bar.status; color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
+        Text { textFormat: Text.PlainText; text: bar.status; color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
 
         AbstractButton {
             id: paletteBtn
@@ -68,7 +69,8 @@ Rectangle {
             Accessible.name: "Open command palette"
             onClicked: bar.paletteRequested()
             background: Rectangle { color: "transparent"; border.width: paletteBtn.visualFocus ? 2 : 1; border.color: paletteBtn.visualFocus ? Skin.link : Skin.line }
-            contentItem: Text { id: pLabel; text: "ctrl+k"; color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12
+            contentItem: Text {
+                textFormat: Text.PlainText; id: pLabel; text: "ctrl+k"; color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12
                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         }
     }

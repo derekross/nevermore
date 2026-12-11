@@ -291,7 +291,7 @@ impl Core {
     pub async fn set_following(self: &Arc<Self>, who: &PublicKey, follow: bool) -> Result<Published, CoreError> {
         use nm_store::nostr_database::NostrDatabase;
         let account = self.account().await.ok_or(CoreError::SignedOut)?;
-        if !*self.lists_loaded.read().await {
+        if !self.lists_ready().await {
             return Err(CoreError::Publish(
                 "your lists haven't loaded from your relays yet, so changing follows now could erase them. Try again in a moment.".into(),
             ));
@@ -374,7 +374,7 @@ impl Core {
     ) -> Result<Published, CoreError> {
         use nm_store::nostr_database::NostrDatabase;
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
-        if !*self.lists_loaded.read().await {
+        if !self.lists_ready().await {
             return Err(CoreError::Publish(
                 "your profile hasn't loaded from your relays yet, so saving now could lose fields. Try again in a moment.".into(),
             ));

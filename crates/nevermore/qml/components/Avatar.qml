@@ -37,6 +37,7 @@ Item {
         clip: !avatar.canMask
         color: Skin.surfaceRaised
         Text {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             visible: img.status !== Image.Ready
             text: (avatar.name || "?").charAt(0).toUpperCase()
@@ -80,6 +81,7 @@ Item {
                 color: "white"
             }
             Text {
+                textFormat: Text.PlainText
                 anchors.fill: parent
                 visible: mask.modelData.length > 0
                 text: mask.modelData

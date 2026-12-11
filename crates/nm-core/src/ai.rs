@@ -311,13 +311,6 @@ impl Core {
         Ok(answer)
     }
 
-    /// An empty folder for the assistant to run in.
-    fn compiler_dir(&self) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nevermore-assistant-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        dir
-    }
-
     async fn run_compiler(&self, backend: &Backend, prompt: &str) -> Result<Compiled, CoreError> {
         let mut cmd = match backend {
             Backend::Claude { model } => {
@@ -341,11 +334,21 @@ impl Core {
                 c
             }
         };
-        cmd.current_dir(self.compiler_dir())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        // A fresh private folder (random name, only we can enter it). For
+        // OpenCode it holds a config that turns every tool off: the prompt
+        // carries other people's text, so the model must not be able to act.
+        let work = crate::mcp::private_dir().map_err(|e| CoreError::Publish(e.to_string()))?;
+        if matches!(backend, Backend::OpenCode { .. }) {
+            let config = serde_json::json!({
+                "$schema": "https://opencode.ai/config.json",
+                "permission": crate::mcp::OPENCODE_DENY.clone(),
+                "tools": { "*": false },
+                "mcp": {}
+            });
+            crate::mcp::write_private(&work.join("opencode.json"), &config.to_string())?;
+        }
+        let _cleanup = RemoveOnDrop(work.clone());
+        cmd.current_dir(&work).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut child =
             cmd.spawn().map_err(|e| CoreError::Publish(format!("Couldn't start {}: {e}", backend.name())))?;
         // The prompt goes in on stdin (not argv, which other users can see).
@@ -369,6 +372,15 @@ impl Core {
         let err = String::from_utf8_lossy(&out.stderr);
         tracing::warn!("{} gave no column: {}", backend.name(), crate::decks::clip(&err, 300));
         Err(CoreError::Publish(format!("{} didn't return a column. Try rewording the request.", backend.name())))
+    }
+}
+
+/// Removes a scratch folder when the run ends, however it ends.
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

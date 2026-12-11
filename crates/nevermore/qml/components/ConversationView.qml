@@ -22,8 +22,16 @@ Item {
             view.opening = ""
             const o = Object.assign({}, view.opened); o[id] = url; view.opened = o
             const m = view.list.find(x => x.id === id)
-            if (m && !/^(image|audio)\//.test(m.file_type)) Qt.openUrlExternally(url)
+            // Video and PDFs open in their app. Any other type (it could be
+            // a script or launcher in disguise) only shows its folder.
+            if (m && !/^(image|audio)\//.test(m.file_type)) view.openSafely(url, m.file_type)
         }
+    }
+    // Video and PDFs open in their app. Any other type (it could be a script
+    // or launcher in disguise) only shows its folder.
+    function openSafely(url, type) {
+        if (/^(image\/|audio\/|video\/|application\/pdf$)/.test(type)) Qt.openUrlExternally(url)
+        else Qt.openUrlExternally(url.substring(0, url.lastIndexOf("/") + 1))
     }
     /// Decrypted files: message id -> local file URL.
     property var opened: ({})
@@ -48,6 +56,7 @@ Item {
             Layout.preferredHeight: reqText.implicitHeight + 20
             color: Skin.inset
             Text {
+                textFormat: Text.PlainText
                 id: reqText
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 14 }
                 wrapMode: Text.Wrap
@@ -78,6 +87,7 @@ Item {
                 width: thread.width
                 height: bubble.height + (nameLine.visible ? nameLine.height + 2 : 0)
                 Text {
+                    textFormat: Text.PlainText
                     id: nameLine
                     visible: !msg.mine && !msg.sameAsPrev && view.title.indexOf(",") >= 0
                     x: 14
@@ -109,7 +119,7 @@ Item {
                         RowLayout {
                             visible: bubble.local.length === 0
                             spacing: 10
-                            Text { text: "📎 " + view.kindOf(msg.modelData.file_type); color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 }
+                            Text { textFormat: Text.PlainText; text: "📎 " + view.kindOf(msg.modelData.file_type); color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 }
                             Button {
                                 id: openBtn
                                 text: view.opening === msg.modelData.id ? "Opening…" : "Open"
@@ -117,7 +127,7 @@ Item {
                                 onClicked: { view.opening = msg.modelData.id; messages.openFile(msg.modelData.id) }
                                 ToolTip.visible: hovered
                                 ToolTip.text: "Downloads it from " + view.hostOf(msg.modelData.file_url) + " and decrypts it here"
-                                contentItem: Text { text: openBtn.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                                contentItem: Text { textFormat: Text.PlainText; text: openBtn.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
                                 background: Rectangle { color: "transparent"; border.width: openBtn.visualFocus ? 2 : 0; border.color: Skin.link }
                             }
                         }
@@ -128,7 +138,7 @@ Item {
                             source: visible ? bubble.local : ""
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
-                            TapHandler { onTapped: Qt.openUrlExternally(bubble.local) }
+                            TapHandler { onTapped: view.openSafely(bubble.local, msg.modelData.file_type) }
                             HoverHandler { cursorShape: Qt.PointingHandCursor }
                         }
                         Loader {
@@ -140,20 +150,22 @@ Item {
                                     id: playBtn
                                     text: voice.playbackState === MediaPlayer.PlayingState ? "Pause" : "Play"
                                     onClicked: voice.playbackState === MediaPlayer.PlayingState ? voice.pause() : voice.play()
-                                    contentItem: Text { text: playBtn.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                                    contentItem: Text { textFormat: Text.PlainText; text: playBtn.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
                                     background: Rectangle { color: "transparent"; border.width: playBtn.visualFocus ? 2 : 0; border.color: Skin.link }
                                 }
                                 Text {
+                                    textFormat: Text.PlainText
                                     text: "🎙 " + Math.round(voice.position / 1000) + " / " + Math.round(voice.duration / 1000) + " s"
                                     color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
                                 }
                             }
                         }
                         Text {
+                            textFormat: Text.PlainText
                             visible: bubble.local.length > 0 && !/^(image|audio)\//.test(msg.modelData.file_type)
                             text: "📎 Opened in its app"
                             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
-                            TapHandler { onTapped: Qt.openUrlExternally(bubble.local) }
+                            TapHandler { onTapped: view.openSafely(bubble.local, msg.modelData.file_type) }
                         }
                     }
                     Text {
@@ -172,6 +184,7 @@ Item {
                         HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         id: stamp
                         anchors { right: parent.right; bottom: parent.bottom; rightMargin: 10; bottomMargin: 5 }
                         text: view.time(msg.modelData.at)
@@ -184,6 +197,7 @@ Item {
         }
 
         Text {
+            textFormat: Text.PlainText
             visible: messages.error.length > 0
             Layout.fillWidth: true
             Layout.leftMargin: 14
@@ -196,6 +210,7 @@ Item {
         }
 
         Text {
+            textFormat: Text.PlainText
             visible: recorder.active
             Layout.leftMargin: 14
             text: "● Recording… " + (recorder.item ? Math.round(recorder.item.duration / 1000) : 0) + " s (press ■ to send)"
@@ -247,7 +262,8 @@ Item {
                 text: messages.sending ? "Sending…" : "Send"
                 enabled: box.text.trim().length > 0 && !messages.sending
                 onClicked: messages.send(box.text)
-                contentItem: Text { text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 38; implicitWidth: 80; radius: Skin.pill > 0 ? 19 : 0
                     color: sendButton.enabled ? Skin.accent : "transparent"; border.width: 1; border.color: sendButton.enabled ? Skin.accent : Skin.line }

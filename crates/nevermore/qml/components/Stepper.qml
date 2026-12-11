@@ -34,7 +34,7 @@ SpinBox {
         implicitHeight: 22
         radius: Skin.pill > 0 ? 11 : 2
         color: pressed ? Skin.lineActive : hovered ? Skin.surfaceRaised : "transparent"
-        Text { anchors.centerIn: parent; text: parent.glyph; color: Skin.textMuted; font.pixelSize: 14; font.family: Skin.bodyFont }
+        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: parent.glyph; color: Skin.textMuted; font.pixelSize: 14; font.family: Skin.bodyFont }
     }
     down.indicator: Step {
         x: 3

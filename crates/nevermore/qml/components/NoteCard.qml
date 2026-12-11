@@ -103,14 +103,14 @@ Item {
             id: showButton
             text: "Show"
             onClicked: card.revealed = true
-            contentItem: Text { text: showButton.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+            contentItem: Text { textFormat: Text.PlainText; text: showButton.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
             background: Rectangle { color: "transparent"; border.width: showButton.visualFocus ? 2 : 0; border.color: Skin.link }
         }
         Button {
             id: notSpamButton
             text: "Not spam"
             onClicked: Actions.notSpam(card.pubkey)
-            contentItem: Text { text: notSpamButton.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+            contentItem: Text { textFormat: Text.PlainText; text: notSpamButton.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
             background: Rectangle { color: "transparent"; border.width: notSpamButton.visualFocus ? 2 : 0; border.color: Skin.link }
         }
     }

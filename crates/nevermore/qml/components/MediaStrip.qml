@@ -78,6 +78,7 @@ ColumnLayout {
                     visible: img.status !== Image.Ready && !img.parent.gif
                     color: Skin.surfaceRaised
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: img.status === Image.Error ? "Couldn't load the image" : "Loading…"
                         color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
@@ -91,7 +92,8 @@ ColumnLayout {
                 visible: !parent.loaded
                 text: "Image from " + strip.hostOf(parent.modelData) + "  ·  Show"
                 onClicked: strip.revealed = true
-                contentItem: Text { text: reveal.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: reveal.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideMiddle }
                 background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
                     border.width: reveal.visualFocus ? 2 : 1; border.color: reveal.visualFocus ? Skin.link : Skin.line }

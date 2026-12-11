@@ -23,6 +23,7 @@ ListView {
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
     header: Text {
+        textFormat: Text.PlainText
         width: people.width
         padding: 16
         wrapMode: Text.Wrap
@@ -76,6 +77,7 @@ ListView {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: !modelData.you_follow && !modelData.is_you
                 text: modelData.rank > 0 ? "trust " + modelData.rank : "outside your network"
                 color: Skin.textMuted

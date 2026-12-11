@@ -73,7 +73,7 @@ impl Core {
         if add && !relay.is_empty() && RelayUrl::parse(relay).is_err() {
             return Err(CoreError::Publish("that relay address isn't valid (wss://…)".into()));
         }
-        if !*self.lists_loaded.read().await {
+        if !self.lists_ready().await {
             return Err(CoreError::Publish(
                 "your lists haven't loaded from your relays yet, so changing this now could erase entries. Try again in a moment."
                     .into(),

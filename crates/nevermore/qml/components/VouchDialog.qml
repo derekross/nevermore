@@ -31,6 +31,7 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 12
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: "Vouch for " + dialog.personName + "'s new key"
             color: Skin.text
@@ -41,6 +42,7 @@ Popup {
             Accessible.role: Accessible.Heading
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: "Only vouch after checking with them outside Nostr. Anyone who follows you will see your name on this. You can revoke it later."
@@ -48,7 +50,7 @@ Popup {
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 1
         }
-        Text { text: "How did you check?"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize }
+        Text { textFormat: Text.PlainText; text: "How did you check?"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize }
         Repeater {
             model: ["Met in person", "Voice or video call", "Asked something only they would know"]
             RadioButton {
@@ -57,7 +59,8 @@ Popup {
                 text: modelData
                 checked: dialog.how === modelData
                 onToggled: dialog.how = modelData
-                contentItem: Text { leftPadding: choice.indicator.width + 8; text: choice.text; color: Skin.text
+                contentItem: Text {
+                    textFormat: Text.PlainText; leftPadding: choice.indicator.width + 8; text: choice.text; color: Skin.text
                     font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; verticalAlignment: Text.AlignVCenter }
             }
         }
@@ -79,7 +82,7 @@ Popup {
                 id: falseButton
                 text: "This claim is false"
                 onClicked: { dialog.profile.attestMigration("invalid", note.text); dialog.close(); dialog.done() }
-                contentItem: Text { text: falseButton.text; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                contentItem: Text { textFormat: Text.PlainText; text: falseButton.text; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 13 }
                 background: Rectangle { color: "transparent"; border.width: falseButton.visualFocus ? 2 : 0; border.color: Skin.link }
             }
             Item { Layout.fillWidth: true }
@@ -87,7 +90,8 @@ Popup {
                 id: cancelVouch
                 text: "Cancel"
                 onClicked: dialog.close()
-                contentItem: Text { text: cancelVouch.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: cancelVouch.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 90; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0; color: "transparent"
                     border.width: cancelVouch.visualFocus ? 2 : 1; border.color: cancelVouch.visualFocus ? Skin.link : Skin.line }
@@ -101,7 +105,8 @@ Popup {
                     dialog.profile.attestMigration("valid", "Verified: " + words)
                     dialog.close(); dialog.done()
                 }
-                contentItem: Text { text: vouchButton.text; color: vouchButton.enabled ? Skin.onAccent : Skin.textMuted
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: vouchButton.text; color: vouchButton.enabled ? Skin.onAccent : Skin.textMuted
                     font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 100; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0

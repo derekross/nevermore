@@ -203,7 +203,12 @@ impl Core {
                 Kind::Reaction => w.reactions += 1,
                 Kind::Repost | Kind::GenericRepost => w.reposts += 1,
                 Kind::ZapReceipt => {
-                    if let Ok(facts) = crate::zaps::check_receipt(e) {
+                    let facts = match self.verify_zap(e).await {
+                        Ok(Some(f)) => Some(f),
+                        Ok(None) => crate::zaps::check_receipt(e).ok(),
+                        Err(_) => None,
+                    };
+                    if let Some(facts) = facts {
                         w.zaps += 1;
                         w.sats += facts.msats / 1000;
                     }

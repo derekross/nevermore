@@ -143,7 +143,7 @@ impl Core {
         if url.scheme() != "https" {
             return Err(CoreError::Publish("Blossom servers must use https://".into()));
         }
-        if !*self.lists_loaded.read().await {
+        if !self.lists_ready().await {
             return Err(CoreError::Publish("your lists haven't loaded yet; try again in a moment.".into()));
         }
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
@@ -203,12 +203,12 @@ impl Core {
                 .send()
                 .await;
             match resp {
-                Ok(r) if r.status().is_success() => match r.json::<BlobDescriptor>().await {
-                    Ok(d) if d.sha256.eq_ignore_ascii_case(&sha) => {
+                Ok(r) if r.status().is_success() => match descriptor(r).await {
+                    Ok(d) if d.sha256.eq_ignore_ascii_case(&sha) && served_safely(&d.url, server) => {
                         uploaded = Some(d);
                         break;
                     }
-                    Ok(_) => errors.push(format!("{server}: returned a different file")),
+                    Ok(_) => errors.push(format!("{server}: returned a different file or an unsafe link")),
                     Err(e) => errors.push(format!("{server}: {e}")),
                 },
                 Ok(r) => errors.push(format!("{server}: {}", r.status())),
@@ -230,8 +230,9 @@ impl Core {
                 .await;
             if let Ok(r) = resp
                 && r.status().is_success()
-                && let Ok(d) = r.json::<BlobDescriptor>().await
+                && let Ok(d) = descriptor(r).await
                 && d.sha256.eq_ignore_ascii_case(&sha)
+                && served_safely(&d.url, server)
             {
                 mirrors.push(d.url);
             }
@@ -283,6 +284,18 @@ impl Core {
         let _ = self.store.record_signature(audit).await;
         Ok(signed?)
     }
+}
+
+/// A blob URL a server hands back must be https, or plain http only from a
+/// server you set up as plain http (a local one).
+fn served_safely(url: &str, server: &str) -> bool {
+    url.starts_with("https://") || (url.starts_with("http://") && server.starts_with("http://"))
+}
+
+/// A server's blob descriptor: small JSON, read with a size cap.
+async fn descriptor(r: reqwest::Response) -> Result<BlobDescriptor, String> {
+    let body = crate::dms::read_at_most(r, 64 * 1024).await.ok_or("the server's answer was too large or cut off")?;
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
 /// Publish-ready content for a note with attachments: the text plus each URL

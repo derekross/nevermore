@@ -107,6 +107,7 @@ Popup {
                         font.pixelSize: 14
                     }
                     Text {
+                        textFormat: Text.PlainText
                         visible: modelData.key.length > 0
                         text: modelData.key
                         color: Skin.textMuted
@@ -121,6 +122,7 @@ Popup {
             }
         }
         Text {
+            textFormat: Text.PlainText
             visible: palette.matches.length === 0
             Layout.fillWidth: true
             padding: 20

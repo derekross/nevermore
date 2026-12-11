@@ -250,6 +250,7 @@ impl qobject::Nest {
                 match run_session(&core, &room, speak, muted.clone(), qt.clone()).await {
                     Ok(()) => {}
                     Err(e) => {
+                        let e = redact_token(&e);
                         tracing::info!("nests session: {e}");
                         if attempts >= 3 {
                             let _ = qt.queue(move |this| this.fail(&e));
@@ -562,5 +563,29 @@ async fn run_session(
                 }
             }
         }
+    }
+}
+
+/// Error text without any `jwt=` token in a URL it quotes.
+fn redact_token(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("jwt=") {
+        out.push_str(&rest[..i]);
+        out.push_str("jwt=…");
+        let after = &rest[i + 4..];
+        let end = after.find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | ')' | '\'')).unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tokens_stay_out_of_errors() {
+        let e = super::redact_token("connect https://moq.x/nests/a?jwt=eyJabc.def failed; jwt=zzz&x=1");
+        assert_eq!(e, "connect https://moq.x/nests/a?jwt=… failed; jwt=…&x=1");
     }
 }

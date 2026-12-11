@@ -45,7 +45,8 @@ Popup {
                 id: ok
                 text: dialog.confirmText
                 onClicked: dialog.accept()
-                contentItem: Text { text: ok.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: ok.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 34; implicitWidth: 96; radius: Skin.pill > 0 ? 17 : 0; color: Skin.accent
                     border.width: ok.visualFocus ? 2 : 1; border.color: ok.visualFocus ? Skin.link : Skin.accent }

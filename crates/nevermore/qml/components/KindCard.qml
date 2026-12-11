@@ -62,12 +62,13 @@ ColumnLayout {
                         asynchronous: true
                         sourceSize.width: 112
                     }
-                    Text { anchors.centerIn: parent; visible: !kc.allowed; text: "🖼"; color: Skin.textMuted }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; visible: !kc.allowed; text: "🖼"; color: Skin.textMuted }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
                     Text {
+                        textFormat: Text.PlainText
                         text: kc.labels[kc.type] || ""
                         color: Skin.accent
                         font.family: Skin.bodyFont
@@ -103,6 +104,7 @@ ColumnLayout {
             }
             // Timed calendar events.
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 visible: !!kc.info.start
@@ -164,7 +166,7 @@ ColumnLayout {
                             asynchronous: true
                             sourceSize.width: 64
                         }
-                        Text { anchors.centerIn: parent; visible: !kc.allowed; text: ":"; color: Skin.textMuted }
+                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; visible: !kc.allowed; text: ":"; color: Skin.textMuted }
                         ToolTip.visible: emojiHover.hovered
                         ToolTip.text: ":" + modelData.code + ":"
                         HoverHandler { id: emojiHover }
@@ -193,7 +195,7 @@ ColumnLayout {
                         onClicked: kc.open(modelData.url)
                         ToolTip.visible: hovered
                         ToolTip.text: modelData.url
-                        contentItem: Text { text: lb.text + "  ↗"; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                        contentItem: Text { textFormat: Text.PlainText; text: lb.text + "  ↗"; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
                         background: Rectangle { implicitHeight: 28; color: "transparent"; radius: Skin.pill > 0 ? 14 : 0
                             border.width: lb.visualFocus ? 2 : 1; border.color: lb.visualFocus ? Skin.link : Skin.line }
                     }
@@ -214,6 +216,7 @@ ColumnLayout {
         font.pixelSize: Skin.bodySize
     }
     Text {
+        textFormat: Text.PlainText
         visible: kc.type === "video" && (kc.info.meta || []).length > 0
         text: (kc.info.meta || []).join("  ·  ")
         color: Skin.textMuted
@@ -242,6 +245,7 @@ ColumnLayout {
                 lineHeight: 1.2
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: text.length > 0
                 text: kc.info.source || ""
@@ -267,7 +271,7 @@ ColumnLayout {
         visible: kc.type === "highlight" && (kc.info.links || []).length > 0
         text: visible ? kc.info.links[0].label : ""
         onClicked: kc.open(kc.info.links[0].url)
-        contentItem: Text { text: hlOpen.text + "  ↗"; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+        contentItem: Text { textFormat: Text.PlainText; text: hlOpen.text + "  ↗"; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
         background: Rectangle { color: "transparent"; border.width: hlOpen.visualFocus ? 2 : 0; border.color: Skin.link }
     }
 
@@ -303,7 +307,8 @@ ColumnLayout {
                     if (!vv.started) vv.started = true
                     else player.play()
                 }
-                contentItem: Text { text: player.playbackState === MediaPlayer.PlayingState ? "❚❚" : "▶"; color: Skin.onAccent
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: player.playbackState === MediaPlayer.PlayingState ? "❚❚" : "▶"; color: Skin.onAccent
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.pixelSize: 13 }
                 background: Rectangle { radius: 18; color: playButton.enabled ? Skin.accent : Skin.line
                     border.width: playButton.visualFocus ? 2 : 0; border.color: Skin.link }
@@ -337,6 +342,7 @@ ColumnLayout {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 readonly property int secs: Math.round(player.position > 0 ? player.position / 1000 : vv.total)
                 text: Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0")
                 color: Skin.textMuted
@@ -370,7 +376,8 @@ ColumnLayout {
                         enabled: !rsvp.busy
                         onClicked: rsvp.answer(kc.eventId, modelData.status)
                         Accessible.name: modelData.label + ", " + count + (mine ? ", your answer" : "")
-                        contentItem: Text { text: ans.text; color: ans.mine ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12
+                        contentItem: Text {
+                            textFormat: Text.PlainText; text: ans.text; color: ans.mine ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         background: Rectangle { implicitHeight: 30; implicitWidth: 74; radius: Skin.pill > 0 ? 15 : 2
                             color: ans.mine ? Skin.accent : "transparent"
@@ -378,7 +385,7 @@ ColumnLayout {
                     }
                 }
             }
-            Text { visible: rsvp.error.length > 0; text: rsvp.error; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 12 }
+            Text { textFormat: Text.PlainText; visible: rsvp.error.length > 0; text: rsvp.error; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 12 }
         }
     }
     Component {
@@ -423,6 +430,7 @@ ColumnLayout {
                         font.pixelSize: Skin.bodySize - 1
                     }
                     Text {
+                        textFormat: Text.PlainText
                         id: pct
                         visible: pv.voted || pv.closed
                         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
@@ -453,6 +461,7 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: (pv.t.voters || 0) + ((pv.t.voters || 0) === 1 ? " vote" : " votes")
                           + (pv.closed ? "  ·  Ended" : kc.info.ends ? "  ·  Ends " + kc.fmtTime(kc.info.ends, "") : "")
@@ -469,7 +478,8 @@ ColumnLayout {
                     enabled: pv.picked.length > 0 && !poll.busy
                     text: poll.busy ? "Voting…" : "Vote"
                     onClicked: poll.vote(kc.eventId, pv.picked.join(","))
-                    contentItem: Text { text: voteBtn.text; color: voteBtn.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: voteBtn.text; color: voteBtn.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitWidth: 72; implicitHeight: 28; radius: Skin.pill > 0 ? 14 : 0
                         color: voteBtn.enabled ? Skin.accent : "transparent"; border.width: 1; border.color: Skin.line }

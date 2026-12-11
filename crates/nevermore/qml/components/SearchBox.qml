@@ -63,7 +63,8 @@ Popup {
             implicitHeight: 44
             text: "Search notes and articles for “" + input.text.trim() + "”"
             onClicked: box.search()
-            contentItem: Text { text: parent.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 14
+            contentItem: Text {
+                textFormat: Text.PlainText; text: parent.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 14
                 verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
             background: Rectangle { color: parent.hovered || parent.visualFocus ? Skin.surfaceRaised : "transparent" }
         }

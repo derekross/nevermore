@@ -39,6 +39,7 @@ Item {
                     width: parent.width
                     spacing: 8
                     Text {
+                        textFormat: Text.PlainText
                         text: view.proposals.length === 1 ? "Waiting for your approval" : view.proposals.length + " waiting for your approval"
                         color: Skin.accent
                         font.family: Skin.bodyFont
@@ -60,7 +61,7 @@ Item {
                                 id: pcol
                                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
                                 spacing: 4
-                                Text { text: prop.modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                Text { textFormat: Text.PlainText; text: prop.modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
                                 Text {
                                     Layout.fillWidth: true
                                     visible: prop.modelData.to_text.length > 0
@@ -98,7 +99,8 @@ Item {
                                         id: ok
                                         text: "Approve and sign"
                                         onClicked: assistant.approve(prop.modelData.id)
-                                        contentItem: Text { text: ok.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
+                                        contentItem: Text {
+                                            textFormat: Text.PlainText; text: ok.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
                                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                                         background: Rectangle { implicitHeight: 30; implicitWidth: 130; radius: Skin.pill > 0 ? 15 : 0; color: Skin.accent
                                             border.width: ok.visualFocus ? 2 : 0; border.color: Skin.link }
@@ -107,7 +109,8 @@ Item {
                                         id: no
                                         text: "Reject"
                                         onClicked: assistant.reject(prop.modelData.id)
-                                        contentItem: Text { text: no.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                                        contentItem: Text {
+                                            textFormat: Text.PlainText; text: no.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
                                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                                         background: Rectangle { implicitHeight: 30; implicitWidth: 80; radius: Skin.pill > 0 ? 15 : 0; color: "transparent"
                                             border.width: no.visualFocus ? 2 : 1; border.color: no.visualFocus ? Skin.link : Skin.line }
@@ -132,6 +135,7 @@ Item {
             ScrollBar.vertical: ScrollBar {}
             onCountChanged: Qt.callLater(() => list.positionViewAtEnd())
             header: Text {
+                textFormat: Text.PlainText
                 width: list.width
                 visible: view.chat.length === 0
                 height: visible ? implicitHeight + 16 : 0
@@ -174,6 +178,7 @@ Item {
                 }
             }
             footer: Text {
+                textFormat: Text.PlainText
                 width: list.width
                 visible: assistant.busy
                 height: visible ? 30 : 0

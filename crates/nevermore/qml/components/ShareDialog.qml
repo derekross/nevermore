@@ -25,6 +25,7 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 12
         Text {
+            textFormat: Text.PlainText
             text: "Column shared"
             color: Skin.text
             font.family: Skin.displayFont
@@ -33,6 +34,7 @@ Popup {
             Accessible.role: Accessible.Heading
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: "Anyone can add it in Nevermore with Add column › Import. Sharing again later updates this same address."
@@ -54,7 +56,8 @@ Popup {
                 id: copy
                 text: "Copy address"
                 onClicked: { dialog.Window.window.copyText("nostr:" + dialog.naddr); dialog.close() }
-                contentItem: Text { text: copy.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: copy.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 34; implicitWidth: 120; radius: Skin.pill > 0 ? 17 : 0; color: Skin.accent
                     border.width: copy.visualFocus ? 2 : 1; border.color: copy.visualFocus ? Skin.link : Skin.accent }

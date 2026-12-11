@@ -71,7 +71,8 @@ Popup {
                 id: cancel
                 text: "Cancel"
                 onClicked: dialog.close()
-                contentItem: Text { text: cancel.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: cancel.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 34; implicitWidth: 84; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
                     border.width: cancel.visualFocus ? 2 : 1; border.color: cancel.visualFocus ? Skin.link : Skin.line }
@@ -80,7 +81,8 @@ Popup {
                 id: ok
                 text: dialog.confirmText
                 onClicked: { const cb = dialog.onConfirm; const opt = dialog.optionChecked; dialog.close(); if (cb) cb(opt) }
-                contentItem: Text { text: ok.text; color: dialog.danger ? Skin.dangerText : Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: ok.text; color: dialog.danger ? Skin.dangerText : Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 34; implicitWidth: 96; radius: Skin.pill > 0 ? 17 : 0
                     color: dialog.danger ? "transparent" : Skin.accent

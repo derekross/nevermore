@@ -68,6 +68,7 @@ FocusScope {
             rightPadding: 20
             spacing: 2
             Text {
+                textFormat: Text.PlainText
                 width: parent.width - 40 - (titleActionsLoader.item ? titleActionsLoader.item.width : 0)
                 text: Skin.chrome === "workspaceBar" ? column.title.toLowerCase() : column.title
                 color: Skin.text
@@ -78,6 +79,7 @@ FocusScope {
                 Accessible.role: Accessible.Heading
             }
             Text {
+                textFormat: Text.PlainText
                 width: parent.width - 40
                 visible: text.length > 0
                 text: column.body === null && column.model && column.model.status && column.model.status.length > 0 ? column.model.status : column.subtitle

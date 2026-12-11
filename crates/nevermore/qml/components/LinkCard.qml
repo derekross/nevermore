@@ -67,7 +67,7 @@ Rectangle {
                 anchors.centerIn: parent
                 width: 64; height: 44; radius: 12
                 color: Qt.rgba(0, 0, 0, 0.7)
-                Text { anchors.centerIn: parent; text: "▶"; color: "white"; font.pixelSize: 20 }
+                Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "▶"; color: "white"; font.pixelSize: 20 }
             }
             Loader {
                 anchors.fill: parent
@@ -135,6 +135,7 @@ Rectangle {
                     font.pixelSize: 13
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: preview.state === ""
                     text: "Show preview (contacts " + card.hostOf(card.url) + ")"
                     color: Skin.textMuted

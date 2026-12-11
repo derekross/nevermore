@@ -23,7 +23,8 @@ ColumnLayout {
         id: pb
         property bool primary: false
         property bool danger: false
-        contentItem: Text { text: pb.text; color: pb.primary ? Skin.onAccent : pb.danger ? Skin.dangerText : Skin.text
+        contentItem: Text {
+            textFormat: Text.PlainText; text: pb.text; color: pb.primary ? Skin.onAccent : pb.danger ? Skin.dangerText : Skin.text
             font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: pb.primary ? Font.DemiBold : Font.Normal
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         background: Rectangle { implicitHeight: 34; implicitWidth: pb.contentItem.implicitWidth + 28
@@ -63,8 +64,8 @@ ColumnLayout {
                 allowed: panel.trusted
                 opacity: person.onStage && person.who.online === false ? 0.45 : 1
             }
-            Text { visible: !!person.who.hand; anchors.right: parent.right; anchors.top: parent.top; text: "✋"; font.pixelSize: 14 }
-            Text { visible: !!person.who.muted && person.onStage; anchors.right: parent.right; anchors.bottom: parent.bottom; text: "🔇"; font.pixelSize: 12 }
+            Text { textFormat: Text.PlainText; visible: !!person.who.hand; anchors.right: parent.right; anchors.top: parent.top; text: "✋"; font.pixelSize: 14 }
+            Text { textFormat: Text.PlainText; visible: !!person.who.muted && person.onStage; anchors.right: parent.right; anchors.bottom: parent.bottom; text: "🔇"; font.pixelSize: 12 }
             TapHandler { onTapped: personMenu.popupFor(person.who, person.onStage) }
             HoverHandler { cursorShape: Qt.PointingHandCursor }
         }
@@ -79,6 +80,7 @@ ColumnLayout {
             font.pixelSize: 12
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: person.onStage && (person.who.role === "host" || person.who.role === "admin")
             horizontalAlignment: Text.AlignHCenter
@@ -108,6 +110,7 @@ ColumnLayout {
         visible: !panel.inRoom
         spacing: 10
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: nest.ended ? "This room has ended."
@@ -133,6 +136,7 @@ ColumnLayout {
         visible: panel.inRoom || panel.stage.length > 0
         spacing: 12
         Text {
+            textFormat: Text.PlainText
             text: nest.state === "joining" ? "Connecting…" : "On stage"
             visible: true
             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold
@@ -146,6 +150,7 @@ ColumnLayout {
             }
         }
         Text {
+            textFormat: Text.PlainText
             visible: panel.audience.length > 0
             text: "Listening (" + panel.audience.length + ")"
             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold
@@ -160,6 +165,7 @@ ColumnLayout {
             }
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: nest.error.length > 0
             wrapMode: Text.Wrap
@@ -187,6 +193,6 @@ ColumnLayout {
         title: "End this room?"
         standardButtons: Dialog.Cancel | Dialog.Ok
         onAccepted: nest.endRoom()
-        Text { text: "Everyone is disconnected and the room is marked ended."; color: Skin.text; font.family: Skin.bodyFont; wrapMode: Text.Wrap; width: 320 }
+        Text { textFormat: Text.PlainText; text: "Everyone is disconnected and the room is marked ended."; color: Skin.text; font.family: Skin.bodyFont; wrapMode: Text.Wrap; width: 320 }
     }
 }

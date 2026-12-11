@@ -200,7 +200,7 @@ impl Core {
             }
             _ => {}
         }
-        if !*self.lists_loaded.read().await {
+        if !self.lists_ready().await {
             return Err(CoreError::Publish(
                 "your relay lists haven't loaded yet, so changing them now could erase them. Try again in a moment."
                     .into(),

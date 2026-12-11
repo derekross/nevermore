@@ -20,6 +20,7 @@ ScrollView {
     contentWidth: availableWidth
 
     component Heading: Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         Layout.topMargin: 10
         color: Skin.text

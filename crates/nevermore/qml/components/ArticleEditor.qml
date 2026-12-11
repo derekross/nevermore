@@ -73,6 +73,7 @@ Popup {
             Layout.margins: 14
             spacing: 10
             Text {
+                textFormat: Text.PlainText
                 text: editor.publishedAt ? "Edit article" : "New article"
                 color: Skin.text
                 font.family: Skin.displayFont
@@ -80,6 +81,7 @@ Popup {
                 font.weight: Skin.titleWeight
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: writer.error.length > 0 ? writer.error : writer.status
                 color: writer.error.length > 0 ? Skin.dangerText : Skin.textMuted
@@ -90,7 +92,8 @@ Popup {
             component BarButton: Button {
                 id: bb
                 property bool primary: false
-                contentItem: Text { text: bb.text; color: bb.primary ? Skin.onAccent : (bb.enabled ? Skin.text : Skin.textMuted)
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: bb.text; color: bb.primary ? Skin.onAccent : (bb.enabled ? Skin.text : Skin.textMuted)
                     font.family: Skin.bodyFont; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitHeight: 32; implicitWidth: Math.max(80, bb.contentItem.implicitWidth + 24); radius: Skin.pill > 0 ? 16 : 0
                     color: bb.primary && bb.enabled ? Skin.accent : "transparent"; border.width: bb.visualFocus ? 2 : 1
@@ -133,6 +136,7 @@ Popup {
             header: RowLayout {
                 width: draftList.width
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true; Layout.margins: 16
                     text: draftList.count === 0 ? "No drafts on this computer." : "Drafts on this computer"
                     color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
@@ -154,7 +158,8 @@ Popup {
                         spacing: 2
                         Text { Layout.fillWidth: true; text: drow.modelData.title || "Untitled"; textFormat: Text.PlainText; elide: Text.ElideRight
                             color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; font.weight: Font.DemiBold }
-                        Text { Layout.fillWidth: true; elide: Text.ElideRight; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
+                        Text {
+                            textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
                             text: (drow.modelData.published_at ? "Edits to a published article  ·  " : "") + "Saved " + new Date(drow.modelData.saved_at * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) }
                     }
                     IconButton { iconPath: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"; label: "Delete draft"; onClicked: writer.remove(drow.modelData.d) }
@@ -214,6 +219,7 @@ Popup {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     text: {
                         const words = bodyArea.text.split(/\s+/).filter(w => w.length > 0).length
                         return words + " words  ·  " + Math.max(1, Math.round(words / 238)) + " min read" + (editor.dirty ? "  ·  unsaved" : "")
@@ -240,7 +246,7 @@ Popup {
                     x: 28; y: 24
                     width: preview.width - 56
                     spacing: 12
-                    Text { Layout.fillWidth: true; text: "Preview"; color: Skin.accent; font.family: Skin.bodyFont; font.pixelSize: 11; font.weight: Font.DemiBold }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: "Preview"; color: Skin.accent; font.family: Skin.bodyFont; font.pixelSize: 11; font.weight: Font.DemiBold }
                     Text {
                         Layout.fillWidth: true
                         text: titleField.text.length > 0 ? titleField.text : "Untitled"

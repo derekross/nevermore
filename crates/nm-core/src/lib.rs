@@ -194,7 +194,9 @@ pub struct Core {
     trust: RwLock<trust::TrustState>,
     /// The account's own lists were fetched from relays this session; only
     /// then may contact and mute lists be edited.
-    lists_loaded: RwLock<bool>,
+    /// Whose lists have been fetched from relays this session (edits to a
+    /// list are refused until the current account's are in).
+    lists_loaded: RwLock<Option<PublicKey>>,
     /// Actions the assistant proposed, waiting for your approval.
     proposals: RwLock<assistant::Queue>,
     /// The semantic filters' embedding model, once loaded.
@@ -276,7 +278,7 @@ impl Core {
             discovery_relays: config.discovery_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect(),
             prefs: RwLock::new(prefs),
             trust: RwLock::new(Default::default()),
-            lists_loaded: RwLock::new(false),
+            lists_loaded: RwLock::new(None),
             proposals: RwLock::new(Default::default()),
             embedder: RwLock::new(None),
             embedder_download: tokio::sync::Mutex::new(()),
@@ -344,6 +346,8 @@ impl Core {
 
     pub(crate) async fn signed_in(self: &Arc<Self>, signer: RemoteSigner) -> PublicKey {
         let account = signer.account();
+        // A new session: no list may be edited until this account's are in.
+        *self.lists_loaded.write().await = None;
         *self.signer.write().await = Some(signer);
         tracing::debug!("signer stored");
         {
@@ -360,6 +364,12 @@ impl Core {
         account
     }
 
+    /// Have the signed-in account's lists been fetched? Edits wait for this.
+    pub(crate) async fn lists_ready(&self) -> bool {
+        let loaded = *self.lists_loaded.read().await;
+        loaded.is_some() && loaded == self.account().await
+    }
+
     /// Fetch the user's profile, contact list and every list Nevermore
     /// reads or edits: first from the configured and discovery relays, then
     /// again from the user's own outbox and DM relays (lists that live only
@@ -371,12 +381,22 @@ impl Core {
         // Ask the configured relays directly: the account's own relay list may
         // not be known yet, so outbox routing has nothing to go on.
         let target = ReqTarget::manual(self.bootstrap_relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        match self.client.fetch_events(target).timeout(Duration::from_secs(10)).await {
-            Ok(events) => {
-                tracing::debug!("fetched {} account list events", events.len());
-                self.announce(events.into_iter().collect());
+        // Lists count as loaded only after a fetch that worked: editing a
+        // list we never saw would publish a new one over it.
+        let mut fetched = false;
+        for attempt in 0..3u64 {
+            match self.client.fetch_events(target.clone()).timeout(Duration::from_secs(10)).await {
+                Ok(events) => {
+                    tracing::debug!("fetched {} account list events", events.len());
+                    self.announce(events.into_iter().collect());
+                    fetched = true;
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!("couldn't fetch account lists: {e}");
+                    tokio::time::sleep(Duration::from_secs(5 * (attempt + 1))).await;
+                }
             }
-            Err(e) => tracing::warn!("couldn't fetch account lists: {e}"),
         }
         // Second pass: your own relays, now that your relay lists are known.
         let extra: Vec<RelayUrl> =
@@ -390,9 +410,12 @@ impl Core {
             if let Ok(events) = self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
                 tracing::debug!("fetched {} account list events from your own relays", events.len());
                 self.announce(events.into_iter().collect());
+                fetched = true;
             }
         }
-        *self.lists_loaded.write().await = true;
+        if fetched && self.account().await == Some(account) {
+            *self.lists_loaded.write().await = Some(account);
+        }
         self.load_blocked_relays().await;
         self.load_mutes().await;
         // Edits made in other apps or on other devices, as they happen.

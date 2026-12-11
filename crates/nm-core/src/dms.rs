@@ -447,12 +447,11 @@ impl Core {
             if let Ok(r) = http.get(u).send().await
                 && r.status().is_success()
                 && r.content_length().is_none_or(|l| l as usize <= MAX_FILE)
-                && let Ok(b) = r.bytes().await
-                && b.len() <= MAX_FILE
+                && let Some(b) = read_at_most(r, MAX_FILE).await
                 // The encrypted file must be the one named in the message.
                 && file.x.as_ref().is_none_or(|x| x.eq_ignore_ascii_case(&hex::encode(Sha256::digest(&b))))
             {
-                sealed = Some(b.to_vec());
+                sealed = Some(b);
                 break;
             }
         }
@@ -645,6 +644,19 @@ fn preview(e: &UnsignedEvent) -> String {
         s.push('…');
     }
     s
+}
+
+/// A response body, stopping (and giving up) past `max` bytes: a server
+/// that doesn't say how big the file is can't make us hold an endless one.
+pub(crate) async fn read_at_most(mut r: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    while let Some(chunk) = r.chunk().await.ok()? {
+        out.extend_from_slice(&chunk);
+        if out.len() > max {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]

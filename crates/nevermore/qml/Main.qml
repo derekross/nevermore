@@ -161,6 +161,7 @@ Window {
                         spacing: 10
                         IconButton { anchors.horizontalCenter: parent.horizontalCenter; iconPath: Icons.plus; label: "Add a column (a)"; onClicked: columnBuilder.create() }
                         Text {
+                            textFormat: Text.PlainText
                             visible: deckModel.count === 0 && Decks.loaded
                             text: "This deck is empty. Add a column."
                             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 14
@@ -239,6 +240,7 @@ Window {
             color: Skin.bg
             Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top } height: 1; color: Skin.line }
             Text {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
                 text: "j/k move    h/l column    n new    / search    r reply    f like    z zap    b repost    ctrl+k assistant    ctrl+, settings"
@@ -388,7 +390,11 @@ Window {
 
     // Developer flags: --skin=<name> forces a skin for this run (not saved);
     // --screenshot=<path> saves the window after the first columns load, then quits.
+    // Every flag but --skin works only with --ephemeral (a throwaway profile),
+    // so a crafted launcher can't send files or open things in your account.
+    readonly property bool testMode: Qt.application.arguments.indexOf("--ephemeral") >= 0
     function arg(name) {
+        if (name !== "skin" && !testMode) return ""
         const prefix = "--" + name + "="
         const a = Qt.application.arguments.find(x => x.startsWith(prefix))
         return a ? a.substring(prefix.length) : ""

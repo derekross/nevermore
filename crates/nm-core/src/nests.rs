@@ -99,6 +99,19 @@ impl Room {
         })
     }
 
+    /// May we sign in to this room's auth server as you? Only when it's on
+    /// the same site as the audio server it hands the token to: otherwise a
+    /// room could point "auth" at another service's login and have the
+    /// token (your session there) sent to a server it controls.
+    pub fn auth_matches_server(&self) -> bool {
+        fn site(u: &str) -> Option<String> {
+            let host = Url::parse(u).ok()?.host_str()?.to_lowercase();
+            let labels: Vec<&str> = host.split('.').collect();
+            Some(labels[labels.len().saturating_sub(2)..].join("."))
+        }
+        site(&self.auth).is_some() && site(&self.auth) == site(&self.server)
+    }
+
     /// The MoQ namespace for the room.
     pub fn namespace(&self) -> String {
         format!("nests/{}", self.address)
@@ -230,7 +243,13 @@ impl Core {
     /// The signed NIP-98 event to get a speaking token (your own key).
     pub async fn room_auth_event(self: &Arc<Self>, room: &Room) -> Result<Event, CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
-        self.sign_only(auth_event(&room.auth, me), "Join a Nests room's stage").await
+        if !room.auth_matches_server() {
+            return Err(CoreError::Publish(
+                "this room's sign-in server isn't on the same site as its audio server, so speaking is off".into(),
+            ));
+        }
+        let host = Url::parse(&room.auth).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+        self.sign_only(auth_event(&room.auth, me), &format!("Speak in an audio room (sign in to {host})")).await
     }
 
     /// Start a room you host (live now), on Nests' servers.
@@ -355,6 +374,10 @@ mod tests {
         let pr = parse_presence(&p, &r.address).unwrap();
         assert!(pr.hand && !pr.onstage);
         assert!(parse_presence(&p, "30312:x:y").is_none(), "another room");
+        assert!(r.auth_matches_server(), "defaults: nostrnests.com for both");
+        let mut evil = r.clone();
+        evil.auth = "https://login.example-bank.com".into();
+        assert!(!evil.auth_matches_server());
         let a = auth_event("https://auth.example/", host.public_key());
         assert!(a.tags.iter().any(|t| t.content() == Some("https://auth.example/auth")));
     }

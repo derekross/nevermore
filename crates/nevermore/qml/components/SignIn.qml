@@ -23,12 +23,13 @@ Rectangle {
             visible: Session.npub.length > 0
             text: "← Back to your account"
             onClicked: { if (Session.state === "connecting") Session.cancelConnect(); signIn.back() }
-            contentItem: Text { text: backButton.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 14 }
+            contentItem: Text { textFormat: Text.PlainText; text: backButton.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 14 }
             background: Rectangle { color: "transparent"; border.width: backButton.visualFocus ? 2 : 0; border.color: Skin.link }
         }
         RavenMark { Layout.alignment: Qt.AlignHCenter; size: 64; tiled: true }
 
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             text: "Sign in with your signer"
@@ -39,6 +40,7 @@ Rectangle {
             Accessible.role: Accessible.Heading
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
@@ -82,7 +84,8 @@ Rectangle {
                 enabled: !signIn.busy
                 text: "Connect with Opal or another signer"
                 onClicked: Session.startConnect()
-                contentItem: Text { text: connectButton.text; color: connectButton.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 15
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: connectButton.text; color: connectButton.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 15
                     font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: Skin.pill > 0 ? 24 : 0; color: connectButton.enabled ? Skin.accent : Skin.surfaceRaised
                     border.width: connectButton.visualFocus ? 2 : 0; border.color: Skin.link }
@@ -116,6 +119,7 @@ Rectangle {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     horizontalAlignment: Text.AlignHCenter
@@ -131,7 +135,8 @@ Rectangle {
                         id: openLink
                         text: "Open in signer"
                         onClicked: Qt.openUrlExternally(Session.connectLink)
-                        contentItem: Text { text: openLink.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                        contentItem: Text {
+                            textFormat: Text.PlainText; text: openLink.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         background: Rectangle { implicitHeight: 40; implicitWidth: 140; radius: Skin.pill > 0 ? 20 : 0
                             color: "transparent"; border.width: openLink.visualFocus ? 2 : 1; border.color: openLink.visualFocus ? Skin.link : Skin.line }
@@ -140,7 +145,8 @@ Rectangle {
                         id: cancelLink
                         text: "Cancel"
                         onClicked: Session.cancelConnect()
-                        contentItem: Text { text: cancelLink.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 14
+                        contentItem: Text {
+                            textFormat: Text.PlainText; text: cancelLink.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 14
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         background: Rectangle { implicitHeight: 40; implicitWidth: 90; color: "transparent"
                             border.width: cancelLink.visualFocus ? 2 : 0; border.color: Skin.link }
@@ -149,7 +155,8 @@ Rectangle {
                         id: copyLink
                         text: "Copy link"
                         onClicked: { linkField.selectAll(); linkField.copy(); linkField.deselect() }
-                        contentItem: Text { text: copyLink.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                        contentItem: Text {
+                            textFormat: Text.PlainText; text: copyLink.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         background: Rectangle { implicitHeight: 40; implicitWidth: 110; radius: Skin.pill > 0 ? 20 : 0
                             color: "transparent"; border.width: copyLink.visualFocus ? 2 : 1; border.color: copyLink.visualFocus ? Skin.link : Skin.line }
@@ -172,6 +179,7 @@ Rectangle {
 
             // Option 2: paste a bunker:// link from the signer.
             Label {
+                textFormat: Text.PlainText
                 text: "Or paste a bunker link"
                 color: Skin.textMuted
                 font.family: Skin.bodyFont
@@ -203,7 +211,8 @@ Rectangle {
                     enabled: !signIn.busy && bunkerField.text.length > 0
                     text: "Connect"
                     onClicked: Session.signInWithBunker(bunkerField.text)
-                    contentItem: Text { text: bunkerButton.text; color: bunkerButton.enabled ? Skin.text : Skin.textMuted
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: bunkerButton.text; color: bunkerButton.enabled ? Skin.text : Skin.textMuted
                         font.family: Skin.bodyFont; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitWidth: 100; radius: Skin.pill > 0 ? 22 : 0; color: Skin.surfaceRaised
                         border.width: bunkerButton.visualFocus ? 2 : 0; border.color: Skin.link }

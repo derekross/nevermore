@@ -51,6 +51,7 @@ Popup {
             IconButton { iconPath: Icons.close; label: "Close"; onClicked: picker.close() }
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: text.length > 0
             text: picker.state.loading ? "Loading…"
@@ -107,6 +108,7 @@ Popup {
             }
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: "GIFs from gifverse.net. Searching sends your words there."
             color: Skin.textMuted

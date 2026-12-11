@@ -27,6 +27,7 @@ Switch {
         }
     }
     contentItem: Text {
+        textFormat: Text.PlainText
         leftPadding: toggle.indicator.implicitWidth + toggle.spacing
         text: toggle.text
         color: Skin.textMuted

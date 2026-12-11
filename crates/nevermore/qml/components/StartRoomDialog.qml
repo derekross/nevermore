@@ -25,8 +25,9 @@ Popup {
 
     contentItem: ColumnLayout {
         spacing: 12
-        Text { text: "Start an audio room"; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: Skin.titleSize - 4; font.weight: Skin.titleWeight }
+        Text { textFormat: Text.PlainText; text: "Start an audio room"; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: Skin.titleSize - 4; font.weight: Skin.titleWeight }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: "Live now, hosted by you on Nests' servers (moq.nostrnests.com). Anyone with the link can listen; you choose who speaks."
@@ -60,7 +61,8 @@ Popup {
                 id: cancel
                 text: "Cancel"
                 onClicked: dlg.close()
-                contentItem: Text { text: cancel.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: cancel.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 90; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0; color: "transparent"
                     border.width: cancel.visualFocus ? 2 : 1; border.color: cancel.visualFocus ? Skin.link : Skin.line }
@@ -70,7 +72,8 @@ Popup {
                 text: Actions.busy ? "Starting…" : "Start room"
                 enabled: title.text.trim().length > 0 && !Actions.busy
                 onClicked: if (enabled) Actions.startRoom(title.text, summary.text)
-                contentItem: Text { text: go.text; color: go.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: go.text; color: go.enabled ? Skin.onAccent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 110; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0
                     color: go.enabled ? Skin.accent : Skin.surfaceRaised; border.width: go.visualFocus ? 2 : 0; border.color: Skin.link }

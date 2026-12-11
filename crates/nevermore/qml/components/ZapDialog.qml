@@ -62,6 +62,7 @@ Popup {
             Accessible.role: Accessible.Heading
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: dialog.warning.length > 0
             wrapMode: Text.Wrap
@@ -71,6 +72,7 @@ Popup {
             font.pixelSize: Skin.bodySize - 1
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: dialog.wallet.connected !== true
             wrapMode: Text.Wrap
@@ -91,7 +93,8 @@ Popup {
                     readonly property bool chosen: dialog.sats === modelData && custom.text.length === 0
                     text: "⚡ " + modelData
                     onClicked: { custom.text = ""; dialog.sats = modelData }
-                    contentItem: Text { text: amountButton.text; color: amountButton.chosen ? Skin.onAccent : Skin.text
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: amountButton.text; color: amountButton.chosen ? Skin.onAccent : Skin.text
                         font.family: Skin.bodyFont; font.pixelSize: 14
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitHeight: 36; implicitWidth: amountButton.contentItem.implicitWidth + 24
@@ -130,6 +133,7 @@ Popup {
             Accessible.name: "Zap message"
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: dialog.wallet.connected === true
             text: "Limit " + dialog.wallet.max + " sats per zap · " + dialog.wallet.spentToday + " of " + dialog.wallet.daily + " spent today"
@@ -143,7 +147,8 @@ Popup {
                 id: cancelZap
                 text: "Cancel"
                 onClicked: dialog.close()
-                contentItem: Text { text: cancelZap.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: cancelZap.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 90; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0; color: "transparent"
                     border.width: cancelZap.visualFocus ? 2 : 1; border.color: cancelZap.visualFocus ? Skin.link : Skin.line }
@@ -156,7 +161,8 @@ Popup {
                     Actions.zap(dialog.pubkey, dialog.eventId, dialog.sats, note.text, dialog.warning.length > 0)
                     dialog.close()
                 }
-                contentItem: Text { text: sendZap.text; color: sendZap.enabled ? Skin.onAccent : Skin.textMuted
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: sendZap.text; color: sendZap.enabled ? Skin.onAccent : Skin.textMuted
                     font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 120; implicitHeight: 38; radius: Skin.pill > 0 ? 19 : 0

@@ -108,7 +108,7 @@ ScrollView {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: 0
-                    Text { text: (modelData.n || 0).toLocaleString(Qt.locale(), "f", 0); color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 24; font.weight: Skin.titleWeight }
+                    Text { textFormat: Text.PlainText; text: (modelData.n || 0).toLocaleString(Qt.locale(), "f", 0); color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 24; font.weight: Skin.titleWeight }
                     Muted { text: modelData.label }
                 }
             }
@@ -196,7 +196,7 @@ ScrollView {
             text: widget.busy ? "Working…" : wv.kind === "summary" ? (wv.d.at > 0 ? "Summarize again" : "Summarize") : "Refresh"
             enabled: !widget.busy
             onClicked: widget.refresh()
-            contentItem: Text { text: refresh.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+            contentItem: Text { textFormat: Text.PlainText; text: refresh.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
             background: Rectangle { color: "transparent"; border.width: refresh.visualFocus ? 2 : 0; border.color: Skin.link }
         }
         Item { Layout.preferredHeight: 12 }

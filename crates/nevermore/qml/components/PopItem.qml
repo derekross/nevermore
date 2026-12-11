@@ -12,6 +12,7 @@ MenuItem {
     font.family: Skin.bodyFont
     font.pixelSize: 14
     contentItem: Text {
+        textFormat: Text.PlainText
         text: item.text
         font: item.font
         color: !item.enabled ? Skin.textMuted : item.danger ? Skin.danger : Skin.text
@@ -20,6 +21,7 @@ MenuItem {
         verticalAlignment: Text.AlignVCenter
     }
     indicator: Text {
+        textFormat: Text.PlainText
         visible: item.checkable && item.checked
         x: 12
         anchors.verticalCenter: parent.verticalCenter
@@ -28,6 +30,7 @@ MenuItem {
         font.pixelSize: 14
     }
     arrow: Text {
+        textFormat: Text.PlainText
         visible: item.subMenu !== null
         x: item.width - width - 10
         anchors.verticalCenter: parent.verticalCenter
