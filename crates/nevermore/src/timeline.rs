@@ -505,56 +505,49 @@ impl qobject::Timeline {
                 }
             };
 
-            // Paint from the store right away.
-            let page = core.feed_page(&feed, None, 300).await;
-            let rows: Vec<Row> = judged_rows(&core, &kind, &page).await;
-            resolve_quotes(&core, &qt, &rows);
-            let authors: Vec<PublicKey> = rows
-                .iter()
-                .flat_map(|r| {
-                    std::iter::once(r.author)
-                        .chain(r.reply_to)
-                        .chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
-                })
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect();
+            // Paint from the store right away: the first screenful, then the
+            // rest of the page. Profiles stored from here on reach the live
+            // loop below (it subscribed before this read), so names fill in
+            // as they land.
+            let mut page = core.feed_page(&feed, None, 300).await;
+            let rest = page.split_off(page.len().min(FIRST_PAINT));
             let mut trusted: HashSet<PublicKey> = HashSet::new();
             if let Some(me) = core.account().await {
                 trusted.extend(core.follows(&me).await);
                 trusted.insert(me);
             }
-            let names = names_for(&core.profiles(&authors).await);
-            let all_authors = authors.clone();
-            core.fetch_missing_profiles(authors);
-            let empty = rows.is_empty();
+            let first = judged_rows(&core, &kind, &page).await;
+            let empty = first.is_empty();
+            let (first, names) = paint_prep(&core, &qt, first).await;
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().trusted = trusted;
                 this.as_mut().names(names);
-                this.as_mut().merge(rows);
+                this.as_mut().merge(first);
                 this.set_status(empty, if empty { "Looking on your relays…" } else { "" });
             });
-
-            // Profiles can land just before this column started listening;
-            // look again for names still missing a few times early on.
-            {
-                let (core, qt, authors) = (core.clone(), qt.clone(), all_authors.clone());
-                app::spawn(async move {
-                    for delay in [1u64, 3, 8] {
-                        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
-                        let names = names_for(&core.profiles(&authors).await);
-                        if qt.queue(move |this| this.names(names)).is_err() {
-                            break;
-                        }
-                    }
+            if !rest.is_empty() {
+                let rows = judged_rows(&core, &kind, &rest).await;
+                let (rows, names) = paint_prep(&core, &qt, rows).await;
+                let _ = qt.queue(move |mut this| {
+                    this.as_mut().names(names);
+                    this.as_mut().merge(rows);
                 });
             }
+            // Trust changes come in bursts while the graph builds: re-judge
+            // at most every couple of seconds.
+            let mut trust_due: Option<tokio::time::Instant> = None;
 
             // Then follow new events.
             loop {
+                let mut rejudge_now = false;
                 let next = tokio::select! {
                     Some(until) = older_rx.recv() => Err(until),
                     ev = events.recv() => Ok(ev),
+                    _ = async { tokio::time::sleep_until(trust_due.expect("guarded")).await }, if trust_due.is_some() => {
+                        trust_due = None;
+                        rejudge_now = true;
+                        Ok(Ok(CoreEvent::TrustUpdated))
+                    }
                 };
                 let ev = match next {
                     Ok(ev) => ev,
@@ -585,6 +578,12 @@ impl qobject::Timeline {
                 };
                 let batch = match ev {
                     Ok(CoreEvent::Stored(batch)) => batch,
+                    Ok(CoreEvent::TrustUpdated) if !rejudge_now => {
+                        if trust_due.is_none() {
+                            trust_due = Some(tokio::time::Instant::now() + TRUST_COALESCE);
+                        }
+                        continue;
+                    }
                     Ok(CoreEvent::TrustUpdated) => {
                         let page = core.feed_page(&feed, None, 300).await;
                         let mutes = core.mutes().await;
@@ -886,6 +885,31 @@ fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread
 
 /// Name, picture and avatar shape from a profile.
 type Who = (Option<String>, Option<String>, Option<String>);
+
+/// Rows painted before the rest of the first page is built.
+const FIRST_PAINT: usize = 40;
+/// Trust updates within this long are handled as one.
+const TRUST_COALESCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Quotes, names and missing profiles for rows about to be shown.
+async fn paint_prep(
+    core: &std::sync::Arc<nm_core::Core>,
+    qt: &cxx_qt::CxxQtThread<qobject::Timeline>,
+    rows: Vec<Row>,
+) -> (Vec<Row>, HashMap<PublicKey, Who>) {
+    resolve_quotes(core, qt, &rows);
+    let authors: Vec<PublicKey> = rows
+        .iter()
+        .flat_map(|r| {
+            std::iter::once(r.author).chain(r.reply_to).chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
+        })
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let names = names_for(&core.profiles(&authors).await);
+    core.fetch_missing_profiles(authors);
+    (rows, names)
+}
 
 fn names_for(profiles: &[Event]) -> HashMap<PublicKey, Who> {
     profiles

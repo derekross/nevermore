@@ -574,6 +574,24 @@ impl Core {
                     let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
                     let _ = core.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
                 }
+                // Outbox routing waits (up to a few seconds) for relay lists
+                // to sync. Ask your own relays straight away meanwhile, so
+                // new posts start arriving at once; the store drops the
+                // duplicates when both answer.
+                if !is_search {
+                    let mine: Vec<RelayUrl> =
+                        core.user_relays.read().await.iter().filter_map(|r| RelayUrl::parse(r).ok()).take(5).collect();
+                    if !mine.is_empty() {
+                        let target = ReqTarget::manual(mine.iter().map(|r| (r.clone(), live.clone())));
+                        match core.client.subscribe(target).await {
+                            Ok(output) => {
+                                tracing::debug!("{kind:?} asked your relays in {:?}", started.elapsed());
+                                slot.lock().unwrap().push(output.id().clone());
+                            }
+                            Err(e) => tracing::debug!("couldn't ask your relays for {kind:?}: {e}"),
+                        }
+                    }
+                }
                 let target = if is_search {
                     ReqTarget::manual(search_relays.iter().map(|r| (r.clone(), live.clone())))
                 } else {

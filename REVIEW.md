@@ -110,9 +110,10 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## Next up (from your review, 2026-12-11)
 
-- [ ] **Performance** (plan in `docs/PERFORMANCE.md`): keep decks alive between switches, store
-  readers that don't wait on writers, counts kept as a table, a parsed-event cache, faster
-  first paint.
+- [ ] **Performance** (results in `docs/PERFORMANCE.md`): switch decks (no reload, scroll kept,
+  well under 100 ms); scroll and open columns while relays sync; counts on a busy note. The first
+  launch after updating runs one-time store upgrades (new indexes, a counts table): it can take a
+  little longer on a big store.
 - [ ] Settings › Relays: each relay shows its NIP-11 name, icon and badges (Paid, Auth, Restricted, Search,
   Sync, PoW). Click it for the description, software, NIPs, limits, contact, the operator's profile and
   membership links. Fetched when the tab opens and cached for a day; "Check again" refreshes.

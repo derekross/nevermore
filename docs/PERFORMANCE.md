@@ -100,7 +100,7 @@ Benchmark: `cargo test --release -p nm-core --test bench_store_e2e -- --ignored 
 | 300 profiles | 15 ms | 18 ms |
 | Page + counts while relays write | 14,623 ms (p50) | 23 ms (p50), 54 ms (max) |
 | Saving events | 865/s | 2,500/s |
-| Deck switch (demo store) | ~200 ms, columns reload | ~150 ms, no reload |
+| Deck switch (demo store) | ~200 ms, columns reload | ~150 ms, no reload; **33–82 ms after steps 5–8** |
 
 What made the difference:
 
@@ -129,3 +129,20 @@ names when they land, REQ before gossip). Also keeping whole deck views alive:
 the remaining ~150 ms on a switch is Qt rebuilding the note cards.
 The first launch after this update runs migrations 6–8 once. On a large
 store that can take some seconds.
+
+### Steps 5–8 (2026-12-11)
+
+- **First paint:** a column shows its first 40 rows, then builds the other
+  260 and adds them in one insert (`timeline.rs`, `FIRST_PAINT`).
+- **Trust updates:** a burst of `TrustUpdated` is handled once, 2 s after
+  the first (`TRUST_COALESCE`), instead of a 300-row re-query per update per
+  column.
+- **Names:** the 1/3/8 s re-lookups are gone. The column subscribes before
+  it reads the store, so every profile stored afterwards reaches it and
+  names fill in as they land.
+- **Live REQ:** columns ask your own relays straight away, alongside the
+  outbox-routed subscription that waits for relay lists to sync.
+- **Step 4 (parsed-event cache):** not done. With index-only queries,
+  parsing a page is no longer a measurable share of the time; revisit if a
+  profile says otherwise.
+
