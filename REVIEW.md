@@ -139,6 +139,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
   Videos have "View large".
 - [ ] Settings › Media › Picture cache: pictures are kept on disk (up to 512 MB) so they load fast
   after a restart; shows the size and has Clear.
+- [ ] Profiles of people you don't follow: tap their picture's initial to load it (hover says which
+  server it contacts). Only that picture loads; the setting stays off.
 - [ ] Rows reused while scrolling no longer keep an empty avatar or a "Show preview" link
   for people you follow.
 

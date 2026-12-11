@@ -6,6 +6,7 @@ import app.nevermore
 // Top of a profile column: picture, name, about, follow button.
 Item {
     id: header
+    function hostOf(u) { const m = /^https?:\/\/([^\/?#]+)/.exec(u); return m ? m[1] : "an unknown server" }
     property string pubkey: ""
     property string tab: "notes"
     readonly property alias profileObject: profile
@@ -90,12 +91,29 @@ Item {
             Layout.fillWidth: true
             spacing: 12
             Avatar {
+                id: headerAvatar
                 size: header.compact ? 32 : 56
                 url: profile.picture
                 shape: profile.shape
                 name: profile.name
-                // Profile pictures load like other media: only for people you follow.
+                // Profile pictures load like other media: only for people you
+                // follow, or when you tap to load this one.
+                property string tappedFor: ""
+                readonly property bool canTap: !allowed && profile.picture.length > 0
                 allowed: profile.followed || profile.isMe || MediaPrefs.strangerMedia
+                    || (tappedFor.length > 0 && tappedFor === profile.picture)
+                ToolTip.visible: canTap && avatarHover.hovered
+                ToolTip.text: "Load picture (contacts " + header.hostOf(profile.picture) + ")"
+                HoverHandler { id: avatarHover; enabled: headerAvatar.canTap; cursorShape: Qt.PointingHandCursor }
+                TapHandler { enabled: headerAvatar.canTap; onTapped: headerAvatar.tappedFor = profile.picture }
+                // Test hook (--tap=avatar): tap it once the profile has loaded.
+                Timer {
+                    running: headerAvatar.canTap && header.Window.window && header.Window.window.arg && header.Window.window.arg("tap") === "avatar"
+                    interval: 1500
+                    onTriggered: headerAvatar.tappedFor = profile.picture
+                }
+                Accessible.role: canTap ? Accessible.Button : Accessible.Graphic
+                Accessible.name: canTap ? "Load profile picture" : "Profile picture"
             }
             ColumnLayout {
                 Layout.fillWidth: true
