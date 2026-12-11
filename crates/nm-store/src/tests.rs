@@ -241,3 +241,20 @@ async fn private_messages_are_kept_once_and_grouped() {
     assert_eq!(unopened, vec![[5u8; 32]], "opened and given-up wraps are skipped");
     assert!(store.dm_conversations([8; 32]).await.unwrap().is_empty(), "per account");
 }
+
+#[tokio::test]
+async fn several_authors_kinds_and_since_together() {
+    let s = store();
+    let (a, b, c) = (Keys::generate(), Keys::generate(), Keys::generate());
+    for (k, txt) in [(&a, "from a"), (&b, "from b")] {
+        s.save_event(&note(k, 1, txt, T + 100, vec![])).await.unwrap();
+    }
+    s.save_event(&note(&c, 1, "too old", T - 100, vec![])).await.unwrap();
+    let f = Filter::new()
+        .authors([a.public_key(), b.public_key(), c.public_key()])
+        .kinds([Kind::TextNote, Kind::LongFormTextNote])
+        .since(Timestamp::from_secs(T))
+        .limit(1000);
+    let found = query::run(&s.conn.lock().unwrap(), &f).unwrap();
+    assert_eq!(found.len(), 2);
+}

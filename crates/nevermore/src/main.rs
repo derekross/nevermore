@@ -3,6 +3,7 @@
 mod actions;
 mod app;
 mod article;
+mod assistant;
 mod content;
 mod decks;
 mod kinds;
@@ -22,6 +23,12 @@ mod writer;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 fn main() {
+    // Started by the assistant (Claude Code / OpenCode) as its MCP server:
+    // forward tool calls to the running app, then exit. stdout is the
+    // protocol, so nothing else may print there.
+    if std::env::args().nth(1).as_deref() == Some("--mcp-bridge") {
+        std::process::exit(mcp_bridge());
+    }
     nm_core::install_tls_provider();
     // Logs go to stderr; set RUST_LOG=nm_core=debug for detail. Secrets are never logged.
     tracing_subscriber::fmt()
@@ -62,5 +69,33 @@ fn main() {
 
     if let Some(app) = gui.as_mut() {
         app.exec();
+    }
+}
+
+fn mcp_bridge() -> i32 {
+    let (Some(socket), Some(token)) =
+        (std::env::var_os(nm_core::mcp::SOCKET_ENV), std::env::var(nm_core::mcp::TOKEN_ENV).ok())
+    else {
+        eprintln!("--mcp-bridge is started by Nevermore's assistant, not by hand");
+        return 2;
+    };
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    match rt.block_on(nm_core::mcp::bridge(
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        std::path::Path::new(&socket),
+        &token,
+    )) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("bridge: {e}");
+            1
+        }
     }
 }

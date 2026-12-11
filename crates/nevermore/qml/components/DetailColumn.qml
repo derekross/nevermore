@@ -20,7 +20,7 @@ Item {
         const m = /^profile:([0-9a-f]{64})\/([a-z]+)$/.exec(link)
         if (m) { const t = lastTabs; t[m[1]] = m[2]; lastTabs = t; link = "profile:" + m[1] }
         // Specs from the app itself pass straight through; links get resolved.
-        const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("dm:") || link === "bookmarks" || link === "messages") ? link : Nav.resolve(link)
+        const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("dm:") || link.startsWith("assistant") || link === "bookmarks" || link === "messages") ? link : Nav.resolve(link)
         if (spec === "secret") {
             Actions.notify("That link is a secret key. Never share it, and treat that key as compromised.")
             return
@@ -36,6 +36,7 @@ Item {
         if (spec.startsWith("thread:")) return "Thread"
         if (spec.startsWith("article:")) return "Article"
         if (spec === "messages") return "Messages"
+        if (spec.startsWith("assistant")) return "Assistant"
         if (spec.startsWith("dm:")) return "Conversation"
         if (spec.startsWith("hashtag:")) return "#" + spec.slice(8)
         if (spec.startsWith("search:")) return "Search: " + spec.slice(7)
@@ -58,7 +59,7 @@ Item {
                 // (remembered for this session only).
                 property string tab: isProfile ? (detail.lastTabs[pubkey] || (Window.window && Window.window.arg ? Window.window.arg("tab") : "") || "notes") : ""
                 readonly property bool isArticle: spec.startsWith("article:")
-                readonly property bool isMessages: spec === "messages" || spec.startsWith("dm:")
+                readonly property bool isMessages: spec === "messages" || spec.startsWith("dm:") || spec.startsWith("assistant")
                 readonly property bool feedTab: !isArticle && !isMessages && (!isProfile || ["following", "followers", "about"].indexOf(tab) < 0)
                 property var timeline: null
                 function reopen() {
@@ -77,7 +78,7 @@ Item {
                 focusId: spec.startsWith("thread:") ? spec.slice(7) : ""
                 model: timeline
                 banner: isProfile ? profileBanner : null
-                body: spec === "messages" ? messagesBody : spec.startsWith("dm:") ? conversationBody : isArticle ? articleBody : (!isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody))
+                body: spec.startsWith("assistant") ? assistantBody : spec === "messages" ? messagesBody : spec.startsWith("dm:") ? conversationBody : isArticle ? articleBody : (!isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody))
                 titleActions: actionsRow
                 onReplyRequested: (note) => detail.replyRequested(note)
                 onLinkActivated: (link) => detail.linkActivated(link)
@@ -103,6 +104,11 @@ Item {
                         which: col.tab
                         onOpenProfile: (hex) => detail.open("profile:" + hex)
                     }
+                }
+                Component {
+                    id: assistantBody
+                    // "assistant:<question>" asks right away.
+                    AssistantView { initial: col.spec.startsWith("assistant:") ? col.spec.slice(10) : ""; onLinkActivated: (link) => detail.open(link) }
                 }
                 Component {
                     id: messagesBody

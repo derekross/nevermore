@@ -403,7 +403,7 @@ pub fn spec_from_event(e: &Event) -> Result<FeedSpec, String> {
     }
 }
 
-pub(crate) fn clip(s: &str, n: usize) -> String {
+pub fn clip(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 

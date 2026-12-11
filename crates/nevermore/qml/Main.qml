@@ -36,7 +36,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
-            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm):|bookmarks$|messages$)/.test(root.arg("open"))) detail.open(root.arg("open"))
+            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
     // The active deck's columns, kept in step with Decks by id: a column
@@ -124,7 +124,7 @@ Window {
                 visible: Skin.chrome !== "workspaceBar"
                 onNavigate: (target) => {
                     if (target === "compose") composer.compose()
-                    else if (target === "assistant") palette.open()
+                    else if (target === "assistant") detail.open("assistant")
                     else if (target === "settings") settingsPanel.open()
                     else if (target === "profile") detail.open("nostr:" + Session.npub)
                     else if (target === "search") searchBox.open()
@@ -244,7 +244,7 @@ Window {
     // Links from note content. nostr: and hashtag: stay in the app.
     function openLink(link) {
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
-            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:")
+            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("assistant")
             || link === "bookmarks" || link === "messages") detail.open(link)
         else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
@@ -284,7 +284,11 @@ Window {
         }
     }
     // Free text in the palette: build a column from it (when an assistant is set up).
-    function askAssistant(q) { if (Decks.assistant.length > 0) columnBuilder.describe(q); else detail.open("search:" + q) }
+    function askAssistant(q) {
+        if (Decks.assistant.length === 0) detail.open("search:" + q)
+        else if (/\b(column|feed)\b/i.test(q)) columnBuilder.describe(q)
+        else detail.open("assistant:" + q)
+    }
     SearchBox { id: searchBox; onOpenSpec: (spec) => detail.open(spec) }
     ReportDialog { id: reportDialog }
     ZapDialog { id: zapDialog }

@@ -5,6 +5,7 @@
 mod accounts;
 pub mod ai;
 pub mod articles;
+pub mod assistant;
 mod badges;
 mod blossom;
 mod bookmarks;
@@ -17,6 +18,7 @@ pub mod feedspec;
 pub mod gifs;
 pub mod links;
 mod lists;
+pub mod mcp;
 pub mod polls;
 pub mod pow;
 mod prefs;
@@ -131,6 +133,8 @@ pub enum CoreEvent {
         opened: usize,
         total: usize,
     },
+    /// The assistant's approval queue changed.
+    Proposals,
 }
 
 /// Where Nevermore keeps its files.
@@ -180,6 +184,8 @@ pub struct Core {
     /// The account's own lists were fetched from relays this session; only
     /// then may contact and mute lists be edited.
     lists_loaded: RwLock<bool>,
+    /// Actions the assistant proposed, waiting for your approval.
+    proposals: RwLock<assistant::Queue>,
 }
 
 impl Core {
@@ -256,6 +262,7 @@ impl Core {
             prefs: RwLock::new(prefs),
             trust: RwLock::new(Default::default()),
             lists_loaded: RwLock::new(false),
+            proposals: RwLock::new(Default::default()),
         });
         core.load_safelist().await;
         core.clone().spawn_notification_pump();

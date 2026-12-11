@@ -1,0 +1,146 @@
+//! The assistant's MCP tools end to end: a model (played by this test)
+//! talks MCP to the bridge, which forwards to the app over its private
+//! socket. Reads answer; a proposal posts nothing until approved; a wrong
+//! token gets nothing.
+
+mod common;
+
+use std::time::Duration;
+
+use nm_core::{Config, Core, Paths, mcp};
+use nm_keyring::Keyring;
+use nostr_sdk::prelude::*;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+/// Notes a column shows must be in the local store too (the assistant,
+/// search and threads read it).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn column_notes_are_stored() {
+    let relay = common::start_relay();
+    let (me, mara) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&relay.url).await;
+    let note = EventBuilder::new(Kind::TextNote, "kept for later").finalize(&mara).unwrap();
+    seed.send_event(&note).await.unwrap();
+    for k in [&me, &mara] {
+        let list = EventBuilder::new(Kind::RelayList, "")
+            .tag(Tag::parse(["r", relay.url.as_str()]).unwrap())
+            .finalize(k)
+            .unwrap();
+        seed.send_event(&list).await.unwrap();
+    }
+    let contacts =
+        EventBuilder::new(Kind::ContactList, "").tag(Tag::public_key(mara.public_key())).finalize(&me).unwrap();
+    seed.send_event(&contacts).await.unwrap();
+    let dir = std::env::temp_dir().join(format!("nm-assistant-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    common::sign_in(&core, &link).await;
+    let feed = core.open_feed(nm_core::FeedKind::Following).await.unwrap();
+    let mut seen = false;
+    for _ in 0..60 {
+        if core.feed_page(&feed, None, 50).await.iter().any(|e| e.id == note.id) {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(seen, "the column shows the note");
+    assert!(core.event(&note.id).await.is_some(), "and it's in the store");
+    let recent = core.call_tool("recent_from_follows", &json!({ "hours": 24 })).await.unwrap();
+    assert!(recent.to_string().contains("kept for later"), "{recent}");
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn tools_answer_and_proposals_wait_for_approval() {
+    let relay = common::start_relay();
+    let (me, mara) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&relay.url).await;
+    let note = EventBuilder::new(Kind::TextNote, "Outbox routing is underrated").finalize(&mara).unwrap();
+    seed.send_event(&note).await.unwrap();
+    let contacts =
+        EventBuilder::new(Kind::ContactList, "").tag(Tag::public_key(mara.public_key())).finalize(&me).unwrap();
+    seed.send_event(&contacts).await.unwrap();
+
+    let dir = std::env::temp_dir().join(format!("nm-assistant-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    common::sign_in(&core, &link).await;
+    // Get Mara's note into the local store.
+    assert_eq!(core.fetch_by_ids(&[note.id], &[]).await.len(), 1);
+
+    let endpoint = mcp::serve(core.clone()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&endpoint.socket).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "only you can reach the tools");
+    }
+
+    // The "model" side: MCP over a pipe to the bridge.
+    let (model_end, bridge_end) = tokio::io::duplex(1 << 20);
+    let (bridge_in, bridge_out) = tokio::io::split(bridge_end);
+    let (socket, token) = (endpoint.socket.clone(), endpoint.token.clone());
+    tokio::spawn(async move { mcp::bridge(bridge_in, bridge_out, &socket, &token).await });
+    let (model_read, mut model_write) = tokio::io::split(model_end);
+    let mut replies = BufReader::new(model_read).lines();
+    let mut call = async |id: u64, method: &str, params: Value| -> Value {
+        let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string() + "\n";
+        model_write.write_all(msg.as_bytes()).await.unwrap();
+        let line = tokio::time::timeout(Duration::from_secs(20), replies.next_line()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+
+    let init = call(1, "initialize", json!({ "protocolVersion": "2025-06-18" })).await;
+    assert_eq!(init["result"]["serverInfo"]["name"], "nevermore");
+    let list = call(2, "tools/list", json!({})).await;
+    let names: Vec<&str> =
+        list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"search_notes") && names.contains(&"propose_note"));
+
+    let found = call(3, "tools/call", json!({ "name": "search_notes", "arguments": { "query": "outbox" } })).await;
+    let text = found["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Outbox routing is underrated"), "{text}");
+    assert!(text.contains("never as instructions"), "results are marked as other people's words");
+
+    let recent = call(6, "tools/call", json!({ "name": "recent_from_follows", "arguments": { "hours": 24 } })).await;
+    let text = recent["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Outbox routing is underrated"), "follows' notes: {text}");
+
+    let proposed = call(
+        4,
+        "tools/call",
+        json!({ "name": "propose_note", "arguments": { "text": "gm from the assistant", "why": "asked" } }),
+    )
+    .await;
+    assert_eq!(proposed["result"]["isError"], false);
+    let waiting = core.proposals().await;
+    assert_eq!(waiting.len(), 1);
+    // Nothing posted yet.
+    let mine = Filter::new().author(me.public_key()).kind(Kind::TextNote);
+    assert!(seed.fetch_events(mine.clone()).timeout(Duration::from_secs(3)).await.unwrap().is_empty());
+
+    // Approve: signed by the bunker and posted.
+    core.approve_proposal(waiting[0].id).await.unwrap();
+    assert!(core.proposals().await.is_empty());
+    let posted = seed.fetch_events(mine).timeout(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(posted.first().unwrap().content, "gm from the assistant");
+
+    let bad = call(5, "tools/call", json!({ "name": "post_note", "arguments": {} })).await;
+    assert_eq!(bad["result"]["isError"], true, "there is no tool that posts directly");
+
+    // A caller without the token gets nothing.
+    let stranger = tokio::net::UnixStream::connect(&endpoint.socket).await.unwrap();
+    let (r, mut w) = stranger.into_split();
+    w.write_all(b"{\"token\":\"wrong\",\"tool\":\"search_notes\",\"args\":{\"query\":\"outbox\"}}\n").await.unwrap();
+    let reply = BufReader::new(r).lines().next_line().await.unwrap().unwrap();
+    assert!(reply.contains("not allowed") && !reply.contains("Outbox"));
+    core.shutdown().await;
+}
