@@ -16,14 +16,22 @@ portable to macOS and Windows.
   relays, no memes" and the assistant (Claude Code, or OpenCode with a local
   model) compiles it into an ordinary column form you can read and edit. After
   that, the column runs without the assistant.
+- **An assistant that organizes.** Ask it to summarize your network, explain a
+  thread, find people, or search Nostr (your store plus NIP-50 search relays).
+  Ask for a column and it proposes one with a live preview; you add it to your
+  deck, and optionally share it, with one click. Its answers stream in, and
+  anything it proposes waits for your approval.
 - **Web of trust.** Spam from strangers is collapsed, never deleted, with the
   reason shown. Scores come from your own follow graph, with optional NIP-85
   trust providers.
 - **Compromised and migrated keys.** When people you follow vouch that an
   account was compromised and its owner moved to a new key, you see a warning
   on the profile and on its posts, with a link to the new account.
+- **Posting.** Notes, articles, polls, pictures, video and voice notes from
+  one composer, with mentions, custom emoji, uploads to your Blossom servers,
+  and optional proof of work. Reactions with any emoji, reposts and quotes.
 - **Messages.** Private messages (NIP-17), with files and voice messages,
-  and a Requests inbox for strangers.
+  a Requests inbox for strangers, and a notifications bell.
 - **Rich content.** Articles with highlights and drafts, pictures, video,
   polls, calendar events, listings, git, apps, nsites, badges, and Ditto
   profile themes and avatar shapes.
@@ -31,6 +39,12 @@ portable to macOS and Windows.
   listen, raise your hand, speak, or start your own room.
 - **Three skins.** Gothic, Neon, and Omarchy, which follows your live Omarchy
   theme. `Ctrl+Shift+S` cycles them.
+- **Fast on a big store.** Columns paint from the local store first, decks
+  switch without reloading, and reads never wait behind relay writes
+  (numbers in [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+- **Relays you can see into.** Settings › Relays shows each relay's NIP-11
+  details (name, software, supported NIPs, limits, paid or auth-only), and
+  Settings › About shows the version and build.
 
 <table>
 <tr>
@@ -88,6 +102,10 @@ cargo run --release -p nevermore
 ```
 
 Arch package: `cd packaging/arch && makepkg -si`.
+
+After an update, the first launch may upgrade the local store once (new
+indexes, a counts table). On a large store that takes a little longer than a
+normal start; your data stays where it is.
 
 macOS and Windows builds run in CI as experimental jobs.
 
