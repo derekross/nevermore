@@ -251,18 +251,18 @@ Item {
             iconPath: "M5 12h.01M12 12h.01M19 12h.01"
             label: "More"
             onClicked: noteMenu.popup()
-            Menu {
+            PopMenu {
                 id: noteMenu
-                MenuItem { text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
-                MenuItem { text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
-                MenuItem { text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
-                MenuSeparator {}
-                MenuItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
-                MenuItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
-                MenuItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
+                PopItem { danger: true; text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
+                PopItem { danger: true; text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
+                PopItem { danger: true; text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
+                PopSeparator {}
+                PopItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
+                PopItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
+                PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
                     text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
-                MenuItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
-                MenuItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
+                PopItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
+                PopItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
             }
         }
     }

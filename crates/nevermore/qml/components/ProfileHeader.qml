@@ -83,15 +83,15 @@ Item {
                 iconPath: "M5 12h.01M12 12h.01M19 12h.01"
                 label: "More"
                 onClicked: profileMenu.popup()
-                Menu {
+                PopMenu {
                     id: profileMenu
-                    MenuItem {
+                    PopItem {
                         text: profile.muted ? "Unmute" : "Mute"
                         onTriggered: profile.muted ? Actions.unmute("person", profile.pubkey) : Actions.mute("person", profile.pubkey, true)
                     }
-                    MenuItem { text: "Report…"; onTriggered: header.Window.window.openReport(profile.pubkey, "", profile.name) }
-                    MenuSeparator {}
-                    MenuItem { text: "Copy npub"; onTriggered: header.Window.window.copyText(Nav.link("npub", profile.pubkey)) }
+                    PopItem { danger: true; text: "Report…"; onTriggered: header.Window.window.openReport(profile.pubkey, "", profile.name) }
+                    PopSeparator {}
+                    PopItem { text: "Copy npub"; onTriggered: header.Window.window.copyText(Nav.link("npub", profile.pubkey)) }
                 }
             }
             Button {

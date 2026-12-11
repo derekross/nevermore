@@ -29,6 +29,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
             if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
+            if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
@@ -184,22 +185,22 @@ Window {
                             iconPath: "M5 12h.01M12 12h.01M19 12h.01"
                             label: "Column options"
                             onClicked: columnMenu.popup()
-                            Menu {
+                            PopMenu {
                                 id: columnMenu
-                                MenuItem { text: "Edit…"; enabled: col.shareable; onTriggered: columnBuilder.edit(col.columnId) }
-                                MenuItem { text: col.shared ? "Share again (update)" : "Share…"; enabled: col.shareable
+                                PopItem { text: "Edit…"; enabled: col.shareable; onTriggered: columnBuilder.edit(col.columnId) }
+                                PopItem { text: col.shared ? "Share again (update)" : "Share…"; enabled: col.shareable
                                     onTriggered: shareConfirm.ask(
                                         col.shared ? "Update the shared copy of “" + col.title + "”?" : "Share “" + col.title + "” publicly?",
                                         "This publishes the column's settings as a public Nostr event anyone can import. “People I follow” is shared as a rule, not as your list.",
                                         col.shared ? "Update" : "Share", "", () => Decks.shareColumn(col.columnId)) }
-                                MenuItem { visible: col.imported; height: visible ? implicitHeight : 0
+                                PopItem { visible: col.imported; height: visible ? implicitHeight : 0
                                     text: col.synced ? "Stop syncing with the author" : "Keep in sync with the author"
                                     onTriggered: Decks.setKeepInSync(col.columnId, !col.synced) }
-                                MenuSeparator {}
-                                MenuItem { text: "Move left"; enabled: col.index > 0; onTriggered: Decks.moveColumn(col.columnId, -1) }
-                                MenuItem { text: "Move right"; enabled: col.index < deckModel.count - 1; onTriggered: Decks.moveColumn(col.columnId, 1) }
-                                MenuSeparator {}
-                                MenuItem { text: "Delete column…"
+                                PopSeparator {}
+                                PopItem { text: "Move left"; enabled: col.index > 0; onTriggered: Decks.moveColumn(col.columnId, -1) }
+                                PopItem { text: "Move right"; enabled: col.index < deckModel.count - 1; onTriggered: Decks.moveColumn(col.columnId, 1) }
+                                PopSeparator {}
+                                PopItem { danger: true; text: "Delete column…"
                                     onTriggered: deleteConfirm.ask("Delete “" + col.title + "”?",
                                         "The column is removed from this deck. Its posts stay on Nostr.",
                                         "Delete", col.shared ? "Also delete the shared copy (asks relays to remove it)" : "",
@@ -297,11 +298,13 @@ Window {
     } }
     Connections { target: Actions; enabled: root.arg("pow").length > 0
         function onChanged() { console.warn("TEST notice:", Actions.notice, "progress:", Actions.progress, "busy:", Actions.busy) } }
-    Menu {
+    PopMenu {
         id: deckMenu
-        Repeater {
+        // Decks first: an Instantiator inserts them at the top (a Repeater
+        // would append them after the fixed entries).
+        Instantiator {
             model: root.deckList
-            MenuItem {
+            delegate: PopItem {
                 required property var modelData
                 required property int index
                 text: modelData.name + " (" + modelData.columns.length + ")"
@@ -309,13 +312,15 @@ Window {
                 checked: index === Decks.active
                 onTriggered: Decks.setActive(index)
             }
+            onObjectAdded: (i, item) => deckMenu.insertItem(i, item)
+            onObjectRemoved: (i, item) => deckMenu.removeItem(item)
         }
-        MenuSeparator {}
-        MenuItem { text: "Add a column…"; onTriggered: columnBuilder.create() }
-        MenuItem { text: "New deck…"; onTriggered: prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) }
-        MenuItem { text: "Rename this deck…"
+        PopSeparator {}
+        PopItem { text: "Add a column…"; onTriggered: columnBuilder.create() }
+        PopItem { text: "New deck…"; onTriggered: prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) }
+        PopItem { text: "Rename this deck…"
             onTriggered: { const d = root.deckList[Decks.active]; prompt.ask("Rename deck", d ? d.name : "", "Rename", (name) => Decks.renameDeck(Decks.active, name)) } }
-        MenuItem { text: "Delete this deck…"; enabled: root.deckList.length > 1
+        PopItem { danger: true; text: "Delete this deck…"; enabled: root.deckList.length > 1
             onTriggered: { const d = root.deckList[Decks.active]; deleteConfirm.ask("Delete the “" + (d ? d.name : "") + "” deck?",
                 "Its columns are removed. Columns you shared stay shared.", "Delete", "", () => Decks.removeDeck(Decks.active)) } }
     }
