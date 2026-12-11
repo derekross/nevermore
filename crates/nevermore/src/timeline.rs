@@ -45,6 +45,11 @@ pub mod qobject {
         #[cxx_name = "loadOlder"]
         fn load_older(self: Pin<&mut Timeline>);
         /// The row showing this event (hex id), or -1.
+        /// Ask for this note's counts (hex id); `fresh` fetches from relays
+        /// again even if it was fetched recently (after you acted on it).
+        #[qinvokable]
+        #[cxx_name = "wantStats"]
+        fn want_stats(self: &Timeline, id: &QString, fresh: bool);
         #[qinvokable]
         #[cxx_name = "indexOf"]
         fn index_of(self: &Timeline, id: &QString) -> i32;
@@ -136,6 +141,8 @@ const ROLE_CONTEXT: i32 = 0x0113;
 /// The shown event's kind (e.g. 30023 opens the reader).
 const ROLE_KIND: i32 = 0x0114;
 const ROLE_CARD: i32 = 0x0115;
+/// Counts under the note, as JSON (see `stats_json`), or "" until known.
+const ROLE_STATS: i32 = 0x0116;
 /// Rows per page when scrolling back.
 const OLDER_PAGE: usize = 200;
 
@@ -159,6 +166,9 @@ pub struct TimelineRust {
     older_busy: bool,
     /// Nothing older was found last time: stop asking.
     older_done: bool,
+    /// Counts by note (the original, for reposts), as JSON for QML.
+    stats: HashMap<EventId, String>,
+    stats_tx: Option<tokio::sync::mpsc::UnboundedSender<(EventId, bool)>>,
 }
 
 impl Default for TimelineRust {
@@ -177,6 +187,8 @@ impl Default for TimelineRust {
             older_tx: None,
             older_busy: false,
             older_done: false,
+            stats: HashMap::new(),
+            stats_tx: None,
         }
     }
 }
@@ -417,6 +429,38 @@ impl qobject::Timeline {
         }
     }
 
+    pub fn want_stats(&self, id: &QString, fresh: bool) {
+        if let (Some(tx), Ok(id)) = (&self.stats_tx, EventId::from_hex(&id.to_string())) {
+            let _ = tx.send((id, fresh));
+        }
+    }
+
+    /// New counts arrived: update the rows showing those notes.
+    fn set_stats(mut self: Pin<&mut Self>, stats: HashMap<EventId, String>) {
+        let mut changed = Vec::new();
+        {
+            let mut r = self.as_mut().rust_mut();
+            let fresh: Vec<(EventId, String)> =
+                stats.into_iter().filter(|(id, j)| r.stats.get(id) != Some(j)).collect();
+            if fresh.is_empty() {
+                return;
+            }
+            let ids: HashSet<EventId> = fresh.iter().map(|(id, _)| *id).collect();
+            for (i, row) in r.rows.iter().enumerate() {
+                if ids.contains(&row.target()) {
+                    changed.push(i as i32);
+                }
+            }
+            r.stats.extend(fresh);
+        }
+        let mut roles = QVector::<i32>::default();
+        roles.append(ROLE_STATS);
+        for i in changed {
+            let idx = self.index(i, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&idx, &idx, &roles);
+        }
+    }
+
     pub fn index_of(&self, id: &QString) -> i32 {
         let id = id.to_string();
         self.rows.iter().position(|r| r.target().to_hex() == id).map(|i| i as i32).unwrap_or(-1)
@@ -438,6 +482,9 @@ impl qobject::Timeline {
         let (older_tx, mut older_rx) = tokio::sync::mpsc::unbounded_channel::<Timestamp>();
         self.as_mut().rust_mut().older_tx = Some(older_tx);
         let qt = self.qt_thread();
+        let (stats_tx, stats_rx) = tokio::sync::mpsc::unbounded_channel();
+        self.as_mut().rust_mut().stats_tx = Some(stats_tx);
+        app::spawn(stats_task(core.clone(), qt.clone(), stats_rx));
 
         app::spawn(async move {
             let mut events = core.subscribe();
@@ -677,6 +724,7 @@ impl qobject::Timeline {
             },
             ROLE_KIND => QVariant::from(&(r.kind as i32)),
             ROLE_CARD => s(&r.card),
+            ROLE_STATS => s(self.stats.get(&r.target()).map(String::as_str).unwrap_or("")),
             ROLE_CONTEXT => match &r.context {
                 Some(c) => {
                     let v = match &c.found {
@@ -715,6 +763,7 @@ impl qobject::Timeline {
     pub fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
         let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
         roles.insert(ROLE_ID, QByteArray::from("eventId"));
+        roles.insert(ROLE_STATS, QByteArray::from("stats"));
         roles.insert(ROLE_AUTHOR, QByteArray::from("author"));
         roles.insert(ROLE_CONTENT, QByteArray::from("content"));
         roles.insert(ROLE_AGE, QByteArray::from("age"));
@@ -850,4 +899,62 @@ fn names_for(profiles: &[Event]) -> HashMap<PublicKey, Who> {
         })
         .filter(|(_, (n, pic, shape))| n.is_some() || pic.is_some() || shape.is_some())
         .collect()
+}
+
+/// The counts as QML reads them.
+fn stats_json(e: &nm_core::Engagement) -> String {
+    serde_json::json!({
+        "replies": e.replies,
+        "reposts": e.reposts,
+        "reactions": e.reactions,
+        "zaps": e.zap_sats,
+        "top": e.top.iter().map(|(f, n)| serde_json::json!([f, n])).collect::<Vec<_>>(),
+        "mine": e.mine.as_ref().map(|(f, _)| f.as_str()).unwrap_or(""),
+        "mineId": e.mine.as_ref().map(|(_, id)| id.to_hex()).unwrap_or_default(),
+        "reposted": e.reposted,
+    })
+    .to_string()
+}
+
+/// Counts for notes as they come on screen: batched, from the store at once,
+/// then from relays (at most every five minutes per note unless asked fresh).
+async fn stats_task(
+    core: std::sync::Arc<nm_core::Core>,
+    qt: cxx_qt::CxxQtThread<qobject::Timeline>,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<(EventId, bool)>,
+) {
+    use std::time::{Duration, Instant};
+    let mut fetched: HashMap<EventId, Instant> = HashMap::new();
+    while let Some(first) = rx.recv().await {
+        // Gather what scrolled into view together.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let mut asked: HashMap<EventId, bool> = HashMap::from([first]);
+        while let Ok((id, fresh)) = rx.try_recv() {
+            *asked.entry(id).or_default() |= fresh;
+        }
+        let ids: Vec<EventId> = asked.keys().copied().collect();
+        let send = |counts: HashMap<EventId, nm_core::Engagement>| {
+            let json: HashMap<EventId, String> = counts.iter().map(|(id, e)| (*id, stats_json(e))).collect();
+            qt.queue(move |this| this.set_stats(json)).is_ok()
+        };
+        if !send(core.engagement(&ids).await) {
+            return;
+        }
+        let stale: Vec<EventId> = ids
+            .into_iter()
+            .filter(|id| asked[id] || fetched.get(id).is_none_or(|t| t.elapsed() > Duration::from_secs(300)))
+            .collect();
+        if stale.is_empty() {
+            continue;
+        }
+        for chunk in stale.chunks(50) {
+            core.fetch_engagement(chunk).await;
+            for id in chunk {
+                fetched.insert(*id, Instant::now());
+            }
+            if !send(core.engagement(chunk).await) {
+                return;
+            }
+        }
+    }
 }

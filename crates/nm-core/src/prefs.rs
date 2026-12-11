@@ -51,6 +51,22 @@ pub struct Prefs {
     pub ai_model: String,
     /// Authors you marked "not spam" (hex): spam filters never apply to them.
     pub safelist: Vec<String>,
+    /// Your reactions, in order (up to six). The first is what a click or
+    /// `f` sends; the rest are a press-and-hold away.
+    pub reactions: Vec<String>,
+}
+
+/// The reactions you start with.
+pub const DEFAULT_REACTIONS: [&str; 6] = ["❤️", "🤙", "🔥", "😂", "🫂", "👀"];
+
+/// A reaction someone could pick: an emoji (or "+"), not text.
+pub fn valid_reaction(r: &str) -> bool {
+    let r = r.trim();
+    r == "+"
+        || (!r.is_empty()
+            && r.len() <= 32
+            && r.chars().count() <= 10
+            && !r.chars().any(|c| c.is_whitespace() || c.is_control() || c.is_ascii_alphanumeric()))
 }
 
 impl Default for Prefs {
@@ -75,6 +91,7 @@ impl Default for Prefs {
             ai_backend: String::new(),
             ai_model: String::new(),
             safelist: Vec::new(),
+            reactions: DEFAULT_REACTIONS.iter().map(|r| r.to_string()).collect(),
         }
     }
 }
@@ -100,6 +117,16 @@ impl Prefs {
         self.safelist.sort();
         self.safelist.dedup();
         self.safelist.truncate(2000);
+        let mut reactions: Vec<String> = Vec::new();
+        for r in self.reactions.iter().map(|r| r.trim().to_string()) {
+            if valid_reaction(&r) && !reactions.contains(&r) && reactions.len() < 6 {
+                reactions.push(r);
+            }
+        }
+        if reactions.is_empty() {
+            reactions = DEFAULT_REACTIONS.iter().map(|r| r.to_string()).collect();
+        }
+        self.reactions = reactions;
         self
     }
 }
@@ -115,10 +142,17 @@ mod tests {
         let p = Prefs::load(&dir);
         assert!(p.client_tag);
         assert_eq!(p.pow_bits, 0);
+        assert_eq!(p.reactions.len(), 6);
         let changed = Prefs { pow_bits: 20, ..p };
         changed.save(&dir).unwrap();
         assert_eq!(Prefs::load(&dir).pow_bits, 20);
         assert_eq!(Prefs { pow_bits: 99, ..Prefs::default() }.sanitized().pow_bits, 32);
+        let r = |v: &[&str]| {
+            Prefs { reactions: v.iter().map(|s| s.to_string()).collect(), ..Prefs::default() }.sanitized().reactions
+        };
+        assert_eq!(r(&["🔥", " 🔥 ", "hello", "<b>", "+", "👨‍👩‍👧"]), vec!["🔥", "+", "👨‍👩‍👧"], "emoji only, no repeats");
+        assert_eq!(r(&[]).len(), 6, "never empty");
+        assert_eq!(r(&["1", "2", "3", "4", "5", "6", "7"]).len(), 6);
         std::fs::remove_dir_all(&dir).ok();
     }
 

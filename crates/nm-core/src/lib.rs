@@ -14,6 +14,7 @@ mod client_tag;
 pub mod colform;
 pub mod decks;
 pub mod dms;
+pub mod engagement;
 mod feeds;
 pub mod feedspec;
 pub mod gifs;
@@ -56,6 +57,7 @@ pub use accounts::Accounts;
 pub use badges::Badge;
 pub use blossom::{DEFAULT_BLOSSOM_SERVERS, Uploaded, note_with_media};
 pub use client_tag::{CLIENT_NAME, add_client_tag};
+pub use engagement::Engagement;
 pub use feeds::{
     Feed, FeedKind, LinkTarget, ParentRef, avatar_shape, display_name, is_reply, reply_parent, reply_parents,
     resolve_link,
@@ -64,7 +66,7 @@ pub use feedspec::FeedSpec;
 pub use lists::{MuteItem, Mutes, ReportKind};
 pub use nm_trust;
 pub use nostr_sdk;
-pub use prefs::Prefs;
+pub use prefs::{DEFAULT_REACTIONS, Prefs, valid_reaction};
 pub use publish::{PROFILE_FIELDS, PowChoice, Published};
 pub use relays::{RelayConfig, RelayList};
 pub use settings::{AccountInfo, RelayInfo};

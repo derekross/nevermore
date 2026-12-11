@@ -38,6 +38,13 @@ FocusScope {
         const item = list.currentItem
         return item && item.eventId.length > 0 ? { id: item.eventId, author: item.author, content: item.content, pubkey: item.pubkey } : null
     }
+    /// React to (or take back the reaction on) the selected note; true if it could.
+    function reactToCurrent() {
+        const item = list.currentItem
+        if (!item || !item.hasActions || !item.toggleReaction) return false
+        item.toggleReaction()
+        return true
+    }
     function next() { list.incrementCurrentIndex() }
     function previous() { list.decrementCurrentIndex() }
 
@@ -149,6 +156,8 @@ FocusScope {
                 context: model.context
                 kind: model.kind
                 kindCard: model.card
+                stats: model.stats
+                feed: list.model
                 showContext: column.focusId.length === 0
                 focused: column.focusId.length > 0 && index === column.focusIndex
                 threadAbove: column.focusIndex > 0 && index > 0 && index <= column.focusIndex

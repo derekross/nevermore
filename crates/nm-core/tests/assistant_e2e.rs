@@ -137,8 +137,11 @@ async fn tools_answer_and_proposals_wait_for_approval() {
     assert_eq!(bad["result"]["isError"], true, "there is no tool that posts directly");
 
     // A caller without the token gets nothing.
-    let stranger = tokio::net::UnixStream::connect(&endpoint.socket).await.unwrap();
-    let (r, mut w) = stranger.into_split();
+    #[cfg(unix)]
+    let (r, mut w) = tokio::net::UnixStream::connect(&endpoint.socket).await.unwrap().into_split();
+    #[cfg(windows)]
+    let (r, mut w) =
+        tokio::io::split(tokio::net::windows::named_pipe::ClientOptions::new().open(&endpoint.socket).unwrap());
     w.write_all(b"{\"token\":\"wrong\",\"tool\":\"search_notes\",\"args\":{\"query\":\"outbox\"}}\n").await.unwrap();
     let reply = BufReader::new(r).lines().next_line().await.unwrap().unwrap();
     assert!(reply.contains("not allowed") && !reply.contains("Outbox"));

@@ -469,6 +469,18 @@ impl Core {
         self.verify_zap_with(receipt, false).await
     }
 
+    /// Whether a receipt counts toward a note's zap total, and who zapped how
+    /// much (msats). Unconfirmable receipts (a stranger's wallet, not looked
+    /// up for privacy) count if they hold together; ones proven false don't.
+    pub(crate) async fn zap_counts(&self, receipt: &Event) -> Option<(PublicKey, u64)> {
+        let facts = check_receipt(receipt).ok()?;
+        match self.zap_provider(&facts.recipient, false).await {
+            Ok(Some(key)) if key == receipt.pubkey => Some((facts.zapper, facts.msats)),
+            Ok(_) => None,
+            Err(()) => Some((facts.zapper, facts.msats)),
+        }
+    }
+
     /// As `verify_zap`, looking up the recipient's wallet even if you don't
     /// follow them (you opened their stream or page).
     pub async fn verify_zap_with(&self, receipt: &Event, lookup: bool) -> Result<Option<ZapFacts>, &'static str> {

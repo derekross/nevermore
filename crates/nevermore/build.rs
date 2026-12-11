@@ -15,6 +15,7 @@ const QML: &[&str] = &[
     "qml/components/GlowField.qml",
     "qml/components/Icon.qml",
     "qml/components/IconButton.qml",
+    "qml/components/StatButton.qml",
     "qml/components/MediaStrip.qml",
     "qml/components/NoteCard.qml",
     "qml/components/PeopleList.qml",

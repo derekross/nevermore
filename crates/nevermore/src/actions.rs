@@ -20,6 +20,8 @@ pub mod qobject {
         /// The last result, e.g. "Posted to 4 relays". Cleared by the UI.
         #[qproperty(QString, notice, READ, NOTIFY = changed)]
         #[qproperty(bool, client_tag, cxx_name = "clientTag", READ, NOTIFY = prefs_changed)]
+        /// Your six reactions, as a JSON array; the first is the quick one.
+        #[qproperty(QString, reactions_json, cxx_name = "reactionsJson", READ, NOTIFY = prefs_changed)]
         #[qproperty(i32, pow_bits, cxx_name = "powBits", READ, NOTIFY = prefs_changed)]
         /// Show the ⛏ badge on notes with at least this many bits.
         #[qproperty(i32, pow_badge_min, cxx_name = "powBadgeMin", READ, NOTIFY = prefs_changed)]
@@ -199,6 +201,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "clearNotice"]
         fn clear_notice(self: Pin<&mut Actions>);
+        /// React to a note with this emoji (one of yours, or any emoji).
+        #[qinvokable]
+        fn react(self: Pin<&mut Actions>, event_id: &QString, emoji: &QString);
+        /// Take back your reaction (its event id): a NIP-09 deletion.
+        #[qinvokable]
+        fn unreact(self: Pin<&mut Actions>, reaction_id: &QString);
+        /// Save your reactions (a JSON array of up to six emoji).
+        #[qinvokable]
+        #[cxx_name = "setReactions"]
+        fn set_reactions(self: Pin<&mut Actions>, json: &QString);
         #[qinvokable]
         #[cxx_name = "setClientTag"]
         fn set_client_tag_pref(self: Pin<&mut Actions>, on: bool);
@@ -249,6 +261,7 @@ pub struct ActionsRust {
     progress: QString,
     notice: QString,
     client_tag: bool,
+    reactions_json: QString,
     pow_bits: i32,
     network_notifications: bool,
     pow_badge_min: i32,
@@ -319,6 +332,7 @@ impl qobject::Actions {
         {
             let mut r = self.as_mut().rust_mut();
             r.client_tag = prefs.client_tag;
+            r.reactions_json = QString::from(&serde_json::to_string(&prefs.reactions).unwrap_or_default());
             r.pow_bits = prefs.pow_bits as i32;
             r.network_notifications = prefs.notifications_network_only;
             r.pow_badge_min = prefs.pow_badge_min as i32;
@@ -428,9 +442,46 @@ impl qobject::Actions {
         );
     }
 
+    /// React with your first reaction (`f`, or a click).
     pub fn like(self: Pin<&mut Self>, event_id: &QString) {
         let Ok(id) = EventId::from_hex(&event_id.to_string()) else { return };
-        self.run("Liked", false, move |core, _| async move { core.react(&id, "+").await });
+        self.run("Reacted", false, move |core, _| async move {
+            let first = core.prefs().await.reactions.into_iter().next().unwrap_or_else(|| "+".into());
+            core.react(&id, &first).await
+        });
+    }
+
+    pub fn react(self: Pin<&mut Self>, event_id: &QString, emoji: &QString) {
+        let Ok(id) = EventId::from_hex(&event_id.to_string()) else { return };
+        let emoji = emoji.to_string().trim().to_string();
+        if !nm_core::valid_reaction(&emoji) {
+            return;
+        }
+        self.run("Reacted", false, move |core, _| async move { core.react(&id, &emoji).await });
+    }
+
+    pub fn unreact(self: Pin<&mut Self>, reaction_id: &QString) {
+        let Ok(id) = EventId::from_hex(&reaction_id.to_string()) else { return };
+        self.run("Took back your reaction", false, move |core, _| async move { core.unreact(&id).await });
+    }
+
+    pub fn set_reactions(self: Pin<&mut Self>, json: &QString) {
+        let Ok(list) = serde_json::from_str::<Vec<String>>(&json.to_string()) else { return };
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.reactions = list;
+            let result = core.set_prefs(prefs).await;
+            let prefs = core.prefs().await;
+            let _ = qt.queue(move |mut this| {
+                if let Err(e) = result {
+                    this.as_mut().rust_mut().notice = QString::from(e.to_string().as_str());
+                    this.as_mut().changed();
+                }
+                this.apply_prefs(&prefs);
+            });
+        });
     }
 
     pub fn repost(self: Pin<&mut Self>, event_id: &QString) {

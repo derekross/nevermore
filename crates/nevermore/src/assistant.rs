@@ -258,6 +258,18 @@ pub async fn ask(core: &std::sync::Arc<nm_core::Core>, question: &str) -> Result
             .map(|e| ENDPOINT.get_or_init(|| e).clone())
             .map_err(|e| nm_core::CoreError::Publish(format!("couldn't start the assistant's tools: {e}")))?,
     };
+    core.ask_assistant(&ep, &[bridge_exe(), "--mcp-bridge".into()], question).await
+}
+
+/// This program, for the assistant to start as its tool bridge. If the file
+/// was replaced while running (a rebuild or an upgrade), its old path no
+/// longer exists and the assistant would get no tools: on Linux, point at the
+/// running binary itself instead.
+fn bridge_exe() -> String {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    core.ask_assistant(&ep, &[exe, "--mcp-bridge".into()], question).await
+    #[cfg(target_os = "linux")]
+    if exe.ends_with(" (deleted)") || !std::path::Path::new(&exe).exists() {
+        return format!("/proc/{}/exe", std::process::id());
+    }
+    exe
 }

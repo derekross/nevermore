@@ -253,6 +253,48 @@ Popup {
                         Text { textFormat: Text.PlainText; text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
 
+                    // ---- Reactions
+                    SectionTitle { text: "Reactions" }
+                    RowLayout {
+                        id: reactionRow
+                        spacing: 8
+                        readonly property var saved: { try { return JSON.parse(Actions.reactionsJson) } catch (e) { return [] } }
+                        function save() {
+                            const list = []
+                            for (let i = 0; i < reactionSlots.count; i++) {
+                                const t = reactionSlots.itemAt(i).text.trim()
+                                if (t.length > 0) list.push(t)
+                            }
+                            Actions.setReactions(JSON.stringify(list))
+                        }
+                        // Show what was actually saved (invalid entries are dropped).
+                        onSavedChanged: { for (let i = 0; i < reactionSlots.count; i++) reactionSlots.itemAt(i).text = saved[i] || "" }
+                        Repeater {
+                            id: reactionSlots
+                            model: 6
+                            TextField {
+                                id: slot
+                                required property int index
+                                text: reactionRow.saved[index] || ""
+                                Layout.preferredWidth: 46
+                                Layout.preferredHeight: 40
+                                horizontalAlignment: TextInput.AlignHCenter
+                                maximumLength: 10
+                                font.pixelSize: 20
+                                color: Skin.text
+                                placeholderText: "·"
+                                placeholderTextColor: Skin.textMuted
+                                background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                    border.width: slot.activeFocus || slot.index === 0 ? 2 : 1
+                                    border.color: slot.activeFocus ? Skin.link : (slot.index === 0 ? Skin.accent : Skin.line) }
+                                onEditingFinished: reactionRow.save()
+                                Accessible.name: index === 0 ? "First reaction (sent by a click or f)" : "Reaction " + (index + 1)
+                            }
+                        }
+                        SmallButton { text: "Reset"; onClicked: Actions.setReactions("[]") }
+                    }
+                    Quiet { text: "Six reactions to choose from: hold or right-click the reaction button on a note. The first (outlined) is what a click or f sends. An emoji each; \"+\" is a plain like." }
+
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

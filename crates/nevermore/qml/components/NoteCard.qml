@@ -47,14 +47,43 @@ Item {
 
     readonly property int headerHeight: repostedBy.length > 0 ? 22 : 0
     readonly property bool hasActions: eventId.length > 0 && action === ""
-    // A long header ("↳ replying to …") has no room for the buttons beside
-    // it: they go under the note instead, in space kept for them.
-    readonly property bool actionsBelow: hasActions && headerLine.implicitWidth > body.width - actionBar.width - 8
     implicitHeight: collapsed ? collapsedRow.implicitHeight + 20
                               : Math.max(body.implicitHeight, 44) + headerHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
-                                + (actionsBelow ? actionBar.height + 2 : 0)
-    readonly property bool showActions: card.current || hover.hovered || card.activeFocus
-    HoverHandler { id: hover }
+
+    /// The column's model (a Timeline): asked for this note's counts.
+    property var feed: null
+    /// Counts from the model (JSON, "" until known).
+    property string stats: ""
+    readonly property var st: stats.length > 0 ? JSON.parse(stats)
+        : ({ replies: 0, reposts: 0, reactions: 0, zaps: 0, top: [], mine: "", mineId: "", reposted: false })
+    // What you just did, shown at once; the real counts replace it.
+    property string myReaction: st.mine
+    property int reactionDelta: 0
+    property bool myRepost: st.reposted
+    property int repostDelta: 0
+    onStatsChanged: { myReaction = st.mine; myRepost = st.reposted; reactionDelta = 0; repostDelta = 0 }
+    function askStats(fresh) { if (feed && hasActions && feed.wantStats) feed.wantStats(eventId, fresh) }
+    onEventIdChanged: askStats(false)
+    Component.onCompleted: askStats(false)
+    Timer { id: refresh; interval: 2500; onTriggered: card.askStats(true) }
+
+    function react(emoji) {
+        if (myReaction.length > 0) return
+        if (emoji.length > 0) Actions.react(eventId, emoji); else Actions.like(eventId)
+        const first = JSON.parse(Actions.reactionsJson || "[]")[0] || "❤️"
+        myReaction = emoji.length > 0 ? emoji : first
+        reactionDelta += 1
+        refresh.restart()
+    }
+    function toggleReaction() {
+        if (myReaction.length === 0) { react(""); return }
+        // Taking it back needs its event; until the counts know it, wait.
+        if (st.mineId.length === 0) return
+        Actions.unreact(st.mineId)
+        myReaction = ""
+        reactionDelta -= 1
+        refresh.restart()
+    }
     TapHandler {
         enabled: !card.collapsed
         // Opens the thread; taps on links and buttons are handled by them first.
@@ -246,56 +275,102 @@ Item {
             onScreen: card.onScreen
         }
 
-    }
-
-        // Reply, repost, like. Shown on hover or for the selected note
-        // (always there for keyboard and screen-reader users via r / b / f).
-    Row {
-        id: actionBar
-        x: card.width - width - 10
-        y: card.actionsBelow ? card.height - height - (Skin.chrome === "floatingRail" ? 10 : 6) : 6 + card.headerHeight
-        visible: card.hasActions && card.showActions && !card.collapsed
-        spacing: 0
-        z: 2
-            Repeater {
-                model: [
-                    { label: "Reply", key: "r", path: "M9 14L4 9l5-5M4 9h11a5 5 0 015 5v6" },
-                    { label: "Repost", key: "b", path: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3" },
-                    { label: "Like", key: "f", path: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z" },
-                    { label: "Zap", key: "z", path: "M13 2L4 14h7l-1 8 9-12h-7z" }
-                ]
-                IconButton {
-                    required property var modelData
-                    implicitWidth: 32
-                    implicitHeight: 32
-                    iconPath: modelData.path
-                    label: modelData.label + " (" + modelData.key + ")"
-                    onClicked: {
-                        if (modelData.label === "Reply") card.replyRequested()
-                        else if (modelData.label === "Repost") Actions.repost(card.eventId)
-                        else if (modelData.label === "Zap") card.Window.window.openZap(card.pubkey, card.eventId, card.author)
-                        else Actions.like(card.eventId)
+        // Replies, reposts, reactions, zaps. Keys: r, b, f, z.
+        RowLayout {
+            visible: card.hasActions
+            Layout.fillWidth: true
+            Layout.leftMargin: -8
+            Layout.topMargin: 2
+            spacing: 2
+            StatButton {
+                iconPath: "M9 14L4 9l5-5M4 9h11a5 5 0 015 5v6"
+                label: "Reply (r)"
+                count: card.st.replies
+                onClicked: card.replyRequested()
+            }
+            StatButton {
+                iconPath: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3"
+                label: card.myRepost ? "You reposted this" : "Repost (b)"
+                count: card.st.reposts + card.repostDelta
+                active: card.myRepost
+                activeColor: Skin.link
+                onClicked: {
+                    if (card.myRepost) return
+                    Actions.repost(card.eventId)
+                    card.myRepost = true
+                    card.repostDelta += 1
+                    refresh.restart()
+                }
+            }
+            StatButton {
+                id: reactButton
+                iconPath: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z"
+                // Yours, else the most used ones.
+                emoji: card.myReaction.length > 0 ? card.myReaction
+                     : card.st.top.slice(0, 2).map(t => t[0]).join("")
+                label: card.myReaction.length > 0 ? "Take back your reaction"
+                     : "React (f) · hold or right-click for more"
+                count: Math.max(0, card.st.reactions + card.reactionDelta)
+                active: card.myReaction.length > 0
+                onClicked: card.toggleReaction()
+                onPressAndHold: if (card.myReaction.length === 0) picker.open()
+                TapHandler { acceptedButtons: Qt.RightButton; onTapped: if (card.myReaction.length === 0) picker.open() }
+                Popup {
+                    id: picker
+                    y: -height - 4
+                    padding: 4
+                    background: Rectangle {
+                        color: Skin.chrome === "floatingRail" ? "#1a1228" : Skin.surfaceRaised
+                        radius: Skin.avatarRound ? height / 2 : Skin.radius / 2
+                        border.width: 1
+                        border.color: Skin.lineActive
+                    }
+                    contentItem: Row {
+                        spacing: 2
+                        Repeater {
+                            model: JSON.parse(Actions.reactionsJson || "[]")
+                            AbstractButton {
+                                id: face
+                                required property string modelData
+                                implicitWidth: 36; implicitHeight: 36
+                                hoverEnabled: true
+                                Accessible.name: "React " + modelData
+                                onClicked: { picker.close(); card.react(modelData) }
+                                background: Rectangle { radius: width / 2; color: face.hovered || face.visualFocus ? Skin.surface : "transparent" }
+                                contentItem: Text { textFormat: Text.PlainText; text: face.modelData; font.pixelSize: face.hovered ? 22 : 19
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
+                        }
                     }
                 }
             }
-        IconButton {
-            implicitWidth: 32
-            implicitHeight: 32
-            iconPath: "M5 12h.01M12 12h.01M19 12h.01"
-            label: "More"
-            onClicked: noteMenu.popup()
-            PopMenu {
-                id: noteMenu
-                PopItem { danger: true; text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
-                PopItem { danger: true; text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
-                PopItem { danger: true; text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
-                PopSeparator {}
-                PopItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
-                PopItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
-                PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
-                    text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
-                PopItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
-                PopItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
+            StatButton {
+                iconPath: "M13 2L4 14h7l-1 8 9-12h-7z"
+                label: "Zap (z)"
+                count: card.st.zaps
+                activeColor: Skin.accent
+                onClicked: card.Window.window.openZap(card.pubkey, card.eventId, card.author)
+            }
+            Item { Layout.fillWidth: true }
+            IconButton {
+                implicitWidth: 30
+                implicitHeight: 30
+                iconPath: "M5 12h.01M12 12h.01M19 12h.01"
+                label: "More"
+                onClicked: noteMenu.popup()
+                PopMenu {
+                    id: noteMenu
+                    PopItem { danger: true; text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
+                    PopItem { danger: true; text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
+                    PopItem { danger: true; text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
+                    PopSeparator {}
+                    PopItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
+                    PopItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
+                    PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
+                        text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
+                    PopItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
+                    PopItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
+                }
             }
         }
     }

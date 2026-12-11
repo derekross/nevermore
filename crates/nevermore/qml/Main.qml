@@ -461,7 +461,7 @@ Window {
     Shortcut { sequence: "Ctrl+Tab"; enabled: root.keysLive && root.deckList.length > 1; onActivated: Decks.setActive((Decks.active + 1) % root.deckList.length) }
     Shortcut { sequence: "/"; enabled: root.keysLive; onActivated: searchBox.open() }
     Shortcut { sequence: "r"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) composer.replyToNote(n) } }
-    Shortcut { sequence: "f"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.like(n.id) } }
+    Shortcut { sequence: "f"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c && !c.reactToCurrent()) { const n = root.selectedNote(); if (n) Actions.like(n.id) } } }
     Shortcut { sequence: "z"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) root.openZap(n.pubkey, n.id, n.author) } }
     Shortcut { sequence: "b"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.repost(n.id) } }
     Shortcut { sequence: "Ctrl+,"; enabled: Session.state === "signedIn"; onActivated: settingsPanel.open() }

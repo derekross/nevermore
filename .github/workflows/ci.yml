@@ -40,7 +40,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: End-to-end tests (local nak relay, throwaway keys)
         run: |
-          go install fiatjaf.com/nak@latest
+          go install github.com/fiatjaf/nak@v0.22.3
           export PATH="$HOME/go/bin:$PATH"
           cargo test --workspace --locked -- --ignored
       - name: Offscreen smoke test
