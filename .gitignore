@@ -3,3 +3,4 @@ target/
 !crates/*/assets/**/*.png
 .env
 .qmlls.ini
+node_modules

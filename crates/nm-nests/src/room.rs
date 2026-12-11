@@ -209,9 +209,6 @@ pub fn catalog_json() -> Result<String> {
     catalog.to_json().map_err(moq)
 }
 
-/// Frames per group (one second): a late listener starts within a second.
-const GROUP_FRAMES: u64 = 50;
-
 async fn publish(broadcast: &mut moq_net::broadcast::Producer, mut mic: mpsc::Receiver<Vec<f32>>) -> Result<()> {
     let catalog = broadcast
         .create_track(hang::catalog::Catalog::DEFAULT_NAME, hang::catalog::Catalog::default_track_info())
@@ -225,34 +222,38 @@ async fn publish(broadcast: &mut moq_net::broadcast::Producer, mut mic: mpsc::Re
         .finish()
         .map_err(moq)?;
     let track = broadcast
-        .create_track("audio", hang::container::track_info(hang::catalog::PRIORITY.audio))
+        // Scale-less, so groups are numbered 0, 1, 2…: the Nests web player
+        // expects consecutive group numbers (a timed track would number them
+        // by start time, and it would skip every other one). Frame times are
+        // in each payload (hang's legacy container) either way.
+        .create_track(
+            "audio",
+            moq_net::track::Info::default()
+                .with_max_age(hang::container::MAX_AGE)
+                .with_priority(hang::catalog::PRIORITY.audio),
+        )
         .ok_or_else(|| Error::Moq("audio track exists".into()))?;
     let mut encoder = Encoder::new()?;
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME * 4);
     let mut n: u64 = 0;
-    let mut group: Option<moq_net::group::Producer> = None;
     while let Some(chunk) = mic.recv().await {
         pending.extend(chunk);
         while pending.len() >= FRAME {
             let pcm: Vec<f32> = pending.drain(..FRAME).collect();
             let packet = encoder.encode(&pcm)?;
             let ts = moq_net::Timestamp::from_micros(n * 20_000).map_err(moq)?;
-            let frame = hang::container::Frame { timestamp: ts, payload: packet.into() };
-            if n.is_multiple_of(GROUP_FRAMES) {
-                if let Some(g) = group.take() {
-                    let _ = g.finish();
-                }
-                let mut buf = BytesMut::new();
-                frame.encode(&mut buf).map_err(moq)?;
-                group = Some(track.append_group(moq_net::frame::Frame::new(ts, buf.freeze())).map_err(moq)?);
-            } else if let Some(g) = group.as_mut() {
-                frame.write_to(g).map_err(moq)?;
-            }
+            // One frame per group, closed at once, as the Nests web client
+            // publishes: its player skips whole groups that lag its 150 ms
+            // target, and every Opus frame stands alone anyway.
+            let mut buf = BytesMut::new();
+            hang::container::Frame { timestamp: ts, payload: packet.into() }.encode(&mut buf).map_err(moq)?;
+            track
+                .append_group(moq_net::frame::Frame::new(moq_net::Timestamp::unscaled(n), buf.freeze()))
+                .map_err(moq)?
+                .finish()
+                .map_err(moq)?;
             n += 1;
         }
-    }
-    if let Some(g) = group.take() {
-        let _ = g.finish();
     }
     Ok(())
 }
