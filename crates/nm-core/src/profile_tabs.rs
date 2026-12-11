@@ -249,7 +249,10 @@ impl Core {
     }
 
     /// The About tab.
-    pub async fn profile_about(self: &Arc<Self>, pk: &PublicKey) -> About {
+    /// What the About tab shows. With `network`, first asks relays for zaps
+    /// and vouches (in parallel, a few seconds at most); without, answers
+    /// from the store at once.
+    pub async fn profile_about(self: &Arc<Self>, pk: &PublicKey, network: bool) -> About {
         let me = self.account().await;
         let mut about = About::default();
         let score = self.trust.read().await.graph.score(pk);
@@ -267,8 +270,10 @@ impl Core {
         let zaps = Filter::new().pubkey(*pk).kind(Kind::ZapReceipt).limit(500);
         let vouches_about = Filter::new().pubkey(*pk).kind(Kind::from(nm_trust::attest::KIND_ATTESTATION));
         let vouches_by = Filter::new().author(*pk).kind(Kind::from(nm_trust::attest::KIND_ATTESTATION));
-        for f in [zaps.clone(), vouches_about.clone(), vouches_by.clone()] {
-            if let Ok(events) = self.client.fetch_events(f).timeout(Duration::from_secs(8)).await {
+        if network {
+            let get = |f: Filter| async move { self.client.fetch_events(f).timeout(Duration::from_secs(5)).await };
+            let (a, b, c) = tokio::join!(get(zaps.clone()), get(vouches_about.clone()), get(vouches_by.clone()));
+            for events in [a, b, c].into_iter().flatten() {
                 self.announce(events.into_iter().collect());
             }
         }
@@ -292,7 +297,9 @@ impl Core {
             about.following_count = list.tags.public_keys().count();
             about.follows_you = me.is_some_and(|me| list.tags.public_keys().any(|p| p == me));
         }
-        if let Ok(oldest) = self.store.query(Filter::new().author(*pk)).await {
+        // Oldest of their recent-most 2000 stored events: loading everything
+        // they ever posted just for this made the tab slow.
+        if let Ok(oldest) = self.store.query(Filter::new().author(*pk).limit(2000)).await {
             about.first_seen = oldest.into_iter().map(|e| e.created_at.as_secs()).min();
         }
         let to_vouch = |e: &Event, about_key: Option<PublicKey>| {

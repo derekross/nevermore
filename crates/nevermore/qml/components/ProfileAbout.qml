@@ -42,7 +42,8 @@ ScrollView {
         y: 12
         spacing: 6
 
-        Line { visible: !aboutView.a; text: "Looking on their relays…" }
+        Line { visible: !aboutView.a; text: "Loading…" }
+        Line { visible: !!aboutView.a && aboutView.a.loading; text: "Checking relays for zaps, vouches and badges…" }
 
         Heading { visible: !!aboutView.a; text: "Trust" }
         Line {
@@ -67,9 +68,9 @@ ScrollView {
             text: aboutView.a && aboutView.a.first_seen ? "Oldest post seen: " + new Date(aboutView.a.first_seen * 1000).toLocaleDateString() : ""
         }
 
-        Heading { visible: !!aboutView.a && aboutView.a.badges.length > 0; text: "Badges" }
+        Heading { visible: !!aboutView.a && (aboutView.a.badges || []).length > 0; text: "Badges" }
         Repeater {
-            model: aboutView.a ? aboutView.a.badges : []
+            model: aboutView.a ? (aboutView.a.badges || []) : []
             RowLayout {
                 required property var modelData
                 Layout.fillWidth: true

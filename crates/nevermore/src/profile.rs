@@ -248,17 +248,24 @@ impl qobject::Profile {
         let Some(core) = app::core() else { return };
         let qt = self.qt_thread();
         app::spawn(async move {
-            let about = core.profile_about(&pk).await;
-            let badges = core.profile_badges(&pk).await;
-            let mut v = serde_json::to_value(&about).unwrap_or_default();
-            v["badges"] = serde_json::to_value(&badges).unwrap_or_default();
-            let json = v.to_string();
-            let _ = qt.queue(move |mut this| {
-                if this.pubkey.to_string() == pk.to_hex() {
-                    this.as_mut().rust_mut().about_json = QString::from(&json);
-                    this.people_changed();
+            let send = |about: nm_core::profile_tabs::About, badges: Option<serde_json::Value>, loading: bool| {
+                let mut v = serde_json::to_value(&about).unwrap_or_default();
+                if let Some(b) = badges {
+                    v["badges"] = b;
                 }
-            });
+                v["loading"] = serde_json::Value::Bool(loading);
+                let json = v.to_string();
+                let _ = qt.queue(move |mut this| {
+                    if this.pubkey.to_string() == pk.to_hex() {
+                        this.as_mut().rust_mut().about_json = QString::from(&json);
+                        this.people_changed();
+                    }
+                });
+            };
+            // What's stored, right away; then relays and badges, together.
+            send(core.profile_about(&pk, false).await, None, true);
+            let (about, badges) = tokio::join!(core.profile_about(&pk, true), core.profile_badges(&pk));
+            send(about, Some(serde_json::to_value(&badges).unwrap_or_default()), false);
         });
     }
 

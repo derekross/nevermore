@@ -73,7 +73,7 @@ async fn profile_tabs_followers_and_about() {
     assert!(following.iter().any(|r| r.pubkey == me.public_key().to_hex()));
 
     let t = Instant::now();
-    let about = core.profile_about(&pk).await;
+    let about = core.profile_about(&pk, true).await;
     eprintln!("about in {:?}", t.elapsed());
     assert_eq!(about.relation, "follow");
     assert!(about.follows_you);

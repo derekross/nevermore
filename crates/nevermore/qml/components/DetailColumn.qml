@@ -53,7 +53,7 @@ Item {
                 readonly property string pubkey: isProfile ? spec.slice(8) : ""
                 // Profiles open on the tab you last used for that person
                 // (remembered for this session only).
-                property string tab: isProfile ? (detail.lastTabs[pubkey] || "notes") : ""
+                property string tab: isProfile ? (detail.lastTabs[pubkey] || (Window.window && Window.window.arg ? Window.window.arg("tab") : "") || "notes") : ""
                 readonly property bool feedTab: !isProfile || ["following", "followers", "about"].indexOf(tab) < 0
                 property var timeline: null
                 function reopen() {
