@@ -612,6 +612,25 @@ impl Core {
     }
 
     /// A page of a feed from the local store, newest first.
+    /// Ask relays for the feed's events before `until` (scrolling back past
+    /// what's stored). They land in the store; read them with `feed_page`.
+    pub async fn fetch_older(self: &Arc<Self>, feed: &Feed, until: Timestamp) {
+        if feed.kind == FeedKind::Bookmarks || feed.filters.is_empty() {
+            return;
+        }
+        let filters: Vec<Filter> = feed.filters.iter().map(|f| f.clone().until(until).limit(500)).collect();
+        let target = if matches!(feed.kind, FeedKind::Search(_)) {
+            let relays = self.search_relays().await;
+            ReqTarget::manual(relays.iter().map(|r| (r.clone(), filters.clone())))
+        } else {
+            ReqTarget::auto(filters)
+        };
+        match self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+            Ok(events) => tracing::debug!("{:?}: {} older events", feed.kind, events.len()),
+            Err(e) => tracing::debug!("{:?}: couldn't fetch older events: {e}", feed.kind),
+        }
+    }
+
     pub async fn feed_page(&self, feed: &Feed, until: Option<Timestamp>, limit: usize) -> Vec<Event> {
         let mut seen = HashSet::new();
         let mut out: Vec<Event> = Vec::new();

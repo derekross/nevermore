@@ -9,6 +9,7 @@ FocusScope {
     property string subtitle: ""
     property bool active: false
     property alias model: list.model
+    property alias listView: list
     property alias currentIndex: list.currentIndex
     /// Threads: the note that was opened. It's highlighted, the conversation
     /// before it is joined by a thread line, and it's scrolled into view.
@@ -126,6 +127,9 @@ FocusScope {
             highlightMoveDuration: 120
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            // Two screens from the bottom: fetch the page before (it's
+            // ignored while one is loading or once the feed runs out).
+            onContentYChanged: if (count > 0 && contentY + height > contentHeight - height * 2 && model && model.loadOlder) model.loadOlder()
             delegate: NoteCard {
                 required property var model
                 required property int index

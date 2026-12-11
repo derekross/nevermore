@@ -385,6 +385,37 @@ Window {
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
     ArticleEditor { id: articleEditor; onOpenArticle: (spec) => detail.open("article:" + spec) }
     function editArticle(spec) { articleEditor.editArticle(spec) }
+    // Test hook (--ephemeral only): --autoscroll=<seconds> scrolls the first
+    // column down without stopping, then prints frame times and row count.
+    Timer {
+        id: autoScroll
+        property real started: 0
+        property var frames: []
+        property real last: 0
+        interval: 16; repeat: true
+        running: root.arg("autoscroll").length > 0 && deckModel.count > 0
+        onTriggered: {
+            const col = deck.itemAtIndex(0)
+            if (!col || !col.listView) return
+            const now = Date.now()
+            if (started === 0) { started = now; last = now }
+            const lv = col.listView
+            lv.contentY = Math.min(lv.contentY + 600, Math.max(0, lv.contentHeight - lv.height))
+            if (now - started > parseInt(root.arg("autoscroll")) * 1000) {
+                running = false
+                const f = frameMeter.gaps.slice().sort((a, b) => a - b)
+                console.warn("autoscroll: rows=" + lv.count + " frames=" + f.length
+                    + " p50=" + f[Math.floor(f.length / 2)] + "ms p95=" + f[Math.floor(f.length * 0.95)] + "ms max=" + f[f.length - 1] + "ms over33=" + f.filter(x => x > 33).length)
+                Qt.quit()
+            }
+        }
+    }
+    FrameAnimation {
+        id: frameMeter
+        property var gaps: []
+        running: autoScroll.running && autoScroll.started > 0
+        onTriggered: gaps.push(Math.round(frameTime * 1000))
+    }
     StartRoomDialog { id: startRoom; onStarted: (address) => detail.open("live:" + address) }
     SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex) }
 

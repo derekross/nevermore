@@ -39,6 +39,11 @@ pub mod qobject {
         /// Start the feed: "following", "notifications" or "articles".
         #[qinvokable]
         fn open(self: Pin<&mut Timeline>, feed: &QString);
+        /// Load the page before the oldest row (scrolling back). Does nothing
+        /// while a page is loading or once the feed has run out.
+        #[qinvokable]
+        #[cxx_name = "loadOlder"]
+        fn load_older(self: Pin<&mut Timeline>);
         /// The row showing this event (hex id), or -1.
         #[qinvokable]
         #[cxx_name = "indexOf"]
@@ -131,6 +136,8 @@ const ROLE_CONTEXT: i32 = 0x0113;
 /// The shown event's kind (e.g. 30023 opens the reader).
 const ROLE_KIND: i32 = 0x0114;
 const ROLE_CARD: i32 = 0x0115;
+/// Rows per page when scrolling back.
+const OLDER_PAGE: usize = 200;
 
 pub struct TimelineRust {
     loading: bool,
@@ -147,6 +154,11 @@ pub struct TimelineRust {
     trusted: HashSet<PublicKey>,
     /// Threads read oldest first.
     ascending: bool,
+    /// Asks the feed task for the page before a time (scrolling back).
+    older_tx: Option<tokio::sync::mpsc::UnboundedSender<Timestamp>>,
+    older_busy: bool,
+    /// Nothing older was found last time: stop asking.
+    older_done: bool,
 }
 
 impl Default for TimelineRust {
@@ -162,6 +174,9 @@ impl Default for TimelineRust {
             shapes: HashMap::new(),
             trusted: HashSet::new(),
             ascending: false,
+            older_tx: None,
+            older_busy: false,
+            older_done: false,
         }
     }
 }
@@ -176,27 +191,58 @@ impl qobject::Timeline {
         self.status_changed();
     }
 
-    /// Insert rows we haven't seen, keeping newest first.
-    fn merge(mut self: Pin<&mut Self>, incoming: Vec<Row>) {
-        for row in incoming {
-            if self.ids.contains(&row.id) {
-                continue;
+    /// Insert rows we haven't seen, keeping newest first (threads: oldest
+    /// first). Rows that land next to each other go in as one insert, so a
+    /// page of hundreds is one model change, not hundreds. Returns how many
+    /// were new.
+    fn merge(mut self: Pin<&mut Self>, incoming: Vec<Row>) -> usize {
+        let ascending = self.ascending;
+        let key = |r: &Row| (r.created_at, std::cmp::Reverse(r.id));
+        // `a` shows above `b`.
+        let before = move |a: &Row, b: &Row| if ascending { key(a) < key(b) } else { key(a) > key(b) };
+        let mut seen = HashSet::new();
+        let mut incoming: Vec<Row> =
+            incoming.into_iter().filter(|r| !self.ids.contains(&r.id) && seen.insert(r.id)).collect();
+        incoming.sort_by(|a, b| if before(a, b) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+        let added = incoming.len();
+        let mut incoming = incoming.into_iter().peekable();
+        while let Some(first) = incoming.next() {
+            let pos = self.rows.partition_point(|r| before(r, &first));
+            let mut run = vec![first];
+            while let Some(next) = incoming.peek() {
+                if pos < self.rows.len() && !before(next, &self.rows[pos]) {
+                    break;
+                }
+                run.push(incoming.next().expect("peeked"));
             }
-            // Newest first, except threads (oldest first).
-            let key = |r: &Row| (r.created_at, std::cmp::Reverse(r.id));
-            let pos = if self.ascending {
-                self.rows.partition_point(|r| key(r) < key(&row))
-            } else {
-                self.rows.partition_point(|r| key(r) > key(&row))
-            };
+            let last = pos + run.len() - 1;
             unsafe {
-                self.as_mut().begin_insert_rows(&QModelIndex::default(), pos as i32, pos as i32);
+                self.as_mut().begin_insert_rows(&QModelIndex::default(), pos as i32, last as i32);
                 let mut r = self.as_mut().rust_mut();
-                r.ids.insert(row.id);
-                r.rows.insert(pos, row);
+                r.ids.extend(run.iter().map(|x| x.id));
+                r.rows.splice(pos..pos, run);
                 self.as_mut().end_insert_rows();
             }
         }
+        added
+    }
+
+    pub fn load_older(mut self: Pin<&mut Self>) {
+        if self.ascending || self.older_busy || self.older_done {
+            return;
+        }
+        let (Some(tx), Some(oldest)) = (self.older_tx.clone(), self.rows.last().map(|r| r.created_at)) else { return };
+        if tx.send(oldest).is_ok() {
+            self.as_mut().rust_mut().older_busy = true;
+        }
+    }
+
+    /// A page from scrolling back arrived.
+    fn older_arrived(mut self: Pin<&mut Self>, rows: Vec<Row>) {
+        let added = self.as_mut().merge(rows);
+        let mut r = self.as_mut().rust_mut();
+        r.older_busy = false;
+        r.older_done = added == 0;
     }
 
     /// New verdicts after the web of trust changed: update collapsed state in
@@ -289,9 +335,11 @@ impl qobject::Timeline {
         roles.append(ROLE_REPLY_TO);
         roles.append(ROLE_AVATAR);
         roles.append(ROLE_REPOSTED_BY);
-        for i in touched {
-            let idx = self.index(i, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&idx, &idx, &roles);
+        // One signal for the span (views only redraw what's on screen).
+        if let (Some(&first), Some(&last)) = (touched.first(), touched.last()) {
+            let a = self.index(first, 0, &QModelIndex::default());
+            let b = self.index(last, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&a, &b, &roles);
         }
     }
 
@@ -318,6 +366,20 @@ impl qobject::Timeline {
 
     /// New author names: update affected rows in place.
     fn names(mut self: Pin<&mut Self>, who: HashMap<PublicKey, Who>) {
+        // Only people whose name, picture or shape is new or different:
+        // profiles are re-announced often, and touching every row of a
+        // prolific author on each page made long columns stutter.
+        let who: HashMap<PublicKey, Who> = who
+            .into_iter()
+            .filter(|(k, (n, p, sh))| {
+                self.names.get(k) != n.as_ref()
+                    || self.pictures.get(k) != p.as_ref()
+                    || self.shapes.get(k) != sh.as_ref()
+            })
+            .collect();
+        if who.is_empty() {
+            return;
+        }
         let names: HashMap<PublicKey, String> =
             who.iter().filter_map(|(k, (n, _, _))| n.clone().map(|n| (*k, n))).collect();
         let pictures: HashMap<PublicKey, String> =
@@ -373,6 +435,8 @@ impl qobject::Timeline {
             r.started = true;
             r.ascending = kind.ascending();
         }
+        let (older_tx, mut older_rx) = tokio::sync::mpsc::unbounded_channel::<Timestamp>();
+        self.as_mut().rust_mut().older_tx = Some(older_tx);
         let qt = self.qt_thread();
 
         app::spawn(async move {
@@ -441,7 +505,38 @@ impl qobject::Timeline {
 
             // Then follow new events.
             loop {
-                let batch = match events.recv().await {
+                let next = tokio::select! {
+                    Some(until) = older_rx.recv() => Err(until),
+                    ev = events.recv() => Ok(ev),
+                };
+                let ev = match next {
+                    Ok(ev) => ev,
+                    // Scrolling back: the store first, then relays if it's thin.
+                    Err(until) => {
+                        let mut page = core.feed_page(&feed, Some(until), OLDER_PAGE).await;
+                        if page.len() < OLDER_PAGE / 4 {
+                            core.fetch_older(&feed, until).await;
+                            page = core.feed_page(&feed, Some(until), OLDER_PAGE).await;
+                        }
+                        let rows = judged_rows(&core, &kind, &page).await;
+                        resolve_quotes(&core, &qt, &rows);
+                        let authors: Vec<PublicKey> =
+                            rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
+                        let names = names_for(&core.profiles(&authors).await);
+                        core.fetch_missing_profiles(authors);
+                        if qt
+                            .queue(move |mut this| {
+                                this.as_mut().names(names);
+                                this.older_arrived(rows);
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+                let batch = match ev {
                     Ok(CoreEvent::Stored(batch)) => batch,
                     Ok(CoreEvent::TrustUpdated) => {
                         let page = core.feed_page(&feed, None, 300).await;
