@@ -2,6 +2,7 @@
 name = "nm-keyring"
 description = "Nevermore secrets in the OS keyring: database key, signer connections, wallet."
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

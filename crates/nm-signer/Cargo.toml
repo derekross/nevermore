@@ -2,6 +2,7 @@
 name = "nm-signer"
 description = "Nevermore signing: NIP-46 remote signers only (Opal, nsec.app, Amber…). Never holds a user's secret key."
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

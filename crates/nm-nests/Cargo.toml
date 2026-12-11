@@ -2,6 +2,7 @@
 name = "nm-nests"
 description = "Nests audio rooms over MoQ: join, listen, speak. Opus in, Opus out."
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

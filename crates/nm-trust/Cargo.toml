@@ -2,6 +2,7 @@
 name = "nm-trust"
 description = "Nevermore trust: web-of-trust scores, attestations (compromised and migrated keys), spam heuristics, the nspam model and verdicts. Pure logic, no I/O."
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 
