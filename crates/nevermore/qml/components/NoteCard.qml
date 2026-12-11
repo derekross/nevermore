@@ -147,5 +147,21 @@ Item {
                     }
                 }
             }
+        IconButton {
+            implicitWidth: 36
+            implicitHeight: 32
+            iconPath: "M5 12h.01M12 12h.01M19 12h.01"
+            label: "More"
+            onClicked: noteMenu.popup()
+            Menu {
+                id: noteMenu
+                MenuItem { text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
+                MenuItem { text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
+                MenuItem { text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
+                MenuSeparator {}
+                MenuItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
+                MenuItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
+            }
         }
+    }
 }

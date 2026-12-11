@@ -177,6 +177,11 @@ impl RemoteSigner {
         self.connect.nip44_encrypt_async(to, plaintext).await.map_err(from_connect)
     }
 
+    /// Legacy NIP-04 decryption, only for reading old private lists.
+    pub async fn nip04_decrypt(&self, from: &PublicKey, payload: &str) -> Result<String, SignerError> {
+        self.connect.nip04_decrypt_async(from, payload).await.map_err(from_connect)
+    }
+
     pub async fn nip44_decrypt(&self, from: &PublicKey, payload: &str) -> Result<String, SignerError> {
         self.connect.nip44_decrypt_async(from, payload).await.map_err(from_connect)
     }

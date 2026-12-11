@@ -23,6 +23,8 @@ pub mod qobject {
         #[qproperty(i32, pow_bits, cxx_name = "powBits", READ, NOTIFY = prefs_changed)]
         /// Measured hashes per second on this machine (0 until measured).
         #[qproperty(f64, hash_rate, cxx_name = "hashRate", READ, NOTIFY = prefs_changed)]
+        /// Your mutes as JSON: [{kind, value, label, private}] (refreshMutes()).
+        #[qproperty(QString, mutes_json, cxx_name = "mutesJson", READ, NOTIFY = prefs_changed)]
         type Actions = super::ActionsRust;
 
         #[qsignal]
@@ -47,6 +49,18 @@ pub mod qobject {
         /// Stop mining the current post.
         #[qinvokable]
         fn cancel(self: Pin<&mut Actions>);
+        /// Mute: kind "person" (hex), "thread" (event hex), "word", "hashtag".
+        /// `secret` keeps it in the encrypted part so only you can see it.
+        #[qinvokable]
+        fn mute(self: Pin<&mut Actions>, kind: &QString, value: &QString, secret: bool);
+        #[qinvokable]
+        fn unmute(self: Pin<&mut Actions>, kind: &QString, value: &QString);
+        #[qinvokable]
+        #[cxx_name = "refreshMutes"]
+        fn refresh_mutes(self: Pin<&mut Actions>);
+        /// Report a person (and optionally a note): kind is a NIP-56 type.
+        #[qinvokable]
+        fn report(self: Pin<&mut Actions>, pubkey_hex: &QString, event_hex: &QString, kind: &QString, reason: &QString);
         /// From your new key: post a claim that `old` (npub or hex) was your
         /// compromised key. Friends can then vouch for it.
         #[qinvokable]
@@ -98,6 +112,7 @@ pub struct ActionsRust {
     client_tag: bool,
     pow_bits: i32,
     hash_rate: f64,
+    mutes_json: QString,
     job: Option<MiningJob>,
 }
 
@@ -219,6 +234,84 @@ impl qobject::Actions {
         if let Some(job) = &self.job {
             job.cancel();
         }
+    }
+
+    pub fn mute(self: Pin<&mut Self>, kind: &QString, value: &QString, secret: bool) {
+        self.change_mute(kind.to_string(), value.to_string(), true, secret);
+    }
+
+    pub fn unmute(self: Pin<&mut Self>, kind: &QString, value: &QString) {
+        self.change_mute(kind.to_string(), value.to_string(), false, false);
+    }
+
+    fn change_mute(mut self: Pin<&mut Self>, kind: String, value: String, mute: bool, private: bool) {
+        use nm_core::MuteItem;
+        use nm_core::nostr_sdk::prelude::{EventId, PublicKey};
+        let item = match kind.as_str() {
+            "person" => PublicKey::from_hex(&value).ok().map(MuteItem::Person),
+            "thread" => EventId::from_hex(&value).ok().map(MuteItem::Thread),
+            "word" if !value.trim().is_empty() => Some(MuteItem::Word(value.trim().to_lowercase())),
+            "hashtag" if !value.trim().is_empty() => {
+                Some(MuteItem::Hashtag(value.trim().trim_start_matches('#').to_lowercase()))
+            }
+            _ => None,
+        };
+        let Some(item) = item else {
+            self.as_mut().rust_mut().notice = QString::from("Nothing to mute there.");
+            return self.changed();
+        };
+        let verb = if mute { "Muted" } else { "Unmuted" };
+        self.as_mut().run(verb, false, move |core, _| async move { core.set_muted(item, mute, private).await });
+    }
+
+    pub fn refresh_mutes(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            use nm_core::MuteItem;
+            let mutes = core.mutes().await;
+            let people: Vec<_> = mutes.people.iter().copied().collect();
+            let profiles = core.profiles(&people).await;
+            let mut items: Vec<serde_json::Value> = mutes
+                .all()
+                .into_iter()
+                .map(|(item, private)| {
+                    let (kind, value, label) = match &item {
+                        MuteItem::Person(pk) => (
+                            "person",
+                            pk.to_hex(),
+                            profiles
+                                .iter()
+                                .find(|p| p.pubkey == *pk)
+                                .and_then(nm_core::display_name)
+                                .unwrap_or_else(|| crate::rows::short_npub(pk)),
+                        ),
+                        MuteItem::Thread(id) => ("thread", id.to_hex(), format!("Thread {}…", &id.to_hex()[..10])),
+                        MuteItem::Word(w) => ("word", w.clone(), format!("\"{w}\"")),
+                        MuteItem::Hashtag(h) => ("hashtag", h.clone(), format!("#{h}")),
+                    };
+                    serde_json::json!({ "kind": kind, "value": value, "label": label, "private": private })
+                })
+                .collect();
+            items.sort_by(|a, b| {
+                a["kind"].as_str().cmp(&b["kind"].as_str()).then(a["label"].as_str().cmp(&b["label"].as_str()))
+            });
+            let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".into());
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().mutes_json = QString::from(json.as_str());
+                this.prefs_changed();
+            });
+        });
+    }
+
+    pub fn report(self: Pin<&mut Self>, pubkey_hex: &QString, event_hex: &QString, kind: &QString, reason: &QString) {
+        use nm_core::ReportKind;
+        use nm_core::nostr_sdk::prelude::{EventId, PublicKey};
+        let Ok(who) = PublicKey::from_hex(&pubkey_hex.to_string()) else { return };
+        let event = EventId::from_hex(&event_hex.to_string()).ok();
+        let Some(kind) = ReportKind::parse(&kind.to_string()) else { return };
+        let reason = reason.to_string();
+        self.run("Reported", false, move |core, _| async move { core.report(&who, event, kind, &reason).await });
     }
 
     pub fn claim_migration(mut self: Pin<&mut Self>, old: &QString, text: &QString) {

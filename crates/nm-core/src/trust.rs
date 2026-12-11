@@ -21,8 +21,8 @@ pub(crate) struct TrustState {
     pub duplicates: Duplicates,
     /// Authors you've marked "not spam".
     pub safelist: HashSet<PublicKey>,
-    /// Public mutes from your kind 10000 list.
-    pub muted: HashSet<PublicKey>,
+    /// Mutes from your kind 10000 list (public and private).
+    pub mutes: crate::lists::Mutes,
 }
 
 impl Core {
@@ -40,12 +40,7 @@ impl Core {
             }
         }
         let graph = self.build_graph(&me, &follows).await;
-        let muted = self.public_mutes(&me).await;
-        {
-            let mut t = self.trust.write().await;
-            t.graph = graph;
-            t.muted = muted;
-        }
+        self.trust.write().await.graph = graph;
         let _ = self.events.send(CoreEvent::TrustUpdated);
     }
 
@@ -78,16 +73,6 @@ impl Core {
         graph
     }
 
-    async fn public_mutes(&self, me: &PublicKey) -> HashSet<PublicKey> {
-        self.store
-            .query(Filter::new().author(*me).kind(Kind::MuteList).limit(1))
-            .await
-            .ok()
-            .and_then(|s| s.into_iter().next())
-            .map(|e| e.tags.public_keys().collect())
-            .unwrap_or_default()
-    }
-
     /// Web-of-trust score for one key.
     pub async fn score(&self, pk: &PublicKey) -> Score {
         self.trust.read().await.graph.score(pk)
@@ -101,7 +86,7 @@ impl Core {
             event,
             score: t.graph.score(&event.pubkey),
             safelisted: t.safelist.contains(&event.pubkey),
-            muted: t.muted.contains(&event.pubkey),
+            muted: t.mutes.hides(event),
             flooding: t.duplicates.is_flooding(&event.pubkey),
             parent_created_at,
             nspam_flag: false,

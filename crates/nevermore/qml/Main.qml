@@ -144,6 +144,11 @@ Window {
     }
 
     CommandPalette { id: palette }
+    ReportDialog { id: reportDialog }
+    // Used by note and profile menus.
+    function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
+    function copyText(text) { clip.text = text; clip.selectAll(); clip.copy(); Actions.notify("Copied") }
+    TextEdit { id: clip; visible: false }
     Composer { id: composer }
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
     SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true }

@@ -5,6 +5,7 @@
 mod accounts;
 mod client_tag;
 mod feeds;
+mod lists;
 pub mod pow;
 mod prefs;
 mod publish;
@@ -25,6 +26,7 @@ use tokio::sync::{RwLock, broadcast};
 pub use accounts::Accounts;
 pub use client_tag::{CLIENT_NAME, add_client_tag};
 pub use feeds::{Feed, FeedKind, LinkTarget, display_name, reply_parents, resolve_link};
+pub use lists::{MuteItem, Mutes, ReportKind};
 pub use nm_trust;
 pub use nostr_sdk;
 pub use prefs::Prefs;
@@ -113,6 +115,9 @@ pub struct Core {
     discovery_relays: Vec<RelayUrl>,
     prefs: RwLock<prefs::Prefs>,
     trust: RwLock<trust::TrustState>,
+    /// The account's own lists were fetched from relays this session; only
+    /// then may contact and mute lists be edited.
+    lists_loaded: RwLock<bool>,
 }
 
 impl Core {
@@ -176,6 +181,7 @@ impl Core {
             discovery_relays: config.discovery_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect(),
             prefs: RwLock::new(prefs),
             trust: RwLock::new(Default::default()),
+            lists_loaded: RwLock::new(false),
         });
         core.clone().spawn_notification_pump();
         Ok(core)
@@ -271,6 +277,8 @@ impl Core {
             Ok(events) => {
                 tracing::debug!("fetched {} account list events", events.len());
                 self.announce(events.into_iter().collect());
+                *self.lists_loaded.write().await = true;
+                self.load_mutes().await;
             }
             Err(e) => tracing::warn!("couldn't fetch account lists: {e}"),
         }

@@ -18,6 +18,10 @@ pub mod qobject {
         /// secret key was shared; never used), or "" if not understood.
         #[qinvokable]
         fn resolve(self: &Nav, link: &QString) -> QString;
+
+        /// `nostr:` link for a hex id: kind "note" (event) or "npub" (person).
+        #[qinvokable]
+        fn link(self: &Nav, kind: &QString, hex: &QString) -> QString;
     }
 
     extern "RustQt" {
@@ -32,6 +36,8 @@ pub mod qobject {
         #[qproperty(QString, website, READ, NOTIFY = changed)]
         #[qproperty(bool, followed, READ, NOTIFY = changed)]
         #[qproperty(bool, is_me, cxx_name = "isMe", READ, NOTIFY = changed)]
+        /// You muted this person.
+        #[qproperty(bool, muted, READ, NOTIFY = changed)]
         #[qproperty(bool, busy, READ, NOTIFY = changed)]
         /// Attestation status: "", "migrated", "compromised", "migratedFrom", "disputed".
         #[qproperty(QString, attest, READ, NOTIFY = changed)]
@@ -99,6 +105,18 @@ impl qobject::Nav {
     }
 }
 
+impl qobject::Nav {
+    pub fn link(&self, kind: &QString, hex: &QString) -> QString {
+        let hex = hex.to_string();
+        let bech = match kind.to_string().as_str() {
+            "note" => EventId::from_hex(&hex).ok().and_then(|id| id.to_bech32().ok()),
+            "npub" => PublicKey::from_hex(&hex).ok().and_then(|pk| pk.to_bech32().ok()),
+            _ => None,
+        };
+        QString::from(bech.map(|b| format!("nostr:{b}")).unwrap_or_default().as_str())
+    }
+}
+
 #[derive(Default)]
 pub struct ProfileRust {
     pubkey: QString,
@@ -110,6 +128,7 @@ pub struct ProfileRust {
     website: QString,
     followed: bool,
     is_me: bool,
+    muted: bool,
     busy: bool,
     attest: QString,
     attest_count: i32,
@@ -187,6 +206,10 @@ impl qobject::Profile {
             };
             let profile = core.profiles(&[pk]).await.into_iter().next();
             let is_me = me == Some(pk);
+            let muted = core.mutes().await.people.contains(&pk);
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().muted = muted;
+            });
             if qt.queue(move |this| this.apply(profile, Some(followed), is_me)).is_err() {
                 return;
             }
@@ -205,6 +228,18 @@ impl qobject::Profile {
                         let mine = me.is_some();
                         if let Some(p) = newest
                             && qt.queue(move |this| this.apply(Some(p), None, is_me && mine)).is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Ok(CoreEvent::TrustUpdated) => {
+                        let muted = core.mutes().await.people.contains(&pk);
+                        if qt
+                            .queue(move |mut this| {
+                                this.as_mut().rust_mut().muted = muted;
+                                this.changed();
+                            })
+                            .is_err()
                         {
                             break;
                         }

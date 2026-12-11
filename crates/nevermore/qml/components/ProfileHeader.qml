@@ -66,6 +66,22 @@ Item {
                     font.pixelSize: 11
                 }
             }
+            IconButton {
+                visible: !profile.isMe
+                iconPath: "M5 12h.01M12 12h.01M19 12h.01"
+                label: "More"
+                onClicked: profileMenu.popup()
+                Menu {
+                    id: profileMenu
+                    MenuItem {
+                        text: profile.muted ? "Unmute" : "Mute"
+                        onTriggered: profile.muted ? Actions.unmute("person", profile.pubkey) : Actions.mute("person", profile.pubkey, true)
+                    }
+                    MenuItem { text: "Report…"; onTriggered: header.Window.window.openReport(profile.pubkey, "", profile.name) }
+                    MenuSeparator {}
+                    MenuItem { text: "Copy npub"; onTriggered: header.Window.window.copyText(Nav.link("npub", profile.pubkey)) }
+                }
+            }
             Button {
                 id: followButton
                 visible: !profile.isMe

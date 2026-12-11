@@ -209,6 +209,11 @@ impl Core {
     pub async fn set_following(self: &Arc<Self>, who: &PublicKey, follow: bool) -> Result<Published, CoreError> {
         use nm_store::nostr_database::NostrDatabase;
         let account = self.account().await.ok_or(CoreError::SignedOut)?;
+        if !*self.lists_loaded.read().await {
+            return Err(CoreError::Publish(
+                "your lists haven't loaded from your relays yet, so changing follows now could erase them. Try again in a moment.".into(),
+            ));
+        }
         let filter = Filter::new().author(account).kind(Kind::ContactList).limit(1);
         let current = self.store.query(filter).await.ok().and_then(|s| s.into_iter().next()).ok_or_else(|| {
             CoreError::Publish(

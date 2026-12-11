@@ -78,6 +78,12 @@ pub mod qobject {
         #[cxx_name = "endInsertRows"]
         unsafe fn end_insert_rows(self: Pin<&mut Timeline>);
         #[inherit]
+        #[cxx_name = "beginRemoveRows"]
+        unsafe fn begin_remove_rows(self: Pin<&mut Timeline>, parent: &QModelIndex, first: i32, last: i32);
+        #[inherit]
+        #[cxx_name = "endRemoveRows"]
+        unsafe fn end_remove_rows(self: Pin<&mut Timeline>);
+        #[inherit]
         #[cxx_name = "beginResetModel"]
         unsafe fn begin_reset_model(self: Pin<&mut Timeline>);
         #[inherit]
@@ -193,6 +199,27 @@ impl qobject::Timeline {
         }
     }
 
+    /// Drop rows (e.g. from someone you just muted).
+    fn remove_rows(mut self: Pin<&mut Self>, ids: &HashSet<EventId>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        while i < self.rows.len() {
+            if ids.contains(&self.rows[i].id) {
+                unsafe {
+                    self.as_mut().begin_remove_rows(&QModelIndex::default(), i as i32, i as i32);
+                    let mut r = self.as_mut().rust_mut();
+                    let row = r.rows.remove(i);
+                    r.ids.remove(&row.id);
+                    self.as_mut().end_remove_rows();
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     /// New author names: update affected rows in place.
     fn names(mut self: Pin<&mut Self>, names: HashMap<PublicKey, String>) {
         let touched: Vec<i32> = self
@@ -297,10 +324,18 @@ impl qobject::Timeline {
                     Ok(CoreEvent::Stored(batch)) => batch,
                     Ok(CoreEvent::TrustUpdated) => {
                         let page = core.feed_page(&feed, None, 300).await;
+                        let mutes = core.mutes().await;
+                        let removed: HashSet<EventId> = page.iter().filter(|e| mutes.hides(e)).map(|e| e.id).collect();
                         let judged = judged_rows(&core, &kind, &page).await;
                         let verdicts: HashMap<EventId, Option<String>> =
                             judged.into_iter().map(|r| (r.id, r.hidden)).collect();
-                        if qt.queue(move |this| this.rejudge(verdicts)).is_err() {
+                        if qt
+                            .queue(move |mut this| {
+                                this.as_mut().remove_rows(&removed);
+                                this.rejudge(verdicts)
+                            })
+                            .is_err()
+                        {
                             break;
                         }
                         continue;
