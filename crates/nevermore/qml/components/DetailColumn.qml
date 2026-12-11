@@ -20,7 +20,7 @@ Item {
         const m = /^profile:([0-9a-f]{64})\/([a-z]+)$/.exec(link)
         if (m) { const t = lastTabs; t[m[1]] = m[2]; lastTabs = t; link = "profile:" + m[1] }
         // Specs from the app itself pass straight through; links get resolved.
-        const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link === "bookmarks") ? link : Nav.resolve(link)
+        const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link === "bookmarks") ? link : Nav.resolve(link)
         if (spec === "secret") {
             Actions.notify("That link is a secret key. Never share it, and treat that key as compromised.")
             return
@@ -34,6 +34,7 @@ Item {
     function titleFor(spec) {
         if (spec.startsWith("profile:")) return "Profile"
         if (spec.startsWith("thread:")) return "Thread"
+        if (spec.startsWith("article:")) return "Article"
         if (spec.startsWith("hashtag:")) return "#" + spec.slice(8)
         if (spec.startsWith("search:")) return "Search: " + spec.slice(7)
         if (spec === "bookmarks") return "Bookmarks"
@@ -54,7 +55,8 @@ Item {
                 // Profiles open on the tab you last used for that person
                 // (remembered for this session only).
                 property string tab: isProfile ? (detail.lastTabs[pubkey] || (Window.window && Window.window.arg ? Window.window.arg("tab") : "") || "notes") : ""
-                readonly property bool feedTab: !isProfile || ["following", "followers", "about"].indexOf(tab) < 0
+                readonly property bool isArticle: spec.startsWith("article:")
+                readonly property bool feedTab: !isArticle && (!isProfile || ["following", "followers", "about"].indexOf(tab) < 0)
                 property var timeline: null
                 function reopen() {
                     if (timeline) timeline.destroy()
@@ -72,7 +74,7 @@ Item {
                 focusId: spec.startsWith("thread:") ? spec.slice(7) : ""
                 model: timeline
                 banner: isProfile ? profileBanner : null
-                body: !isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody)
+                body: isArticle ? articleBody : (!isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody))
                 titleActions: actionsRow
                 onReplyRequested: (note) => detail.replyRequested(note)
                 onLinkActivated: (link) => detail.linkActivated(link)
@@ -96,6 +98,14 @@ Item {
                         profile: col.profileObject
                         which: col.tab
                         onOpenProfile: (hex) => detail.open("profile:" + hex)
+                    }
+                }
+                Component {
+                    id: articleBody
+                    ArticleView {
+                        spec: col.spec.slice(8)
+                        onLinkActivated: (link) => detail.open(link)
+                        onReplyRequested: (note) => detail.replyRequested(note)
                     }
                 }
                 Component {

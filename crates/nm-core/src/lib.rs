@@ -4,6 +4,7 @@
 
 mod accounts;
 pub mod ai;
+pub mod articles;
 mod badges;
 mod blossom;
 mod bookmarks;

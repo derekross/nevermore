@@ -136,7 +136,10 @@ impl qobject::Nav {
             Some(LinkTarget::Profile { pubkey, .. }) => format!("profile:{}", pubkey.to_hex()),
             Some(LinkTarget::Event { id, .. }) => format!("thread:{}", id.to_hex()),
             Some(LinkTarget::SecretKey) => "secret".into(),
-            // Articles and other addresses open in M4.
+            Some(LinkTarget::Address(c)) if c.kind == Kind::LongFormTextNote => {
+                format!("article:{}", nm_core::articles::ArticleRef::Address(c).spec())
+            }
+            // Other addresses get their own views in M4.
             Some(LinkTarget::Address(_)) | None => String::new(),
         };
         QString::from(spec.as_str())

@@ -128,6 +128,8 @@ const ROLE_SHAPE: i32 = 0x0111;
 const ROLE_LINK: i32 = 0x0112;
 /// The note a like, zap or reply is about: {id, author, pubkey, text}, or "".
 const ROLE_CONTEXT: i32 = 0x0113;
+/// The shown event's kind (e.g. 30023 opens the reader).
+const ROLE_KIND: i32 = 0x0114;
 
 pub struct TimelineRust {
     loading: bool,
@@ -559,6 +561,7 @@ impl qobject::Timeline {
                 Some(pk) => s(&self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk))),
                 None => s(""),
             },
+            ROLE_KIND => QVariant::from(&(r.kind as i32)),
             ROLE_CONTEXT => match &r.context {
                 Some(c) => {
                     let v = match &c.found {
@@ -612,6 +615,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
         roles.insert(ROLE_LINK, QByteArray::from("link"));
         roles.insert(ROLE_CONTEXT, QByteArray::from("context"));
+        roles.insert(ROLE_KIND, QByteArray::from("kind"));
         roles.insert(ROLE_POW, QByteArray::from("pow"));
         roles.insert(ROLE_SHAPE, QByteArray::from("shape"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));

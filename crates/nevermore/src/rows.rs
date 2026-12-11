@@ -33,6 +33,8 @@ pub struct Row {
     /// The note this row is about, shown under it: what a like or zap was
     /// for, or what a reply answers. Filled in when it's found.
     pub context: Option<Context>,
+    /// Kind of the shown event (the original, for reposts).
+    pub kind: u16,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +109,7 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             subject: None,
             pow: 0,
             context: None,
+            kind: repost.kind.as_u16(),
         },
     };
     r.subject = original.map(|o| o.id).or_else(|| reposted_id(repost));
@@ -251,6 +254,7 @@ pub fn row(event: &Event) -> Row {
         },
         pow: nm_core::pow::pow_of(event),
         context: context_of(event),
+        kind: event.kind.as_u16(),
     }
 }
 

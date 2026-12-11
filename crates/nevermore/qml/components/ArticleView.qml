@@ -1,0 +1,201 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import app.nevermore
+
+// Reading a long-form article (NIP-23). Text is rendered in Rust from the
+// markdown (no HTML from the article); images load lazily, and only for you
+// and people you follow unless "load media from everyone" is on.
+ScrollView {
+    id: reader
+    property string spec: ""
+    signal linkActivated(string link)
+    signal replyRequested(var note)
+    clip: true
+    contentWidth: availableWidth
+
+    Article { id: article; Component.onCompleted: load(reader.spec) }
+    TextEdit { id: clipboard; visible: false }
+    readonly property bool media: article.trusted || MediaPrefs.strangerMedia
+    readonly property int measure: Math.min(availableWidth - 40, 680)
+
+    ColumnLayout {
+        width: reader.measure
+        x: Math.round((reader.availableWidth - width) / 2)
+        y: 16
+        spacing: 12
+
+        Text {
+            visible: article.state !== "ready"
+            Layout.fillWidth: true
+            text: article.state === "missing" ? "Couldn't find this article on your relays or the author's." : "Loading the article…"
+            color: Skin.textMuted
+            font.family: Skin.bodyFont
+            font.pixelSize: Skin.bodySize
+            wrapMode: Text.Wrap
+        }
+
+        Image {
+            visible: article.state === "ready" && reader.media && article.image.length > 0 && status !== Image.Error
+            Layout.fillWidth: true
+            Layout.preferredHeight: visible ? Math.round(width * 0.45) : 0
+            source: visible || (reader.media && article.image.length > 0) ? article.image : ""
+            sourceSize.width: 1200
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            clip: true
+        }
+
+        Text {
+            visible: article.state === "ready"
+            Layout.fillWidth: true
+            text: article.title
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Skin.text
+            font.family: Skin.displayFont
+            font.pixelSize: Skin.titleSize
+            font.weight: Skin.titleWeight
+            lineHeight: 1.05
+            Accessible.role: Accessible.Heading
+        }
+
+        RowLayout {
+            visible: article.state === "ready"
+            spacing: 10
+            Avatar { size: 32; url: article.picture; shape: article.shape; name: article.author; allowed: reader.media }
+            Text {
+                Layout.fillWidth: true
+                text: article.author + "  ·  " + new Date(article.published * 1000).toLocaleDateString(Qt.locale(), Locale.LongFormat)
+                      + "  ·  " + article.minutes + " min read"
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: Skin.bodySize - 2
+                TapHandler { onTapped: reader.linkActivated("profile:" + article.pubkey) }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+            }
+        }
+
+        Text {
+            visible: article.state === "ready" && article.summary.length > 0
+            Layout.fillWidth: true
+            text: article.summary
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Skin.textMuted
+            font.family: Skin.bodyFont
+            font.pixelSize: Skin.bodySize + 1
+            font.italic: true
+        }
+
+        Rectangle { visible: article.state === "ready"; Layout.fillWidth: true; height: 1; color: Skin.line }
+
+        Repeater {
+            model: article.state === "ready" ? JSON.parse(article.blocksJson || "[]") : []
+            delegate: Loader {
+                id: block
+                required property var modelData
+                Layout.fillWidth: true
+                sourceComponent: modelData.type === "image" ? imageBlock : textBlock
+                Component {
+                    id: textBlock
+                    Text {
+                        width: block.width
+                        textFormat: Text.RichText
+                        text: block.modelData.html.split("#010203").join(Skin.link.toString())
+                        color: Skin.text
+                        linkColor: Skin.link
+                        wrapMode: Text.Wrap
+                        font.family: Skin.bodyFont
+                        font.pixelSize: Skin.bodySize + 1
+                        lineHeight: 1.3
+                        onLinkActivated: (link) => reader.linkActivated(link)
+                        HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    }
+                }
+                Component {
+                    id: imageBlock
+                    Item {
+                        id: imgItem
+                        property bool show: reader.media
+                        width: block.width
+                        // Implicit height: the Loader (and the layout) size by it.
+                        implicitHeight: show ? (img.status === Image.Ready && img.implicitWidth > 0 ? Math.min(img.implicitHeight * width / img.implicitWidth, 900) : 160) : 44
+                        height: implicitHeight
+                        Rectangle { anchors.fill: parent; visible: img.status !== Image.Ready; color: Skin.inset; radius: Skin.radius / 3 }
+                        Image {
+                            id: img
+                            anchors.fill: parent
+                            visible: imgItem.show
+                            source: imgItem.show ? block.modelData.url : ""
+                            sourceSize.width: 1400
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            visible: img.status !== Image.Ready
+                            text: !imgItem.show ? "Show image" + (block.modelData.alt ? ": " + block.modelData.alt : "")
+                                : img.status === Image.Error ? "Couldn't load the image" : "Loading image…"
+                            color: imgItem.show ? Skin.textMuted : Skin.link
+                            font.family: Skin.bodyFont
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                            width: Math.min(implicitWidth, parent.width - 20)
+                        }
+                        TapHandler { enabled: !imgItem.show; onTapped: imgItem.show = true }
+                    }
+                }
+            }
+        }
+
+        Flow {
+            visible: article.state === "ready"
+            Layout.fillWidth: true
+            spacing: 8
+            Repeater {
+                model: article.state === "ready" ? JSON.parse(article.hashtagsJson || "[]") : []
+                Text {
+                    required property string modelData
+                    text: "#" + modelData
+                    color: Skin.link
+                    font.family: Skin.bodyFont
+                    font.pixelSize: 13
+                    TapHandler { onTapped: reader.linkActivated("hashtag:" + modelData) }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                }
+            }
+        }
+
+        RowLayout {
+            visible: article.state === "ready"
+            Layout.bottomMargin: 24
+            spacing: 4
+            Repeater {
+                model: [
+                    { label: "Reply", path: "M9 14L4 9l5-5M4 9h11a5 5 0 015 5v6" },
+                    { label: "Repost", path: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3" },
+                    { label: "Like", path: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z" },
+                    { label: "Zap", path: "M13 2L4 14h7l-1 8 9-12h-7z" },
+                    { label: "Copy link", path: "M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1" }
+                ]
+                IconButton {
+                    required property var modelData
+                    implicitWidth: 34
+                    implicitHeight: 34
+                    iconPath: modelData.path
+                    label: modelData.label
+                    onClicked: {
+                        if (modelData.label === "Reply") reader.replyRequested({ id: article.eventId, author: article.author, content: article.title })
+                        else if (modelData.label === "Repost") Actions.repost(article.eventId)
+                        else if (modelData.label === "Zap") reader.Window.window.openZap(article.pubkey, article.eventId, article.author)
+                        else if (modelData.label === "Like") Actions.like(article.eventId)
+                        else { clipboard.text = article.link; clipboard.selectAll(); clipboard.copy(); Actions.notify("Link copied") }
+                    }
+                }
+            }
+        }
+    }
+}

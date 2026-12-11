@@ -2,9 +2,11 @@
 
 mod actions;
 mod app;
+mod article;
 mod content;
 mod decks;
 mod links;
+mod markdown;
 mod omarchy;
 mod omarchy_theme;
 mod profile;

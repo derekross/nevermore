@@ -18,6 +18,7 @@ Item {
     property string quotes: "[]"
     /// The note a like, zap or reply is about (JSON, "" for none).
     property string context: ""
+    property int kind: 1
     /// Hidden in threads, where the conversation is already on screen.
     property bool showContext: true
     property string replyTo: ""
@@ -55,7 +56,8 @@ Item {
     TapHandler {
         enabled: !card.collapsed
         // Opens the thread; taps on links and buttons are handled by them first.
-        onTapped: if (card.eventId.length > 0) card.linkActivated("thread:" + card.eventId)
+        // Articles open in the reader; everything else in its thread.
+        onTapped: if (card.eventId.length > 0) card.linkActivated((card.kind === 30023 ? "article:" : "thread:") + card.eventId)
     }
 
     Rectangle {
