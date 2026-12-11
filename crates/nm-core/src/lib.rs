@@ -56,6 +56,30 @@ pub use zaps::{WalletInfo, ZapTarget};
 /// relay lists. Users can change these in settings.
 pub const DEFAULT_RELAYS: &[&str] =
     &["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub"];
+/// Your own replaceable lists, loaded at sign-in and watched for changes
+/// (profile, follows, NIP-65 relays, and the NIP-51 lists Nevermore reads or
+/// edits; every list it edits must be loaded first).
+pub const ACCOUNT_LISTS: &[u16] = &[
+    0,     // profile
+    3,     // follows
+    10000, // mutes
+    10001, // pinned notes
+    10002, // outbox / inbox relays (NIP-65)
+    10003, // bookmarks
+    10006, // blocked relays
+    10007, // search relays
+    10008, // profile badges
+    10012, // relay feeds
+    10015, // interests
+    10017, // git authors
+    10018, // git repositories
+    10020, // media follows
+    10030, // emoji
+    10050, // DM relays
+    10063, // Blossom servers
+    16767, // profile theme
+];
+
 pub const DISCOVERY_RELAYS: &[&str] = &["wss://purplepag.es", "wss://user.kindpag.es"];
 /// NIP-50 search relays used when you haven't chosen any (kind 10007).
 pub const DEFAULT_SEARCH_RELAYS: &[&str] = &["wss://relay.nostr.band", "wss://search.nos.today"];
@@ -125,6 +149,7 @@ impl Config {
 
 pub struct Core {
     client: Client,
+    blocked_relays: relays::BlockedRelays,
     store: Store,
     keyring: Arc<Keyring>,
     accounts: RwLock<Accounts>,
@@ -174,7 +199,13 @@ impl Core {
         {
             config.relays = saved.relays;
         }
-        let client = Client::builder().database(store.clone()).gossip(gossip).gossip_config(gossip_config).build();
+        let blocked_relays = relays::BlockedRelays::default();
+        let client = Client::builder()
+            .database(store.clone())
+            .gossip(gossip)
+            .gossip_config(gossip_config)
+            .admit_policy(blocked_relays.clone())
+            .build();
         for url in &config.relays {
             client.add_relay(url.as_str()).await.map_err(|e| CoreError::Relays(e.to_string()))?;
         }
@@ -198,6 +229,7 @@ impl Core {
         let prefs = prefs::Prefs::load(&data_dir);
         let core = Arc::new(Self {
             client,
+            blocked_relays,
             store,
             keyring: Arc::new(keyring),
             accounts: RwLock::new(accounts),
@@ -289,20 +321,14 @@ impl Core {
         account
     }
 
-    /// Fetch the user's profile, contact list and relay lists.
+    /// Fetch the user's profile, contact list and every list Nevermore
+    /// reads or edits: first from the configured and discovery relays, then
+    /// again from the user's own outbox and DM relays (lists that live only
+    /// there would otherwise be missed). The store keeps the newest version.
+    /// After that, a live subscription brings in edits made elsewhere.
     async fn refresh_account(self: &Arc<Self>, account: PublicKey) {
-        let filter = Filter::new().author(account).kinds([
-            Kind::Metadata,
-            Kind::ContactList,
-            Kind::RelayList,
-            Kind::InboxRelays,
-            Kind::MuteList,
-            // Every list Nevermore edits must be loaded before it's edited.
-            Kind::SearchRelays,
-            Kind::BlossomServerList,
-            Kind::Bookmarks,
-            Kind::Custom(10030), // emoji list
-        ]);
+        let kinds = || ACCOUNT_LISTS.iter().map(|k| Kind::from(*k));
+        let filter = Filter::new().author(account).kinds(kinds());
         // Ask the configured relays directly: the account's own relay list may
         // not be known yet, so outbox routing has nothing to go on.
         let target = ReqTarget::manual(self.bootstrap_relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
@@ -310,10 +336,33 @@ impl Core {
             Ok(events) => {
                 tracing::debug!("fetched {} account list events", events.len());
                 self.announce(events.into_iter().collect());
-                *self.lists_loaded.write().await = true;
-                self.load_mutes().await;
             }
             Err(e) => tracing::warn!("couldn't fetch account lists: {e}"),
+        }
+        // Second pass: your own relays, now that your relay lists are known.
+        let extra: Vec<RelayUrl> =
+            self.own_relays(&account).await.into_iter().filter(|r| !self.bootstrap_relays.contains(r)).collect();
+        if !extra.is_empty() {
+            for r in &extra {
+                let _ = self.client.add_relay(r.clone()).await;
+                let _ = self.client.connect_relay(r.clone()).await;
+            }
+            let target = ReqTarget::manual(extra.iter().map(|r| (r.clone(), vec![filter.clone()])));
+            if let Ok(events) = self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+                tracing::debug!("fetched {} account list events from your own relays", events.len());
+                self.announce(events.into_iter().collect());
+            }
+        }
+        *self.lists_loaded.write().await = true;
+        self.load_blocked_relays().await;
+        self.load_mutes().await;
+        // Edits made in other apps or on other devices, as they happen.
+        let live = Filter::new().author(account).kinds(kinds()).since(Timestamp::now());
+        let target = ReqTarget::manual(
+            self.bootstrap_relays.iter().chain(extra.iter()).map(|r| (r.clone(), vec![live.clone()])),
+        );
+        if let Err(e) = self.client.subscribe(target).await {
+            tracing::warn!("couldn't watch your lists for changes: {e}");
         }
         // Build the web of trust in the background; it fetches a lot.
         let core = self.clone();
@@ -350,6 +399,15 @@ impl Core {
                     },
                     _ = tick.tick() => {
                         if !batch.is_empty() {
+                            // Your lists changed elsewhere: apply the ones that steer the app.
+                            if batch.iter().any(|e| e.kind == Kind::Custom(10006)) {
+                                let core = self.clone();
+                                tokio::spawn(async move { core.load_blocked_relays().await });
+                            }
+                            if batch.iter().any(|e| e.kind == Kind::MuteList) {
+                                let core = self.clone();
+                                tokio::spawn(async move { core.load_mutes().await });
+                            }
                             let _ = self.events.send(CoreEvent::Stored(std::mem::take(&mut batch)));
                         }
                     }

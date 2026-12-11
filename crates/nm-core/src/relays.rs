@@ -25,6 +25,7 @@ pub enum RelayList {
     Search,
     Broadcast,
     Indexer,
+    Blocked,
 }
 
 impl RelayList {
@@ -36,6 +37,7 @@ impl RelayList {
             "search" => Self::Search,
             "broadcast" => Self::Broadcast,
             "indexer" => Self::Indexer,
+            "blocked" => Self::Blocked,
             _ => return None,
         })
     }
@@ -49,6 +51,8 @@ pub struct RelayConfig {
     pub search: Vec<String>,
     pub broadcast: Vec<String>,
     pub indexer: Vec<String>,
+    /// Your blocked relays (NIP-51 kind 10006): never connected to.
+    pub blocked: Vec<String>,
 }
 
 /// Read and write relays from a kind 10002 list.
@@ -114,6 +118,24 @@ fn relay_tags(e: &Event) -> Vec<String> {
 }
 
 impl Core {
+    /// Your outbox (write) and DM relays, from the lists in the store.
+    pub(crate) async fn own_relays(&self, me: &PublicKey) -> Vec<RelayUrl> {
+        let mut out: Vec<RelayUrl> = Vec::new();
+        let lists = Filter::new().author(*me).kinds([Kind::RelayList, Kind::InboxRelays]);
+        for e in self.store.query(lists).await.map(|s| s.into_iter().collect::<Vec<_>>()).unwrap_or_default() {
+            let urls: Vec<String> = if e.kind == Kind::RelayList { nip65_sets(&e).0 } else { relay_tags(&e) };
+            for u in urls {
+                if let Ok(r) = RelayUrl::parse(&u)
+                    && !out.contains(&r)
+                    && out.len() < 12
+                {
+                    out.push(r);
+                }
+            }
+        }
+        out
+    }
+
     async fn my_list(&self, kind: Kind) -> Option<Event> {
         let me = self.account().await?;
         self.store.query(Filter::new().author(me).kind(kind).limit(1)).await.ok()?.into_iter().next()
@@ -129,6 +151,9 @@ impl Core {
         }
         if let Some(list) = self.my_list(Kind::SearchRelays).await {
             c.search = relay_tags(&list);
+        }
+        if let Some(list) = self.my_list(Kind::Custom(10006)).await {
+            c.blocked = relay_tags(&list);
         }
         let prefs = self.prefs.read().await;
         c.broadcast = prefs.broadcast_relays.clone();
@@ -184,6 +209,7 @@ impl Core {
         let kind = match list {
             RelayList::Outbox | RelayList::Inbox => Kind::RelayList,
             RelayList::Dm => Kind::InboxRelays,
+            RelayList::Blocked => Kind::Custom(10006),
             _ => Kind::SearchRelays,
         };
         let current = self.my_list(kind).await;
@@ -195,6 +221,9 @@ impl Core {
         let content = current.map(|e| e.content).unwrap_or_default();
         let published =
             self.publish(EventBuilder::new(kind, content).tags(new_tags), PowChoice::Off, MiningJob::new()).await?;
+        if list == RelayList::Blocked {
+            self.load_blocked_relays().await;
+        }
         Ok(Some(published))
     }
 }
@@ -256,5 +285,66 @@ mod tests {
         let t = vec![Tag::parse(["relay", "wss://dm.example"]).unwrap()];
         assert_eq!(edit_relay_tags(&t, "wss://dm2.example", true).len(), 2);
         assert!(edit_relay_tags(&t, "wss://dm.example/", false).is_empty(), "trailing slash ignored");
+    }
+}
+
+/// Relays in your blocked-relays list (NIP-51 kind 10006): never added or
+/// connected to, whatever asks for them (outbox routing, relay hints, columns).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct BlockedRelays(pub Arc<std::sync::RwLock<std::collections::HashSet<RelayUrl>>>);
+
+type Admit<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<AdmitStatus, nostr_sdk::error::Error>> + Send + 'a>>;
+
+impl BlockedRelays {
+    fn check(&self, url: &RelayUrl) -> AdmitStatus {
+        if self.0.read().unwrap().contains(url) {
+            AdmitStatus::rejected("in your blocked relays list")
+        } else {
+            AdmitStatus::success()
+        }
+    }
+}
+
+impl AdmitPolicy for BlockedRelays {
+    fn admit_relay<'a>(&'a self, relay_url: &'a RelayUrl) -> Admit<'a> {
+        let status = self.check(relay_url);
+        Box::pin(async move { Ok(status) })
+    }
+
+    fn admit_connection<'a>(&'a self, relay_url: &'a RelayUrl) -> Admit<'a> {
+        let status = self.check(relay_url);
+        Box::pin(async move { Ok(status) })
+    }
+}
+
+impl Core {
+    /// Whether a relay is in your blocked-relays list (as applied).
+    pub fn relay_blocked(&self, url: &RelayUrl) -> bool {
+        self.blocked_relays.0.read().unwrap().contains(url)
+    }
+
+    /// Try adding a relay to the pool: false if it was refused (you blocked it).
+    pub async fn relay_is_usable(&self, url: &RelayUrl) -> bool {
+        let _ = self.client.add_relay(url.clone()).await;
+        matches!(self.client.relay(url).await, Ok(Some(_)))
+    }
+
+    /// Apply your blocked-relays list: refuse those relays from now on and
+    /// drop any that are connected.
+    pub(crate) async fn load_blocked_relays(&self) {
+        let Some(me) = self.account().await else { return };
+        let list = self.store.query(Filter::new().author(me).kind(Kind::Custom(10006)).limit(1)).await.ok();
+        let blocked: std::collections::HashSet<RelayUrl> = list
+            .and_then(|s| s.into_iter().next())
+            .map(|e| relay_tags(&e).iter().filter_map(|u| RelayUrl::parse(u).ok()).collect())
+            .unwrap_or_default();
+        *self.blocked_relays.0.write().unwrap() = blocked.clone();
+        for url in blocked {
+            if matches!(self.client.relay(&url).await, Ok(Some(_))) {
+                tracing::info!("disconnecting from {url}: it's in your blocked relays list");
+                let _ = self.client.remove_relay(&url).force().await;
+            }
+        }
     }
 }

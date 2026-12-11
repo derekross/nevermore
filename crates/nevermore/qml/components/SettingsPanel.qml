@@ -434,15 +434,16 @@ Popup {
 
                 // ---- Relays
                 SectionTitle { text: "Relays" }
-                Quiet { text: "Outbox: where your posts go and others read them. Inbox: where others send replies and mentions. These are published as your NIP-65 list; your signer will ask to approve changes." }
+                Quiet { text: "Outbox: where your posts go and others read them. Inbox: where others send replies and mentions. These are published as your NIP-65 list; your signer will ask to approve changes. Broadcast and indexer relays have no Nostr list of their own: they're kept with your settings (and synced to your devices when sync is on)." }
                 Repeater {
                     model: [
                         { list: "outbox", title: "Public outbox (write)" },
                         { list: "inbox", title: "Public inbox (read)" },
                         { list: "dm", title: "DM inbox (kind 10050)" },
                         { list: "search", title: "Search (NIP-50, kind 10007)" },
-                        { list: "broadcast", title: "Broadcast (every post also goes here; this computer only)" },
-                        { list: "indexer", title: "Indexers (profile and relay-list lookups; this computer only)" }
+                        { list: "broadcast", title: "Broadcast (every post also goes here)" },
+                        { list: "indexer", title: "Indexers (profile and relay-list lookups)" },
+                        { list: "blocked", title: "Blocked (never connected to; kind 10006)" }
                     ]
                     ColumnLayout {
                         id: relaySection
