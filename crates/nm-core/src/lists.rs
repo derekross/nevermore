@@ -187,10 +187,20 @@ impl Core {
     /// `Err` if the private part exists but can't be read (then it must not
     /// be edited).
     async fn read_mute_list(&self) -> Result<(Option<Event>, Option<Vec<Tag>>), CoreError> {
+        self.read_private_list(Kind::MuteList, "mute list").await
+    }
+
+    /// Your newest list of `kind` (NIP-51), with its private part decrypted.
+    /// `Err` if a private part exists but can't be read.
+    pub(crate) async fn read_private_list(
+        &self,
+        kind: Kind,
+        what: &str,
+    ) -> Result<(Option<Event>, Option<Vec<Tag>>), CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
         let list = self
             .store
-            .query(Filter::new().author(me).kind(Kind::MuteList).limit(1))
+            .query(Filter::new().author(me).kind(kind).limit(1))
             .await
             .ok()
             .and_then(|s| s.into_iter().next());
@@ -206,10 +216,33 @@ impl Core {
         };
         match plain.ok().and_then(|p| parse_private(&p)) {
             Some(tags) => Ok((Some(list), Some(tags))),
-            None => Err(CoreError::Publish(
-                "your mute list has a private part Nevermore couldn't decrypt, so it won't change it (that could erase private mutes). Check that your signer allows decryption.".into(),
-            )),
+            None => Err(CoreError::Publish(format!(
+                "your {what} has a private part Nevermore couldn't decrypt, so it won't change it (that could erase private entries). Check that your signer allows decryption."
+            ))),
         }
+    }
+
+    /// Publish a new version of a NIP-51 list: public tags plus private tags
+    /// encrypted to yourself. `keep_content` reuses the old ciphertext when
+    /// the private part didn't change.
+    pub(crate) async fn publish_private_list(
+        self: &Arc<Self>,
+        kind: Kind,
+        public: Vec<Tag>,
+        private: &[Tag],
+        keep_content: Option<String>,
+    ) -> Result<Published, CoreError> {
+        let content = match keep_content {
+            Some(c) => c,
+            None if private.is_empty() => String::new(),
+            None => {
+                let me = self.account().await.ok_or(CoreError::SignedOut)?;
+                let json: Vec<Vec<String>> = private.iter().map(|t| t.as_slice().to_vec()).collect();
+                let signer = self.signer.read().await.clone().ok_or(CoreError::SignedOut)?;
+                signer.nip44_encrypt(&me, &serde_json::to_string(&json).expect("tags serialize")).await?
+            }
+        };
+        self.publish(EventBuilder::new(kind, content).tags(public), PowChoice::Off, MiningJob::new()).await
     }
 
     /// Load mutes into the trust state (called after the account's lists load).
@@ -265,7 +298,6 @@ impl Core {
                 "your lists haven't loaded from your relays yet, so changing mutes now could erase them. Try again in a moment.".into(),
             ));
         }
-        let me = self.account().await.ok_or(CoreError::SignedOut)?;
         let (list, private_tags) = self.read_mute_list().await?;
         let public_tags: Vec<Tag> = list.as_ref().map(|l| l.tags.iter().cloned().collect()).unwrap_or_default();
         let private_tags = private_tags.unwrap_or_default();
@@ -275,19 +307,8 @@ impl Core {
         let new_public = edit_tags(&public_tags, &item, mute && !private);
         let new_private_tags = edit_tags(&private_tags, &item, mute && private);
         let private_changed = (mute && private) || in_private;
-        let content = if private_changed {
-            let json: Vec<Vec<String>> = new_private_tags.iter().map(|t| t.as_slice().to_vec()).collect();
-            let signer = self.signer.read().await.clone().ok_or(CoreError::SignedOut)?;
-            if json.is_empty() {
-                String::new()
-            } else {
-                signer.nip44_encrypt(&me, &serde_json::to_string(&json).expect("tags serialize")).await?
-            }
-        } else {
-            list.as_ref().map(|l| l.content.clone()).unwrap_or_default()
-        };
-        let builder = EventBuilder::new(Kind::MuteList, content).tags(new_public);
-        let published = self.publish(builder, PowChoice::Off, MiningJob::new()).await?;
+        let keep = (!private_changed).then(|| list.as_ref().map(|l| l.content.clone()).unwrap_or_default());
+        let published = self.publish_private_list(Kind::MuteList, new_public, &new_private_tags, keep).await?;
         self.load_mutes().await;
         Ok(published)
     }

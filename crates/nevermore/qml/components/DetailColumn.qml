@@ -16,7 +16,7 @@ Item {
 
     function open(link) {
         // Specs from the app itself pass straight through; links get resolved.
-        const spec = (link.startsWith("profile:") || link.startsWith("thread:")) ? link : Nav.resolve(link)
+        const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link === "bookmarks") ? link : Nav.resolve(link)
         if (spec === "secret") {
             Actions.notify("That link is a secret key. Never share it, and treat that key as compromised.")
             return
@@ -32,6 +32,7 @@ Item {
         if (spec.startsWith("thread:")) return "Thread"
         if (spec.startsWith("hashtag:")) return "#" + spec.slice(8)
         if (spec.startsWith("search:")) return "Search: " + spec.slice(7)
+        if (spec === "bookmarks") return "Bookmarks"
         return ""
     }
 

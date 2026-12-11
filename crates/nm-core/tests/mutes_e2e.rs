@@ -33,6 +33,20 @@ async fn mute_edits_preserve_public_and_private_entries() {
         .unwrap();
     let seeder = common::client(&relay.url).await;
     seeder.send_event(&existing).await.unwrap();
+    // Bookmarks: one public note, one private note.
+    let (pub_note, priv_note, new_note) = (
+        EventId::from_hex(&"1".repeat(64)).unwrap(),
+        EventId::from_hex(&"2".repeat(64)).unwrap(),
+        EventId::from_hex(&"3".repeat(64)).unwrap(),
+    );
+    let bm_private = format!(r#"[["e","{}"]]"#, priv_note.to_hex());
+    let bm_cipher = nip44::encrypt(me.secret_key(), &me.public_key(), &bm_private, nip44::Version::V2).unwrap();
+    let bookmarks = EventBuilder::new(Kind::Bookmarks, bm_cipher)
+        .tag(Tag::event(pub_note))
+        .custom_created_at(Timestamp::now() - Duration::from_secs(60))
+        .finalize(&me)
+        .unwrap();
+    seeder.send_event(&bookmarks).await.unwrap();
 
     let (_bunker, link) = common::start_signer(&me, &relay.url);
     let dir = std::env::temp_dir().join(format!("nm-mutes-e2e-{}", std::process::id()));
@@ -70,6 +84,22 @@ async fn mute_edits_preserve_public_and_private_entries() {
     assert_eq!(people, vec![b]);
     let plain = nip44::decrypt(me.secret_key(), &me.public_key(), &list.content).unwrap();
     assert!(plain.contains("spoiler") && plain.contains("airdrop"));
+
+    // 5. Bookmarks: a private bookmark keeps both existing entries.
+    let marked = core.bookmarks().await.unwrap();
+    assert!(marked.contains(&pub_note) && marked.contains(&priv_note), "existing bookmarks loaded");
+    core.set_bookmarked(new_note, true, true).await.unwrap();
+    let list = seeder
+        .fetch_events(Filter::new().author(me.public_key()).kind(Kind::Bookmarks))
+        .timeout(Duration::from_secs(5))
+        .await
+        .unwrap()
+        .into_iter()
+        .max_by_key(|e| e.created_at)
+        .unwrap();
+    assert_eq!(list.tags.event_ids().collect::<Vec<_>>(), vec![pub_note], "public part untouched");
+    let plain = nip44::decrypt(me.secret_key(), &me.public_key(), &list.content).unwrap();
+    assert!(plain.contains(&priv_note.to_hex()) && plain.contains(&new_note.to_hex()));
 
     // 4. A report lands with NIP-56 tags.
     let report = core.report(&b, None, ReportKind::Spam, "bot").await.unwrap();

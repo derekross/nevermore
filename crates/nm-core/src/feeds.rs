@@ -30,6 +30,8 @@ pub enum FeedKind {
     Hashtag(String),
     /// Full-text search: the local store first, then NIP-50 search relays.
     Search(String),
+    /// Notes you bookmarked (public and private).
+    Bookmarks,
 }
 
 impl FeedKind {
@@ -40,6 +42,7 @@ impl FeedKind {
             "conversations" => Some(Self::Conversations),
             "notifications" => Some(Self::Notifications),
             "articles" => Some(Self::Articles),
+            "bookmarks" => Some(Self::Bookmarks),
             _ => {
                 let (kind, arg) = s.split_once(':')?;
                 match kind {
@@ -57,7 +60,11 @@ impl FeedKind {
     pub fn policy(&self) -> nm_trust::verdict::Policy {
         let min_rank = match self {
             // Your follows, or a profile you chose to open: show everything.
-            FeedKind::Following | FeedKind::Conversations | FeedKind::Articles | FeedKind::Profile(_) => 0,
+            FeedKind::Following
+            | FeedKind::Conversations
+            | FeedKind::Articles
+            | FeedKind::Profile(_)
+            | FeedKind::Bookmarks => 0,
             // Strangers replying, mentioning or tagging: collapse below 5/100.
             FeedKind::Notifications | FeedKind::Thread(_) | FeedKind::Hashtag(_) | FeedKind::Search(_) => 5,
         };
@@ -77,7 +84,7 @@ impl FeedKind {
         match self {
             FeedKind::Following | FeedKind::Conversations => Some(Duration::from_secs(2 * DAY)),
             FeedKind::Notifications | FeedKind::Hashtag(_) => Some(Duration::from_secs(7 * DAY)),
-            FeedKind::Search(_) => None,
+            FeedKind::Search(_) | FeedKind::Bookmarks => None,
             FeedKind::Articles => Some(Duration::from_secs(30 * DAY)),
             // A profile or thread wants everything relays have (limit applies).
             FeedKind::Profile(_) | FeedKind::Thread(_) => None,
@@ -304,6 +311,19 @@ impl Core {
             FeedKind::Search(text) => {
                 vec![Filter::new().search(text).kinds([Kind::TextNote, Kind::Comment, Kind::LongFormTextNote])]
             }
+            FeedKind::Bookmarks => {
+                let ids: Vec<EventId> = self.bookmarks().await.unwrap_or_default().into_iter().collect();
+                if ids.is_empty() {
+                    Vec::new()
+                } else {
+                    let core = self.clone();
+                    let wanted = ids.clone();
+                    tokio::spawn(async move {
+                        core.fetch_by_ids(&wanted, &[]).await;
+                    });
+                    vec![Filter::new().ids(ids)]
+                }
+            }
         };
 
         let replies = match kind {
@@ -323,6 +343,10 @@ impl Core {
                 }
             })
             .collect();
+        if live.is_empty() || kind == FeedKind::Bookmarks {
+            // Nothing live to follow (bookmarks are fetched once, by id).
+            return Ok(feed);
+        }
         let (core, slot) = (self.clone(), feed.subscription.clone());
         let is_search = matches!(kind, FeedKind::Search(_));
         tokio::spawn(async move {

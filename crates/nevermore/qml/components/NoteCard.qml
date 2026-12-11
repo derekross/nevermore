@@ -207,6 +207,8 @@ Item {
                 MenuItem { text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
                 MenuItem { text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
                 MenuSeparator {}
+                MenuItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
+                MenuItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
                 MenuItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
                 MenuItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
             }

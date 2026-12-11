@@ -25,7 +25,7 @@ Window {
             if (Session.state === "signedIn") root.lastNpub = Session.npub
             if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
-            if (Session.state === "signedIn" && /^(profile|thread|search):/.test(root.arg("open"))) detail.open(root.arg("open"))
+            if (Session.state === "signedIn" && /^((profile|thread|search):|bookmarks$)/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
     readonly property var columns: [
@@ -81,6 +81,7 @@ Window {
                     else if (target === "settings") settingsPanel.open()
                     else if (target === "profile") detail.open("nostr:" + Session.npub)
                     else if (target === "search") searchBox.open()
+                    else if (target === "bookmarks") detail.open("bookmarks")
                 }
             }
 
@@ -143,7 +144,7 @@ Window {
     // Links from note content. nostr: and hashtag: stay in the app.
     function openLink(link) {
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
-            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("search:")) detail.open(link)
+            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("search:") || link === "bookmarks") detail.open(link)
         else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
 

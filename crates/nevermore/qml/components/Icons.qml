@@ -14,5 +14,6 @@ QtObject {
     readonly property string person: "M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8z"
     readonly property string search: "M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35"
     readonly property string close: "M6 6l12 12M18 6L6 18"
+    readonly property string bookmark: "M6 3h12v18l-6-4-6 4z"
     readonly property string plus: "M12 5v14M5 12h14"
 }

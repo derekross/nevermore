@@ -38,6 +38,7 @@ Rectangle {
                 { key: "search", icon: Icons.search, label: "Search" },
                 { key: "messages", icon: Icons.messages, label: "Messages" },
                 { key: "notifications", icon: Icons.bell, label: "Notifications" },
+                { key: "bookmarks", icon: Icons.bookmark, label: "Bookmarks" },
                 { key: "assistant", icon: Icons.sparkle, label: "Assistant" }
             ]
             IconButton {

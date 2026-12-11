@@ -86,6 +86,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "editBlossom"]
         fn edit_blossom(self: Pin<&mut Actions>, server: &QString, add: bool);
+        /// Bookmark (privately) or un-bookmark a note.
+        #[qinvokable]
+        fn bookmark(self: Pin<&mut Actions>, event_id: &QString, add: bool);
         #[qinvokable]
         #[cxx_name = "searchPeople"]
         fn search_people(self: Pin<&mut Actions>, text: &QString);
@@ -406,6 +409,12 @@ impl qobject::Actions {
         let server = server.to_string();
         let verb = if add { "Added server" } else { "Removed server" };
         self.as_mut().run(verb, false, move |core, _| async move { core.edit_blossom_servers(&server, add).await });
+    }
+
+    pub fn bookmark(mut self: Pin<&mut Self>, event_id: &QString, add: bool) {
+        let Ok(id) = EventId::from_hex(&event_id.to_string()) else { return };
+        let verb = if add { "Saved the bookmark" } else { "Removed the bookmark" };
+        self.as_mut().run(verb, false, move |core, _| async move { core.set_bookmarked(id, add, true).await });
     }
 
     pub fn search_people(self: Pin<&mut Self>, text: &QString) {

@@ -4,6 +4,7 @@
 
 mod accounts;
 mod blossom;
+mod bookmarks;
 mod client_tag;
 mod feeds;
 mod lists;
@@ -279,6 +280,11 @@ impl Core {
             Kind::RelayList,
             Kind::InboxRelays,
             Kind::MuteList,
+            // Every list Nevermore edits must be loaded before it's edited.
+            Kind::SearchRelays,
+            Kind::BlossomServerList,
+            Kind::Bookmarks,
+            Kind::Custom(10030), // emoji list
         ]);
         // Ask the configured relays directly: the account's own relay list may
         // not be known yet, so outbox routing has nothing to go on.
