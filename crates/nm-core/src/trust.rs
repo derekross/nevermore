@@ -28,6 +28,8 @@ pub(crate) struct TrustState {
     pub mutes: crate::lists::Mutes,
     /// nspam raw scores by author, with how many notes they were scored on.
     pub nspam: std::collections::HashMap<PublicKey, (f32, usize)>,
+    /// Keys your network says were compromised, with since when (if known).
+    pub compromised: std::collections::HashMap<PublicKey, Option<Timestamp>>,
 }
 
 impl Core {
@@ -49,7 +51,12 @@ impl Core {
             let lists = Filter::new().authors(follows.iter().copied()).kinds([Kind::ContactList, Kind::MuteList]);
             let reports = Filter::new().authors(follows.iter().copied()).kind(Kind::Reporting).limit(2000);
             let recs = Filter::new().authors(follows.iter().copied()).kind(Kind::from(KIND_ATTESTOR_RECOMMENDATION));
-            for f in [lists, reports, recs] {
+            // Your follows' attestations about compromised/migrated keys.
+            let attests = Filter::new()
+                .authors(follows.iter().copied())
+                .kind(Kind::from(KIND_ATTESTATION))
+                .hashtags(["key-migration", "key-compromised"]);
+            for f in [lists, reports, recs, attests] {
                 let _ = self.client.fetch_events(f).timeout(Duration::from_secs(15)).await;
             }
         }
@@ -59,7 +66,37 @@ impl Core {
             t.graph = graph;
             t.ready = true;
         }
+        self.refresh_compromised(&follows).await;
         let _ = self.events.send(CoreEvent::TrustUpdated);
+    }
+
+    /// Keys your network says were compromised, and since when, from your
+    /// follows' attestations already on this computer.
+    async fn refresh_compromised(&self, follows: &[PublicKey]) {
+        let attests = Filter::new()
+            .authors(follows.iter().copied())
+            .kind(Kind::from(KIND_ATTESTATION))
+            .hashtags(["key-migration", "key-compromised"]);
+        let Ok(found) = self.store.query(attests).await else { return };
+        let mut subjects: HashSet<PublicKey> = HashSet::new();
+        for e in found.iter() {
+            subjects.extend(e.tags.public_keys());
+            for t in e.tags.iter().filter(|t| t.kind() == "a") {
+                if let Some(c) = t.content().and_then(|c| Coordinate::parse(c).ok()) {
+                    subjects.insert(c.public_key);
+                }
+            }
+        }
+        let mut compromised = std::collections::HashMap::new();
+        for pk in subjects.into_iter().take(500) {
+            match self.attestation_status_local(&pk).await {
+                Status::Migrated { since, .. } | Status::Compromised { since, .. } => {
+                    compromised.insert(pk, since);
+                }
+                _ => {}
+            }
+        }
+        self.trust.write().await.compromised = compromised;
     }
 
     async fn build_graph(&self, me: &PublicKey, follows: &[PublicKey]) -> Graph {
@@ -104,6 +141,14 @@ impl Core {
         }
         let nspam_flag = self.nspam_flag(event).await;
         let mut t = self.trust.write().await;
+        // A compromised key's posts from after the compromise: collapsed with
+        // a warning, even if you follow it.
+        if let Some(since) = t.compromised.get(&event.pubkey)
+            && since.is_none_or(|s| event.created_at >= s)
+            && !matches!(t.graph.score(&event.pubkey).hop, nm_trust::wot::Hop::Me)
+        {
+            return Verdict::Collapse(nm_trust::verdict::Reason::Compromised);
+        }
         // Don't call anyone an outsider before we know who's inside.
         if !t.ready {
             policy.min_rank = 0;
@@ -201,6 +246,28 @@ impl Core {
             }
         }
         // Vouches point at claims; fetch those too.
+        let claims =
+            self.store.query(their_claims.clone()).await.map(|s| s.into_iter().collect::<Vec<_>>()).unwrap_or_default();
+        let mut claim_ids: Vec<EventId> = claims.iter().map(|e| e.id).collect();
+        if let Ok(found) = self.store.query(about_them.clone().kind(Kind::TextNote)).await {
+            claim_ids.extend(found.into_iter().map(|e| e.id));
+        }
+        if !claim_ids.is_empty() {
+            let vouches = Filter::new().kind(Kind::from(KIND_ATTESTATION)).events(claim_ids);
+            if let Ok(found) = self.client.fetch_events(vouches).timeout(Duration::from_secs(8)).await {
+                self.announce(found.into_iter().collect());
+            }
+        }
+        self.attestation_status_local(subject).await
+    }
+
+    /// Attestation status from what's already on this computer (no fetching).
+    pub async fn attestation_status_local(&self, subject: &PublicKey) -> Status {
+        let about_them = Filter::new()
+            .pubkey(*subject)
+            .kinds([Kind::from(KIND_ATTESTATION), Kind::TextNote])
+            .hashtags(["key-migration", "key-compromised"]);
+        let their_claims = Filter::new().author(*subject).kind(Kind::TextNote).hashtag("key-migration");
         let mut events: Vec<Event> = Vec::new();
         for f in [about_them, their_claims] {
             if let Ok(found) = self.store.query(f).await {
@@ -209,13 +276,15 @@ impl Core {
         }
         let claims: Vec<Event> = events.iter().filter(|e| e.kind == Kind::TextNote).cloned().collect();
         let claim_ids: Vec<EventId> = claims.iter().map(|e| e.id).collect();
-        if !claim_ids.is_empty() {
-            let vouches = Filter::new().kind(Kind::from(KIND_ATTESTATION)).events(claim_ids);
-            if let Ok(found) = self.client.fetch_events(vouches.clone()).timeout(Duration::from_secs(8)).await {
-                events.extend(found);
-            }
+        if !claim_ids.is_empty()
+            && let Ok(found) =
+                self.store.query(Filter::new().kind(Kind::from(KIND_ATTESTATION)).events(claim_ids)).await
+        {
+            events.extend(found);
         }
-        let attestations: Vec<Event> = events.iter().filter(|e| e.kind.as_u16() == KIND_ATTESTATION).cloned().collect();
+        let mut seen = std::collections::HashSet::new();
+        let attestations: Vec<Event> =
+            events.iter().filter(|e| e.kind.as_u16() == KIND_ATTESTATION && seen.insert(e.id)).cloned().collect();
         let recs: Vec<Event> = match self.account().await {
             Some(me) => {
                 let follows = self.follows(&me).await;

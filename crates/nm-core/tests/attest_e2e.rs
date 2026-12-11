@@ -62,6 +62,16 @@ async fn claim_vouch_status_and_revoke() {
         other => panic!("expected Migrated, got {other:?}"),
     }
 
+    // 1b. Feeds: my friend's vouch marks my old key compromised (claim has no
+    //     date, so all its posts collapse), and my own new key is untouched.
+    core.refresh_trust().await;
+    use nm_core::nm_trust::verdict::{Reason, Verdict};
+    let from_old = EventBuilder::new(Kind::TextNote, "send sats here").finalize(&my_old).unwrap();
+    let policy = nm_core::FeedKind::Following.policy();
+    assert_eq!(core.judge(&from_old, policy, None).await, Verdict::Collapse(Reason::Compromised));
+    let from_friend = EventBuilder::new(Kind::TextNote, "hi").finalize(&friend).unwrap();
+    assert_eq!(core.judge(&from_friend, policy, None).await, Verdict::Show);
+
     // 2. I vouch for my friend's migration, then revoke it.
     core.attestation_status(&friend.public_key()).await; // fetches their claim
     core.attest_migration(&friend_old.public_key(), &friend.public_key(), State::Valid, "Met in person").await.unwrap();

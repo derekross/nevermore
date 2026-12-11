@@ -19,6 +19,8 @@ pub enum Reason {
     LowTrust,
     /// nspam scored their recent replies as spam.
     LikelySpam,
+    /// People you trust say this key was compromised (posted after that).
+    Compromised,
 }
 
 impl Reason {
@@ -30,6 +32,7 @@ impl Reason {
             Reason::Flagged(n) => format!("muted or reported by {n} people you follow"),
             Reason::LowTrust => "outside your network".into(),
             Reason::LikelySpam => "likely spam".into(),
+            Reason::Compromised => "⚠ people you trust say this account was compromised".into(),
         }
     }
 }
