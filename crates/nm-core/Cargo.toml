@@ -11,6 +11,7 @@ nostr-gossip-memory = "=0.45.1"
 nm-store = { path = "../nm-store" }
 nm-keyring = { path = "../nm-keyring" }
 nm-signer = { path = "../nm-signer" }
+nm-trust = { path = "../nm-trust" }
 tokio.workspace = true
 thiserror.workspace = true
 serde.workspace = true

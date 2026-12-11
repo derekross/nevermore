@@ -33,6 +33,16 @@ pub mod qobject {
         #[qproperty(bool, followed, READ, NOTIFY = changed)]
         #[qproperty(bool, is_me, cxx_name = "isMe", READ, NOTIFY = changed)]
         #[qproperty(bool, busy, READ, NOTIFY = changed)]
+        /// Attestation status: "", "migrated", "compromised", "migratedFrom", "disputed".
+        #[qproperty(QString, attest, READ, NOTIFY = changed)]
+        /// People in your network who vouched.
+        #[qproperty(i32, attest_count, cxx_name = "attestCount", READ, NOTIFY = changed)]
+        /// The other key (new key for "migrated", old key for "migratedFrom"), hex.
+        #[qproperty(QString, attest_other, cxx_name = "attestOther", READ, NOTIFY = changed)]
+        #[qproperty(QString, attest_other_name, cxx_name = "attestOtherName", READ, NOTIFY = changed)]
+        /// Names of in-network vouchers, comma separated (first few).
+        #[qproperty(QString, attest_names, cxx_name = "attestNames", READ, NOTIFY = changed)]
+        #[qproperty(QString, attest_since, cxx_name = "attestSince", READ, NOTIFY = changed)]
         type Profile = super::ProfileRust;
 
         #[qsignal]
@@ -92,6 +102,12 @@ pub struct ProfileRust {
     followed: bool,
     is_me: bool,
     busy: bool,
+    attest: QString,
+    attest_count: i32,
+    attest_other: QString,
+    attest_other_name: QString,
+    attest_names: QString,
+    attest_since: QString,
     task: Option<tokio::task::AbortHandle>,
 }
 
@@ -122,6 +138,19 @@ impl qobject::Profile {
         self.changed();
     }
 
+    fn apply_attestation(mut self: Pin<&mut Self>, a: AttestView) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.attest = QString::from(a.kind);
+            r.attest_count = a.count;
+            r.attest_other = QString::from(a.other.as_str());
+            r.attest_other_name = QString::from(a.other_name.as_str());
+            r.attest_names = QString::from(a.names.as_str());
+            r.attest_since = QString::from(a.since.as_str());
+        }
+        self.changed();
+    }
+
     pub fn load(mut self: Pin<&mut Self>, pubkey_hex: &QString) {
         let Ok(pk) = PublicKey::from_hex(&pubkey_hex.to_string()) else { return };
         let Some(core) = app::core() else { return };
@@ -148,6 +177,11 @@ impl qobject::Profile {
             let profile = core.profiles(&[pk]).await.into_iter().next();
             let is_me = me == Some(pk);
             if qt.queue(move |this| this.apply(profile, Some(followed), is_me)).is_err() {
+                return;
+            }
+            // Compromised / migrated? Fetches claims and vouches; can take a moment.
+            let view = attest_view(&core, &pk).await;
+            if qt.queue(move |this| this.apply_attestation(view)).is_err() {
                 return;
             }
             loop {
@@ -199,5 +233,93 @@ impl qobject::Profile {
                 this.as_mut().changed();
             });
         });
+    }
+}
+
+/// What the profile banner needs from an attestation status.
+#[derive(Default)]
+struct AttestView {
+    kind: &'static str,
+    count: i32,
+    other: String,
+    other_name: String,
+    names: String,
+    since: String,
+}
+
+async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> AttestView {
+    use nm_core::nm_trust::attest::{Status, Voucher};
+    let status = core.attestation_status(pk).await;
+    if !status.is_confident() {
+        return AttestView::default();
+    }
+    async fn names(core: &std::sync::Arc<nm_core::Core>, vouchers: &[Voucher]) -> (i32, String) {
+        let inside: Vec<PublicKey> = vouchers.iter().filter(|v| v.in_network).map(|v| v.pubkey).collect();
+        let profiles = core.ensure_profiles(&inside).await;
+        let shown: Vec<String> = inside
+            .iter()
+            .take(3)
+            .map(|p| {
+                profiles
+                    .iter()
+                    .find(|e| e.pubkey == *p)
+                    .and_then(nm_core::display_name)
+                    .unwrap_or_else(|| crate::rows::short_npub(p))
+            })
+            .collect();
+        (inside.len() as i32, shown.join(", "))
+    }
+    let other_name = |other: PublicKey| async move {
+        core.ensure_profiles(&[other])
+            .await
+            .first()
+            .and_then(nm_core::display_name)
+            .unwrap_or_else(|| crate::rows::short_npub(&other))
+    };
+    let date = |t: Option<Timestamp>| {
+        t.map(|t| {
+            let days = (Timestamp::now().as_secs().saturating_sub(t.as_secs())) / 86_400;
+            match days {
+                0 => "today".to_string(),
+                1 => "yesterday".to_string(),
+                d => format!("{d} days ago"),
+            }
+        })
+        .unwrap_or_default()
+    };
+    match status {
+        Status::Migrated { to, since, vouchers, .. } => {
+            let (count, names) = names(core, &vouchers).await;
+            AttestView {
+                kind: "migrated",
+                count,
+                other: to.to_hex(),
+                other_name: other_name(to).await,
+                names,
+                since: date(since),
+            }
+        }
+        Status::Compromised { since, vouchers, .. } => {
+            let (count, names) = names(core, &vouchers).await;
+            AttestView { kind: "compromised", count, names, since: date(since), ..Default::default() }
+        }
+        Status::MigratedFrom { from, vouchers, .. } => {
+            let (count, names) = names(core, &vouchers).await;
+            AttestView {
+                kind: "migratedFrom",
+                count,
+                other: from.to_hex(),
+                other_name: other_name(from).await,
+                names,
+                ..Default::default()
+            }
+        }
+        Status::Disputed { other, .. } => AttestView {
+            kind: "disputed",
+            other: other.to_hex(),
+            other_name: other_name(other).await,
+            ..Default::default()
+        },
+        Status::None => AttestView::default(),
     }
 }

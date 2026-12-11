@@ -53,7 +53,11 @@ Item {
 
                 Component {
                     id: profileBanner
-                    ProfileHeader { width: col.width; pubkey: col.spec.slice(8) }
+                    ProfileHeader {
+                        width: col.width
+                        pubkey: col.spec.slice(8)
+                        onOpenProfile: (hex) => detail.open("profile:" + hex)
+                    }
                 }
                 Component {
                     id: actionsRow

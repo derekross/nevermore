@@ -35,7 +35,19 @@ fn main() {
     QGuiApplication::set_desktop_file_name(&QString::from("nevermore"));
     let mut engine = QQmlApplicationEngine::new();
 
-    if let Some(engine) = engine.as_mut() {
+    if let Some(mut engine) = engine.as_mut() {
+        // A broken QML file otherwise leaves a running process with no window
+        // and no message. Say so and stop.
+        engine
+            .as_mut()
+            .on_object_creation_failed(|_, url| {
+                eprintln!(
+                    "Nevermore's interface failed to load ({}). Run with QT_FORCE_STDERR_LOGGING=1 for the QML error.",
+                    url
+                );
+                std::process::exit(1);
+            })
+            .release();
         engine.load(&QUrl::from("qrc:/qt/qml/app/nevermore/qml/Main.qml"));
     }
 

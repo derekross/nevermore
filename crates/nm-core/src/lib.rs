@@ -9,6 +9,7 @@ pub mod pow;
 mod prefs;
 mod publish;
 mod settings;
+mod trust;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use tokio::sync::{RwLock, broadcast};
 pub use accounts::Accounts;
 pub use client_tag::{CLIENT_NAME, add_client_tag};
 pub use feeds::{Feed, FeedKind, LinkTarget, display_name, reply_parents, resolve_link};
+pub use nm_trust;
 pub use nostr_sdk;
 pub use prefs::Prefs;
 pub use publish::{PowChoice, Published};
@@ -64,6 +66,8 @@ pub enum CoreEvent {
     Stored(Vec<Event>),
     SignedIn(PublicKey),
     SignedOut,
+    /// The web of trust was rebuilt; verdicts may change.
+    TrustUpdated,
 }
 
 /// Where Nevermore keeps its files.
@@ -108,6 +112,7 @@ pub struct Core {
     user_relays: RwLock<Vec<String>>,
     discovery_relays: Vec<RelayUrl>,
     prefs: RwLock<prefs::Prefs>,
+    trust: RwLock<trust::TrustState>,
 }
 
 impl Core {
@@ -170,6 +175,7 @@ impl Core {
             user_relays: RwLock::new(config.relays.clone()),
             discovery_relays: config.discovery_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect(),
             prefs: RwLock::new(prefs),
+            trust: RwLock::new(Default::default()),
         });
         core.clone().spawn_notification_pump();
         Ok(core)
@@ -250,7 +256,7 @@ impl Core {
     }
 
     /// Fetch the user's profile, contact list and relay lists.
-    async fn refresh_account(&self, account: PublicKey) {
+    async fn refresh_account(self: &Arc<Self>, account: PublicKey) {
         let filter = Filter::new().author(account).kinds([
             Kind::Metadata,
             Kind::ContactList,
@@ -268,6 +274,9 @@ impl Core {
             }
             Err(e) => tracing::warn!("couldn't fetch account lists: {e}"),
         }
+        // Build the web of trust in the background; it fetches a lot.
+        let core = self.clone();
+        tokio::spawn(async move { core.refresh_trust().await });
     }
 
     /// Forward newly stored events to the UI in small batches.

@@ -107,6 +107,7 @@ const ROLE_HTML: i32 = 0x0106;
 const ROLE_IMAGES: i32 = 0x0107;
 const ROLE_AUTOLOAD: i32 = 0x0108;
 const ROLE_PUBKEY: i32 = 0x0109;
+const ROLE_HIDDEN: i32 = 0x010a;
 
 pub struct TimelineRust {
     loading: bool,
@@ -169,6 +170,29 @@ impl qobject::Timeline {
         }
     }
 
+    /// New verdicts after the web of trust changed: update collapsed state in
+    /// place (rows whose author is now muted just stay collapsed until reload).
+    fn rejudge(mut self: Pin<&mut Self>, verdicts: HashMap<EventId, Option<String>>) {
+        let mut changed = Vec::new();
+        {
+            let mut r = self.as_mut().rust_mut();
+            for (i, row) in r.rows.iter_mut().enumerate() {
+                if let Some(v) = verdicts.get(&row.id)
+                    && row.hidden != *v
+                {
+                    row.hidden = v.clone();
+                    changed.push(i as i32);
+                }
+            }
+        }
+        let mut roles = QVector::<i32>::default();
+        roles.append(ROLE_HIDDEN);
+        for i in changed {
+            let idx = self.index(i, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&idx, &idx, &roles);
+        }
+    }
+
     /// New author names: update affected rows in place.
     fn names(mut self: Pin<&mut Self>, names: HashMap<PublicKey, String>) {
         let touched: Vec<i32> = self
@@ -216,7 +240,7 @@ impl qobject::Timeline {
                 }
             }
             let _ = qt.queue(|this| this.set_status(true, "Loading"));
-            let feed = match core.open_feed(kind).await {
+            let feed = match core.open_feed(kind.clone()).await {
                 Ok(f) => f,
                 Err(e) => {
                     let msg = e.to_string();
@@ -227,7 +251,7 @@ impl qobject::Timeline {
 
             // Paint from the store right away.
             let page = core.feed_page(&feed, None, 300).await;
-            let rows: Vec<Row> = page.iter().map(row).collect();
+            let rows: Vec<Row> = judged_rows(&core, &kind, &page).await;
             let authors: Vec<PublicKey> = rows
                 .iter()
                 .flat_map(|r| {
@@ -271,11 +295,22 @@ impl qobject::Timeline {
             loop {
                 let batch = match events.recv().await {
                     Ok(CoreEvent::Stored(batch)) => batch,
+                    Ok(CoreEvent::TrustUpdated) => {
+                        let page = core.feed_page(&feed, None, 300).await;
+                        let judged = judged_rows(&core, &kind, &page).await;
+                        let verdicts: HashMap<EventId, Option<String>> =
+                            judged.into_iter().map(|r| (r.id, r.hidden)).collect();
+                        if qt.queue(move |this| this.rejudge(verdicts)).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     Ok(CoreEvent::SignedOut) | Err(RecvError::Closed) => break,
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
                 };
                 let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
-                let fresh: Vec<Row> = batch.iter().filter(|e| feed.matches(e)).map(row).collect();
+                let matching: Vec<Event> = batch.iter().filter(|e| feed.matches(e)).cloned().collect();
+                let fresh: Vec<Row> = judged_rows(&core, &kind, &matching).await;
                 let new_authors: Vec<PublicKey> = fresh
                     .iter()
                     .flat_map(|r| {
@@ -339,6 +374,7 @@ impl qobject::Timeline {
             }
             ROLE_AUTOLOAD => QVariant::from(&self.trusted.contains(&r.author)),
             ROLE_PUBKEY => s(&r.author.to_hex()),
+            ROLE_HIDDEN => s(r.hidden.as_deref().unwrap_or("")),
             _ => QVariant::default(),
         }
     }
@@ -354,12 +390,42 @@ impl qobject::Timeline {
         roles.insert(ROLE_IMAGES, QByteArray::from("images"));
         roles.insert(ROLE_AUTOLOAD, QByteArray::from("autoload"));
         roles.insert(ROLE_PUBKEY, QByteArray::from("pubkey"));
+        roles.insert(ROLE_HIDDEN, QByteArray::from("hidden"));
         roles
     }
 
     pub fn row_count(&self, _parent: &QModelIndex) -> i32 {
         self.rows.len() as i32
     }
+}
+
+/// Rows for events, judged by the trust layer for this column. Muted authors
+/// are dropped; collapsed ones carry their reason.
+async fn judged_rows(core: &nm_core::Core, kind: &FeedKind, events: &[Event]) -> Vec<Row> {
+    use nm_core::nm_trust::verdict::Verdict;
+    let policy = kind.policy();
+    let mut out = Vec::with_capacity(events.len());
+    for e in events {
+        // For replies, when the parent was posted (instant-reply check).
+        let parent_at = if policy.min_rank > 0 {
+            match nm_core::reply_parents(e).last() {
+                Some(p) => core.event(p).await.map(|p| p.created_at),
+                None => None,
+            }
+        } else {
+            None
+        };
+        match core.judge(e, policy, parent_at).await {
+            Verdict::Hide => continue,
+            Verdict::Show => out.push(row(e)),
+            Verdict::Collapse(reason) => {
+                let mut r = row(e);
+                r.hidden = Some(reason.describe());
+                out.push(r);
+            }
+        }
+    }
+    out
 }
 
 fn names_for(profiles: &[Event]) -> HashMap<PublicKey, String> {

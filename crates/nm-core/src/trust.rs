@@ -1,0 +1,162 @@
+//! Trust in the core: keeps the web-of-trust graph current, judges notes for
+//! timelines, and answers attestation questions about an account.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use nm_store::nostr_database::NostrDatabase;
+use nm_trust::attest::{self, KIND_ATTESTATION, KIND_ATTESTOR_RECOMMENDATION, Status, Weigher};
+use nm_trust::spam::Duplicates;
+use nm_trust::verdict::{self, Facts, Policy, Verdict};
+use nm_trust::wot::{Graph, Score};
+use nostr_sdk::prelude::*;
+
+use crate::{Core, CoreEvent};
+
+/// Trust state for the signed-in account.
+#[derive(Default)]
+pub(crate) struct TrustState {
+    pub graph: Graph,
+    pub duplicates: Duplicates,
+    /// Authors you've marked "not spam".
+    pub safelist: HashSet<PublicKey>,
+    /// Public mutes from your kind 10000 list.
+    pub muted: HashSet<PublicKey>,
+}
+
+impl Core {
+    /// Rebuild the web of trust from the store, fetching what's missing:
+    /// your follows' contact lists and their mutes and reports.
+    pub async fn refresh_trust(self: &Arc<Self>) {
+        let Some(me) = self.account().await else { return };
+        let follows = self.follows(&me).await;
+        if !follows.is_empty() {
+            let lists = Filter::new().authors(follows.iter().copied()).kinds([Kind::ContactList, Kind::MuteList]);
+            let reports = Filter::new().authors(follows.iter().copied()).kind(Kind::Reporting).limit(2000);
+            let recs = Filter::new().authors(follows.iter().copied()).kind(Kind::from(KIND_ATTESTOR_RECOMMENDATION));
+            for f in [lists, reports, recs] {
+                let _ = self.client.fetch_events(f).timeout(Duration::from_secs(15)).await;
+            }
+        }
+        let graph = self.build_graph(&me, &follows).await;
+        let muted = self.public_mutes(&me).await;
+        {
+            let mut t = self.trust.write().await;
+            t.graph = graph;
+            t.muted = muted;
+        }
+        let _ = self.events.send(CoreEvent::TrustUpdated);
+    }
+
+    async fn build_graph(&self, me: &PublicKey, follows: &[PublicKey]) -> Graph {
+        let mine = self
+            .store
+            .query(Filter::new().author(*me).kind(Kind::ContactList).limit(1))
+            .await
+            .ok()
+            .and_then(|s| s.into_iter().next());
+        let theirs: Vec<Event> = if follows.is_empty() {
+            Vec::new()
+        } else {
+            self.store
+                .query(Filter::new().authors(follows.iter().copied()).kind(Kind::ContactList))
+                .await
+                .map(|s| s.into_iter().collect())
+                .unwrap_or_default()
+        };
+        let mut graph = Graph::build(*me, mine.as_ref(), &theirs);
+        if !follows.is_empty() {
+            let flags: Vec<Event> = self
+                .store
+                .query(Filter::new().authors(follows.iter().copied()).kinds([Kind::MuteList, Kind::Reporting]))
+                .await
+                .map(|s| s.into_iter().collect())
+                .unwrap_or_default();
+            graph.add_flags(&flags);
+        }
+        graph
+    }
+
+    async fn public_mutes(&self, me: &PublicKey) -> HashSet<PublicKey> {
+        self.store
+            .query(Filter::new().author(*me).kind(Kind::MuteList).limit(1))
+            .await
+            .ok()
+            .and_then(|s| s.into_iter().next())
+            .map(|e| e.tags.public_keys().collect())
+            .unwrap_or_default()
+    }
+
+    /// Web-of-trust score for one key.
+    pub async fn score(&self, pk: &PublicKey) -> Score {
+        self.trust.read().await.graph.score(pk)
+    }
+
+    /// Judge a note for a column. `parent_created_at` is for replies.
+    pub async fn judge(&self, event: &Event, policy: Policy, parent_created_at: Option<Timestamp>) -> Verdict {
+        let mut t = self.trust.write().await;
+        t.duplicates.observe(event);
+        let facts = Facts {
+            event,
+            score: t.graph.score(&event.pubkey),
+            safelisted: t.safelist.contains(&event.pubkey),
+            muted: t.muted.contains(&event.pubkey),
+            flooding: t.duplicates.is_flooding(&event.pubkey),
+            parent_created_at,
+            nspam_flag: false,
+        };
+        verdict::judge(&facts, policy)
+    }
+
+    /// Mark an author as "not spam" for this session.
+    pub async fn safelist(&self, pk: PublicKey) {
+        self.trust.write().await.safelist.insert(pk);
+        let _ = self.events.send(CoreEvent::TrustUpdated);
+    }
+
+    /// Attestation status of an account: compromised, migrated, the new key
+    /// of someone, disputed, or nothing. Fetches claims and vouches about it.
+    pub async fn attestation_status(self: &Arc<Self>, subject: &PublicKey) -> Status {
+        let about_them = Filter::new()
+            .pubkey(*subject)
+            .kinds([Kind::from(KIND_ATTESTATION), Kind::TextNote])
+            .hashtags(["key-migration", "key-compromised"]);
+        let their_claims = Filter::new().author(*subject).kind(Kind::TextNote).hashtag("key-migration");
+        for f in [about_them.clone(), their_claims.clone()] {
+            if let Ok(events) = self.client.fetch_events(f).timeout(Duration::from_secs(8)).await {
+                self.announce(events.into_iter().collect());
+            }
+        }
+        // Vouches point at claims; fetch those too.
+        let mut events: Vec<Event> = Vec::new();
+        for f in [about_them, their_claims] {
+            if let Ok(found) = self.store.query(f).await {
+                events.extend(found);
+            }
+        }
+        let claims: Vec<Event> = events.iter().filter(|e| e.kind == Kind::TextNote).cloned().collect();
+        let claim_ids: Vec<EventId> = claims.iter().map(|e| e.id).collect();
+        if !claim_ids.is_empty() {
+            let vouches = Filter::new().kind(Kind::from(KIND_ATTESTATION)).events(claim_ids);
+            if let Ok(found) = self.client.fetch_events(vouches.clone()).timeout(Duration::from_secs(8)).await {
+                events.extend(found);
+            }
+        }
+        let attestations: Vec<Event> = events.iter().filter(|e| e.kind.as_u16() == KIND_ATTESTATION).cloned().collect();
+        let recs: Vec<Event> = match self.account().await {
+            Some(me) => {
+                let follows = self.follows(&me).await;
+                self.store
+                    .query(Filter::new().authors(follows).kind(Kind::from(KIND_ATTESTOR_RECOMMENDATION)))
+                    .await
+                    .map(|s| s.into_iter().collect())
+                    .unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
+        let t = self.trust.read().await;
+        let weigher = Weigher::new(&t.graph, &recs);
+        attest::status(subject, &claims, &attestations, &weigher, Timestamp::now())
+    }
+}

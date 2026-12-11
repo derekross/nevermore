@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import app.nevermore
 
@@ -14,14 +15,19 @@ Item {
     property string html: ""
     property var images: []
     property bool autoload: false
+    // Why the note is collapsed ("" = not collapsed), and whether you opened it.
+    property string hidden: ""
+    property bool revealed: false
+    readonly property bool collapsed: hidden.length > 0 && !revealed
     signal replyRequested()
     signal linkActivated(string link)
     property bool current: false
 
-    implicitHeight: body.implicitHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
+    implicitHeight: collapsed ? collapsedRow.implicitHeight + 20 : body.implicitHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
     readonly property bool showActions: card.current || hover.hovered || card.activeFocus
     HoverHandler { id: hover }
     TapHandler {
+        enabled: !card.collapsed
         // Opens the thread; taps on links and buttons are handled by them first.
         onTapped: if (card.eventId.length > 0) card.linkActivated("thread:" + card.eventId)
     }
@@ -41,8 +47,41 @@ Item {
         opacity: 0.7
     }
 
+    // Collapsed: a quiet line with the reason. Never deleted, one click away.
+    RowLayout {
+        id: collapsedRow
+        visible: card.collapsed
+        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 12 }
+        spacing: 8
+        Text {
+            Layout.fillWidth: true
+            text: "Hidden: " + card.hidden
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Skin.textMuted
+            font.family: Skin.bodyFont
+            font.pixelSize: Skin.bodySize - 2
+            font.italic: true
+        }
+        Button {
+            id: showButton
+            text: "Show"
+            onClicked: card.revealed = true
+            contentItem: Text { text: showButton.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+            background: Rectangle { color: "transparent"; border.width: showButton.visualFocus ? 2 : 0; border.color: Skin.link }
+        }
+        Button {
+            id: notSpamButton
+            text: "Not spam"
+            onClicked: Actions.notSpam(card.pubkey)
+            contentItem: Text { text: notSpamButton.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+            background: Rectangle { color: "transparent"; border.width: notSpamButton.visualFocus ? 2 : 0; border.color: Skin.link }
+        }
+    }
+
     ColumnLayout {
         id: body
+        visible: !card.collapsed
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16; topMargin: 16 }
         spacing: 6
 
@@ -86,7 +125,7 @@ Item {
         // (always there for keyboard and screen-reader users via r / b / f).
     Row {
         anchors { top: parent.top; right: parent.right; topMargin: 6; rightMargin: 10 }
-        visible: card.eventId.length > 0 && card.action === "" && card.showActions
+        visible: card.eventId.length > 0 && card.action === "" && card.showActions && !card.collapsed
         spacing: 2
         z: 2
             Repeater {

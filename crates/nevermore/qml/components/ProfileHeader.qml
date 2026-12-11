@@ -7,6 +7,7 @@ import app.nevermore
 Item {
     id: header
     property string pubkey: ""
+    signal openProfile(string hex)
     implicitHeight: body.implicitHeight + 28
 
     Profile { id: profile; Component.onCompleted: load(header.pubkey) }
@@ -51,7 +52,7 @@ Item {
                     elide: Text.ElideRight
                     color: Skin.text
                     font.family: Skin.displayFont
-                    font.pixelSize: Skin.titleSize - 6
+                    font.pixelSize: Math.max(Skin.titleSize - 6, Skin.bodySize + 3)
                     font.weight: Skin.titleWeight
                 }
                 Text {
@@ -78,6 +79,79 @@ Item {
                     color: profile.followed ? "transparent" : Skin.accent
                     border.width: followButton.visualFocus ? 2 : (profile.followed ? 1 : 0)
                     border.color: followButton.visualFocus ? Skin.link : Skin.line }
+            }
+        }
+
+        // Attestations: compromised or migrated keys, vouched for by your network.
+        Rectangle {
+            Layout.fillWidth: true
+            visible: profile.attest.length > 0
+            implicitHeight: attestBody.implicitHeight + 24
+            radius: Skin.radius / 2
+            readonly property bool warning: profile.attest !== "migratedFrom"
+            color: warning ? Skin.dangerSurface : Qt.alpha(Skin.accent, 0.12)
+            border.width: 1
+            border.color: warning ? Skin.danger : Skin.accent
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: attestTitle.text + ". " + attestText.text
+
+            ColumnLayout {
+                id: attestBody
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                spacing: 6
+                Text {
+                    id: attestTitle
+                    Layout.fillWidth: true
+                    font.family: Skin.bodyFont
+                    font.pixelSize: Skin.bodySize
+                    font.weight: Font.DemiBold
+                    color: parent.parent.warning ? Skin.dangerText : Skin.text
+                    text: profile.attest === "migrated" ? "This key is compromised"
+                        : profile.attest === "compromised" ? "This key is compromised"
+                        : profile.attest === "migratedFrom" ? "✓ Vouched as a new key"
+                        : "Disputed key change"
+                }
+                Text {
+                    id: attestText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: Skin.text
+                    font.family: Skin.bodyFont
+                    font.pixelSize: Skin.bodySize - 1
+                    readonly property string people: profile.attestCount === 1 ? "1 person you follow" : profile.attestCount + " people you follow"
+                    text: profile.attest === "migrated"
+                          ? people + " vouched that they moved to a new account (" + profile.attestOtherName + ")"
+                            + (profile.attestSince.length > 0 ? ", compromised " + profile.attestSince : "") + ". Treat new posts from this key with suspicion."
+                        : profile.attest === "compromised"
+                          ? people + " say this key was compromised" + (profile.attestSince.length > 0 ? " " + profile.attestSince : "") + ". No new account has been vouched for yet."
+                        : profile.attest === "migratedFrom"
+                          ? people + " vouched that this is the new account of " + profile.attestOtherName + "."
+                        : "People you follow disagree about whether this key really moved to or from " + profile.attestOtherName + "."
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: profile.attestNames.length > 0
+                    text: "Vouched by " + profile.attestNames + (profile.attestCount > 3 ? " and " + (profile.attestCount - 3) + " more" : "")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Skin.textMuted
+                    font.family: Skin.bodyFont
+                    font.pixelSize: 12
+                }
+                Button {
+                    id: gotoNew
+                    visible: profile.attestOther.length > 0 && profile.attest !== "disputed"
+                    text: profile.attest === "migrated" ? "Go to new account" : "See previous account"
+                    onClicked: header.openProfile(profile.attestOther)
+                    contentItem: Text { text: gotoNew.text; color: profile.attest === "migrated" ? Skin.onAccent : Skin.text
+                        font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 160; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0
+                        color: profile.attest === "migrated" ? Skin.accent : "transparent"
+                        border.width: gotoNew.visualFocus ? 2 : (profile.attest === "migrated" ? 0 : 1)
+                        border.color: gotoNew.visualFocus ? Skin.link : Skin.line }
+                }
             }
         }
 

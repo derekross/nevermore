@@ -47,6 +47,10 @@ pub mod qobject {
         /// Stop mining the current post.
         #[qinvokable]
         fn cancel(self: Pin<&mut Actions>);
+        /// Mark an author as not spam: their notes stop being collapsed.
+        #[qinvokable]
+        #[cxx_name = "notSpam"]
+        fn not_spam(self: Pin<&mut Actions>, pubkey_hex: &QString);
         /// Show a notice (used by the UI for warnings).
         #[qinvokable]
         fn notify(self: Pin<&mut Actions>, text: &QString);
@@ -210,6 +214,12 @@ impl qobject::Actions {
         if let Some(job) = &self.job {
             job.cancel();
         }
+    }
+
+    pub fn not_spam(self: Pin<&mut Self>, pubkey_hex: &QString) {
+        let Ok(pk) = nm_core::nostr_sdk::prelude::PublicKey::from_hex(&pubkey_hex.to_string()) else { return };
+        let Some(core) = app::core() else { return };
+        app::spawn(async move { core.safelist(pk).await });
     }
 
     pub fn notify(mut self: Pin<&mut Self>, text: &QString) {

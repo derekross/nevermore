@@ -132,7 +132,6 @@ fn compromised_without_a_successor() {
 #[test]
 fn recommended_attestors_weigh_more_but_strangers_stay_at_zero() {
     let w = world();
-    let mut graph = w.graph.clone();
     // A follow-of-follow attestor gets 0.3, plus 0.2 when a follow recommends them.
     let fof = Keys::generate();
     let friend_list = EventBuilder::new(Kind::ContactList, "")
@@ -143,7 +142,7 @@ fn recommended_attestors_weigh_more_but_strangers_stay_at_zero() {
         .tags(w.friends.iter().map(|f| Tag::public_key(f.public_key())))
         .finalize(&w.me)
         .unwrap();
-    graph = Graph::build(w.me.public_key(), Some(&my_list), &[friend_list]);
+    let graph = Graph::build(w.me.public_key(), Some(&my_list), &[friend_list]);
     let rec = EventBuilder::new(Kind::from(KIND_ATTESTOR_RECOMMENDATION), "Good at verifying people")
         .tags([Tag::identifier("x"), Tag::public_key(fof.public_key()), Tag::parse(["k", "1"]).unwrap()])
         .finalize(&w.friends[1])

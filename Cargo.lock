@@ -1761,6 +1761,7 @@ dependencies = [
  "nm-keyring",
  "nm-signer",
  "nm-store",
+ "nm-trust",
  "nostr-gossip-memory",
  "nostr-sdk",
  "serde",

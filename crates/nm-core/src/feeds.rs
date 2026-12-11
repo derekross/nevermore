@@ -47,6 +47,17 @@ impl FeedKind {
         }
     }
 
+    /// How strict this column is with people outside your network.
+    pub fn policy(&self) -> nm_trust::verdict::Policy {
+        let min_rank = match self {
+            // Your follows, or a profile you chose to open: show everything.
+            FeedKind::Following | FeedKind::Articles | FeedKind::Profile(_) => 0,
+            // Strangers replying, mentioning or tagging: collapse below 5/100.
+            FeedKind::Notifications | FeedKind::Thread(_) | FeedKind::Hashtag(_) => 5,
+        };
+        nm_trust::verdict::Policy { min_rank }
+    }
+
     /// Threads read oldest first; everything else newest first.
     pub fn ascending(&self) -> bool {
         matches!(self, Self::Thread(_))
@@ -314,6 +325,21 @@ impl Core {
         }
         let filter = Filter::new().authors(pubkeys.iter().copied()).kind(Kind::Metadata);
         self.store.query(filter).await.map(|s| s.into_iter().collect()).unwrap_or_default()
+    }
+
+    /// Profiles for these keys, fetching missing ones first (waits up to 5 s).
+    pub async fn ensure_profiles(self: &Arc<Self>, pubkeys: &[PublicKey]) -> Vec<Event> {
+        let have = self.profiles(pubkeys).await;
+        let missing: Vec<PublicKey> =
+            pubkeys.iter().filter(|p| !have.iter().any(|e| e.pubkey == **p)).copied().collect();
+        if missing.is_empty() {
+            return have;
+        }
+        let filter = Filter::new().authors(missing).kind(Kind::Metadata);
+        if let Ok(events) = self.client.fetch_events(filter).timeout(Duration::from_secs(5)).await {
+            self.announce(events.into_iter().collect());
+        }
+        self.profiles(pubkeys).await
     }
 
     /// Ask relays for profiles we don't have yet. Fire-and-forget; results
