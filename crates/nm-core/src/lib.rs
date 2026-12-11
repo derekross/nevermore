@@ -11,6 +11,7 @@ mod bookmarks;
 mod client_tag;
 pub mod colform;
 pub mod decks;
+pub mod dms;
 mod feeds;
 pub mod feedspec;
 pub mod gifs;
@@ -122,6 +123,12 @@ pub enum CoreEvent {
     TrustUpdated,
     /// Decks or preferences arrived from another device.
     Synced,
+    /// Private messages changed (new ones opened, or one sent). While
+    /// opening a backlog: how many of how many are done.
+    Messages {
+        opened: usize,
+        total: usize,
+    },
 }
 
 /// Where Nevermore keeps its files.
@@ -409,6 +416,11 @@ impl Core {
                             if batch.iter().any(|e| e.kind == Kind::Custom(10006)) {
                                 let core = self.clone();
                                 tokio::spawn(async move { core.load_blocked_relays().await });
+                            }
+                            let wraps: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::GiftWrap).cloned().collect();
+                            if !wraps.is_empty() {
+                                let core = self.clone();
+                                tokio::spawn(async move { core.open_wraps(wraps).await });
                             }
                             if batch.iter().any(|e| e.kind == Kind::MuteList) {
                                 let core = self.clone();

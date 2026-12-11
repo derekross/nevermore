@@ -7,6 +7,9 @@ license.workspace = true
 
 [dependencies]
 nostr-sdk = { version = "=0.45.7" }
+# NIP-44 with the OS RNG: the outer gift wrap of a DM is sealed with a
+# one-time key, locally.
+nostr = { workspace = true, features = ["nip44", "os-rng"] }
 nostr-gossip-memory = "=0.45.1"
 nm-store = { path = "../nm-store" }
 nm-keyring = { path = "../nm-keyring" }
@@ -31,6 +34,8 @@ bytes = "1"
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The other side of DM tests uses rust-nostr's own NIP-59 (interop check).
+nostr = { workspace = true, features = ["nip59"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 sha2 = "0.11"

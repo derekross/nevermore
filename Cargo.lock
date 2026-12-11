@@ -1970,6 +1970,7 @@ dependencies = [
  "nm-signer",
  "nm-store",
  "nm-trust",
+ "nostr",
  "nostr-gossip-memory",
  "nostr-sdk",
  "nwc",

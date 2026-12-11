@@ -97,6 +97,31 @@ impl Store {
 }
 
 /// One entry in the signature audit log.
+/// A decrypted private message, as stored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DmRow {
+    pub wrap_id: [u8; 32],
+    pub account: [u8; 32],
+    /// Who's in it (sorted hex keys, yours left out; yours alone for notes to self).
+    pub conversation: String,
+    pub rumor_id: [u8; 32],
+    pub sender: [u8; 32],
+    pub kind: u16,
+    pub created_at: u64,
+    /// The rumor (unsigned event) as JSON.
+    pub json: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DmConversation {
+    pub conversation: String,
+    pub last_json: String,
+    pub last_at: u64,
+    pub count: u32,
+    /// How many of its messages you sent.
+    pub sent_by_me: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEntry {
     pub at: u64,
@@ -152,6 +177,126 @@ impl Store {
             )
             .map(|_| ())
             .map_err(storage)
+        })
+        .await
+    }
+
+    /// Keep a decrypted private message. Returns false if it was already
+    /// there (the same message can arrive in more than one wrap).
+    pub async fn put_dm(&self, dm: DmRow) -> Result<bool, DatabaseError> {
+        self.blocking(move |c| {
+            c.execute(
+                "INSERT OR IGNORE INTO dm_messages
+                     (wrap_id, account, conversation, rumor_id, sender, kind, created_at, json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    dm.wrap_id.to_vec(),
+                    dm.account.to_vec(),
+                    dm.conversation,
+                    dm.rumor_id.to_vec(),
+                    dm.sender.to_vec(),
+                    dm.kind as i64,
+                    dm.created_at as i64,
+                    dm.json
+                ],
+            )
+            .map(|n| n > 0)
+            .map_err(storage)
+        })
+        .await
+    }
+
+    /// Remember a wrap that couldn't be opened (not for us, broken, declined).
+    pub async fn mark_dm_unreadable(
+        &self,
+        wrap_id: [u8; 32],
+        account: [u8; 32],
+        reason: &str,
+    ) -> Result<(), DatabaseError> {
+        let reason = reason.to_string();
+        self.blocking(move |c| {
+            c.execute(
+                "INSERT OR IGNORE INTO dm_unreadable (wrap_id, account, reason) VALUES (?1, ?2, ?3)",
+                params![wrap_id.to_vec(), account.to_vec(), reason],
+            )
+            .map(|_| ())
+            .map_err(storage)
+        })
+        .await
+    }
+
+    /// Of these wraps, the ones not opened (or given up on) yet.
+    pub async fn dm_unopened(&self, wrap_ids: Vec<[u8; 32]>) -> Result<Vec<[u8; 32]>, DatabaseError> {
+        self.blocking(move |c| {
+            let mut seen = c
+                .prepare_cached(
+                    "SELECT 1 FROM dm_messages WHERE wrap_id = ?1 UNION ALL SELECT 1 FROM dm_unreadable WHERE wrap_id = ?1",
+                )
+                .map_err(storage)?;
+            let mut out = Vec::new();
+            for id in wrap_ids {
+                if !seen.exists(params![id.to_vec()]).map_err(storage)? {
+                    out.push(id);
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// An account's conversations, most recent first: (conversation, newest
+    /// message json, its time, message count).
+    pub async fn dm_conversations(&self, account: [u8; 32]) -> Result<Vec<DmConversation>, DatabaseError> {
+        self.blocking(move |c| {
+            let mut q = c
+                .prepare_cached(
+                    "SELECT m.conversation, m.json, m.created_at, n.count, n.mine
+                     FROM (SELECT conversation, max(created_at) AS at, count(*) AS count,
+                                  sum(sender = ?1) AS mine
+                           FROM dm_messages WHERE account = ?1 GROUP BY conversation) n
+                     JOIN dm_messages m ON m.account = ?1 AND m.conversation = n.conversation AND m.created_at = n.at
+                     GROUP BY m.conversation
+                     ORDER BY n.at DESC",
+                )
+                .map_err(storage)?;
+            let rows = q
+                .query_map(params![account.to_vec()], |r| {
+                    Ok(DmConversation {
+                        conversation: r.get(0)?,
+                        last_json: r.get(1)?,
+                        last_at: r.get::<_, i64>(2)? as u64,
+                        count: r.get::<_, i64>(3)? as u32,
+                        sent_by_me: r.get::<_, i64>(4)? as u32,
+                    })
+                })
+                .map_err(storage)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(storage)
+        })
+        .await
+    }
+
+    /// Messages in one conversation, oldest first (the newest `limit`).
+    pub async fn dm_messages(
+        &self,
+        account: [u8; 32],
+        conversation: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, DatabaseError> {
+        let conversation = conversation.to_string();
+        self.blocking(move |c| {
+            let mut q = c
+                .prepare_cached(
+                    "SELECT json FROM dm_messages WHERE account = ?1 AND conversation = ?2
+                     ORDER BY created_at DESC LIMIT ?3",
+                )
+                .map_err(storage)?;
+            let mut rows: Vec<String> = q
+                .query_map(params![account.to_vec(), conversation, limit as i64], |r| r.get(0))
+                .map_err(storage)?
+                .collect::<Result<_, _>>()
+                .map_err(storage)?;
+            rows.reverse();
+            Ok(rows)
         })
         .await
     }

@@ -211,3 +211,33 @@ async fn full_text_search_over_notes_articles_and_profiles() {
 fn note_with(keys: &Keys, kind: u16, content: &str, at: u64, tags: Vec<Tag>) -> Event {
     note(keys, kind, content, at, tags)
 }
+
+#[tokio::test]
+async fn private_messages_are_kept_once_and_grouped() {
+    let store = Store::open_in_memory(&[7; 32]).unwrap();
+    let me = [1u8; 32];
+    let row = |wrap: u8, rumor: u8, sender: [u8; 32], conv: &str, at: u64| DmRow {
+        wrap_id: [wrap; 32],
+        account: me,
+        conversation: conv.into(),
+        rumor_id: [rumor; 32],
+        sender,
+        kind: 14,
+        created_at: at,
+        json: format!("{{\"n\":{rumor}}}"),
+    };
+    assert!(store.put_dm(row(1, 1, [2; 32], "bob", 10)).await.unwrap());
+    // The same message in another wrap: kept once.
+    assert!(!store.put_dm(row(9, 1, [2; 32], "bob", 10)).await.unwrap());
+    store.put_dm(row(2, 2, me, "bob", 20)).await.unwrap();
+    store.put_dm(row(3, 3, [3; 32], "carol", 15)).await.unwrap();
+    store.mark_dm_unreadable([4; 32], me, "declined").await.unwrap();
+
+    let convs = store.dm_conversations(me).await.unwrap();
+    assert_eq!(convs.iter().map(|c| c.conversation.as_str()).collect::<Vec<_>>(), ["bob", "carol"]);
+    assert_eq!((convs[0].count, convs[0].sent_by_me, convs[0].last_at), (2, 1, 20));
+    assert_eq!(store.dm_messages(me, "bob", 10).await.unwrap(), ["{\"n\":1}", "{\"n\":2}"], "oldest first");
+    let unopened = store.dm_unopened(vec![[1; 32], [4; 32], [5; 32]]).await.unwrap();
+    assert_eq!(unopened, vec![[5u8; 32]], "opened and given-up wraps are skipped");
+    assert!(store.dm_conversations([8; 32]).await.unwrap().is_empty(), "per account");
+}

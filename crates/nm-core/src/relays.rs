@@ -113,7 +113,7 @@ pub fn edit_relay_tags(tags: &[Tag], url: &str, add: bool) -> Vec<Tag> {
     out
 }
 
-fn relay_tags(e: &Event) -> Vec<String> {
+pub(crate) fn relay_tags(e: &Event) -> Vec<String> {
     e.tags.iter().filter(|t| t.kind() == "relay").filter_map(|t| t.content().map(str::to_string)).collect()
 }
 

@@ -76,6 +76,27 @@ const MIGRATIONS: &[&str] = &[
          value  TEXT NOT NULL,
          PRIMARY KEY (scope, key)
      ) WITHOUT ROWID;",
+    // 5: private messages (NIP-17), decrypted once and kept here, inside the
+    // encrypted database. Wraps that couldn't be opened are remembered so
+    // they're never asked about again.
+    "CREATE TABLE dm_messages (
+         wrap_id       BLOB PRIMARY KEY,
+         account       BLOB NOT NULL,
+         conversation  TEXT NOT NULL,
+         rumor_id      BLOB NOT NULL,
+         sender        BLOB NOT NULL,
+         kind          INTEGER NOT NULL,
+         created_at    INTEGER NOT NULL,
+         json          TEXT NOT NULL,
+         UNIQUE (account, rumor_id)
+     ) WITHOUT ROWID;
+     CREATE INDEX dm_conversation ON dm_messages (account, conversation, created_at DESC);
+     CREATE INDEX dm_account ON dm_messages (account, created_at DESC);
+     CREATE TABLE dm_unreadable (
+         wrap_id  BLOB PRIMARY KEY,
+         account  BLOB NOT NULL,
+         reason   TEXT NOT NULL
+     ) WITHOUT ROWID;",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
