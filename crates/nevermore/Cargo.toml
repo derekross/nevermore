@@ -17,6 +17,7 @@ nm-keyring = { path = "../nm-keyring" }
 tokio.workspace = true
 tracing = "0.1"
 serde_json = "1"
+zeroize = "1"
 qrcode = { version = "0.15", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

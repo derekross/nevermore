@@ -18,16 +18,20 @@ serde.workspace = true
 serde_json = "1"
 dirs.workspace = true
 tracing = "0.1"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+# One TLS crypto provider for the whole process (ring, as nostr-sdk uses).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sha2 = "0.11"
 hex = "0.4"
 img-parts = "0.4"
+nwc = { version = "0.45", default-features = false }
+bech32 = "0.12"
 base64 = "0.22"
 bytes = "1"
 
 [dev-dependencies]
 tokio = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 sha2 = "0.11"
 hex = "0.4"

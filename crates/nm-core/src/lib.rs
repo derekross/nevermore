@@ -14,6 +14,7 @@ mod publish;
 mod relays;
 mod settings;
 mod trust;
+mod zaps;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,6 +38,7 @@ pub use prefs::Prefs;
 pub use publish::{PROFILE_FIELDS, PowChoice, Published};
 pub use relays::{RelayConfig, RelayList};
 pub use settings::{AccountInfo, RelayInfo};
+pub use zaps::{WalletInfo, ZapTarget};
 
 /// Relays used before we know anything about the user, and to find people's
 /// relay lists. Users can change these in settings.
@@ -130,6 +132,7 @@ pub struct Core {
 impl Core {
     /// Open the store (creating its key on first run) and start the relay pool.
     pub async fn start(config: Config, keyring: Keyring) -> Result<Arc<Self>, CoreError> {
+        install_tls_provider();
         let data_dir = config.paths.data.clone();
         std::fs::create_dir_all(&data_dir).map_err(|source| CoreError::Files { path: data_dir.clone(), source })?;
         restrict_permissions(&data_dir);
@@ -368,3 +371,13 @@ fn restrict_permissions(dir: &Path) {
 
 #[cfg(not(unix))]
 fn restrict_permissions(_dir: &Path) {}
+
+/// Pick the TLS crypto provider for the whole process before anything opens
+/// a TLS connection (relays, Blossom, wallets, lightning addresses).
+/// ring, because nostr-sdk's relay connections already use it: one crypto
+/// library instead of two. (rustls marks it deprecated only for lacking
+/// post-quantum key exchange; revisit when nostr-sdk moves.)
+#[allow(deprecated)]
+pub fn install_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}

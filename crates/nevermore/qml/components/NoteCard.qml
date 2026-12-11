@@ -180,7 +180,8 @@ Item {
                 model: [
                     { label: "Reply", key: "r", path: "M9 14L4 9l5-5M4 9h11a5 5 0 015 5v6" },
                     { label: "Repost", key: "b", path: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3" },
-                    { label: "Like", key: "f", path: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z" }
+                    { label: "Like", key: "f", path: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z" },
+                    { label: "Zap", key: "z", path: "M13 2L4 14h7l-1 8 9-12h-7z" }
                 ]
                 IconButton {
                     required property var modelData
@@ -191,6 +192,7 @@ Item {
                     onClicked: {
                         if (modelData.label === "Reply") card.replyRequested()
                         else if (modelData.label === "Repost") Actions.repost(card.eventId)
+                        else if (modelData.label === "Zap") card.Window.window.openZap(card.pubkey, card.eventId, card.author)
                         else Actions.like(card.eventId)
                     }
                 }

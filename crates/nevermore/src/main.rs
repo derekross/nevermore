@@ -14,6 +14,7 @@ mod timeline;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 fn main() {
+    nm_core::install_tls_provider();
     // Logs go to stderr; set RUST_LOG=nm_core=debug for detail. Secrets are never logged.
     tracing_subscriber::fmt()
         .with_env_filter(

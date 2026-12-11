@@ -20,7 +20,7 @@ FocusScope {
     // The selected note, for keyboard actions: { id, author, content } or null.
     function currentNote() {
         const item = list.currentItem
-        return item && item.eventId.length > 0 ? { id: item.eventId, author: item.author, content: item.content } : null
+        return item && item.eventId.length > 0 ? { id: item.eventId, author: item.author, content: item.content, pubkey: item.pubkey } : null
     }
     function next() { list.incrementCurrentIndex() }
     function previous() { list.decrementCurrentIndex() }

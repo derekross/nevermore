@@ -21,7 +21,7 @@ Popup {
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
-    onOpened: { Session.refreshSettings(); Actions.refreshBlossom() }
+    onOpened: { Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
     // Relay status changes while the screen is open.
     Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: { Session.refreshSettings(); Actions.refreshBlossom() } }
 
@@ -84,6 +84,8 @@ Popup {
             contentWidth: availableWidth
 
             ColumnLayout {
+                id: page
+                readonly property var wallet: JSON.parse(Actions.walletJson || "{}")
                 width: scroller.availableWidth - 40
                 x: 20
                 spacing: 12
@@ -139,28 +141,36 @@ Popup {
                 Quiet { text: "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages." }
                 RowLayout {
                     spacing: 10
-                    Text { text: "Proof of work on my notes"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize }
-                    Slider {
-                        id: powSlider
-                        from: 0; to: 32; stepSize: 1
-                        value: Actions.powBits
-                        onMoved: Actions.setPowBits(value)
+                    Toggle {
+                        id: powToggle
+                        text: "Proof of work on my notes"
+                        checked: Actions.powBits > 0
+                        onToggled: Actions.setPowBits(checked ? 16 : 0)
+                    }
+                    SpinBox {
+                        visible: Actions.powBits > 0
+                        from: 1; to: 32
+                        value: Math.max(1, Actions.powBits)
+                        onValueModified: Actions.setPowBits(value)
+                        implicitHeight: 26
+                        font.pixelSize: 12
                         Accessible.name: "Proof of work bits"
                     }
-                    Text { text: powSlider.value > 0 ? powSlider.value + " bits · " + Actions.powEstimate(powSlider.value) : "off"
-                        color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                    Text { visible: Actions.powBits > 0; text: "bits · " + Actions.powEstimate(Actions.powBits)
+                        color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 }
-                Quiet { text: "Mined on this computer before your signer signs. Applies to notes and replies; you can change it per post." }
                 RowLayout {
-                    spacing: 10
-                    Text { text: "Show ⛏ on notes with at least"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize }
+                    spacing: 8
+                    Text { text: "Show ⛏ on notes with at least"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     SpinBox {
                         from: 1; to: 64
                         value: Math.max(1, Actions.powBadgeMin)
                         onValueModified: Actions.setPowBadgeMin(value)
+                        implicitHeight: 26
+                        font.pixelSize: 12
                         Accessible.name: "Proof of work badge threshold, bits"
                     }
-                    Text { text: "bits of proof of work"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                    Text { text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 }
 
                 // ---- Notifications
@@ -271,6 +281,61 @@ Popup {
                     enabled: oldKeyField.text.trim().length > 0 && !Actions.busy
                     onClicked: Actions.claimMigration(oldKeyField.text, claimText.text)
                 }
+
+                // ---- Wallet
+                SectionTitle { text: "Wallet" }
+                Quiet {
+                    text: page.wallet.connected === true
+                          ? "Connected" + (page.wallet.balance !== null && page.wallet.balance !== undefined ? " · balance " + page.wallet.balance + " sats" : "")
+                            + " · " + page.wallet.spentToday + " sats spent today"
+                          : "Connect a wallet with Nostr Wallet Connect (NIP-47) to zap. The connection string is kept only in your system keyring."
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: page.wallet.connected !== true
+                    TextField {
+                        id: nwcField
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        placeholderText: "nostr+walletconnect://…"
+                        placeholderTextColor: Skin.textMuted
+                        echoMode: TextInput.Password
+                        color: Skin.text
+                        font.family: Skin.monoFont
+                        font.pixelSize: 12
+                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                            border.width: nwcField.activeFocus ? 2 : 1; border.color: nwcField.activeFocus ? Skin.link : Skin.line }
+                        Accessible.name: "Wallet connection string"
+                        onAccepted: if (text.length > 0) { Actions.connectWallet(text); text = "" }
+                    }
+                    SmallButton { text: "Connect"; enabled: nwcField.text.length > 0 && !Actions.busy
+                        onClicked: { Actions.connectWallet(nwcField.text); nwcField.text = "" } }
+                }
+                SmallButton { visible: page.wallet.connected === true; text: "Disconnect wallet"; onClicked: Actions.disconnectWallet() }
+                GridLayout {
+                    columns: 3
+                    columnSpacing: 10
+                    rowSpacing: 6
+                    Repeater {
+                        model: [
+                            { key: "max", label: "Most per zap" },
+                            { key: "daily", label: "Most per day" },
+                            { key: "confirmAbove", label: "Ask before zapping more than" }
+                        ]
+                        Text { required property var modelData; Layout.row: 0; text: modelData.label
+                            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                    }
+                    SpinBox { id: zapMax; Layout.row: 1; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                        value: page.wallet.max || 10000; Accessible.name: "Most sats per zap"
+                        onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
+                    SpinBox { id: zapDaily; Layout.row: 1; from: 1; to: 10000000; stepSize: 1000; editable: true; implicitHeight: 28
+                        value: page.wallet.daily || 50000; Accessible.name: "Most sats per day"
+                        onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
+                    SpinBox { id: zapConfirm; Layout.row: 1; from: 0; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                        value: page.wallet.confirmAbove || 1000; Accessible.name: "Ask before zapping more than this many sats"
+                        onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
+                }
+                Quiet { text: "Zaps over the limits are refused before anything is signed. Zapping an account your network says was compromised always asks first." }
 
                 // ---- Media servers
                 SectionTitle { text: "Media servers (Blossom)" }

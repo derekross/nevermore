@@ -22,6 +22,14 @@ pub struct Prefs {
     pub notifications_network_only: bool,
     /// Show a ⛏ badge on notes with at least this much proof of work.
     pub pow_badge_min: u8,
+    /// Wallet: never zap more than this at once (hard limit).
+    pub zap_max_sats: u64,
+    /// Wallet: never spend more than this per day through Nevermore.
+    pub zap_daily_sats: u64,
+    /// Ask before zapping more than this.
+    pub zap_confirm_above: u64,
+    /// Amounts offered in the zap menu.
+    pub zap_amounts: Vec<u64>,
     /// Every post is also sent to these relays.
     pub broadcast_relays: Vec<String>,
     /// Where profiles and relay lists are looked up (empty = defaults).
@@ -36,6 +44,10 @@ impl Default for Prefs {
             pow_kinds: vec![1, 1111],
             notifications_network_only: false,
             pow_badge_min: 16,
+            zap_max_sats: 10_000,
+            zap_daily_sats: 50_000,
+            zap_confirm_above: 1_000,
+            zap_amounts: vec![21, 100, 500, 1_000, 5_000],
             broadcast_relays: Vec::new(),
             indexer_relays: Vec::new(),
         }

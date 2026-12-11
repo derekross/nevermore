@@ -24,8 +24,10 @@ const QML: &[&str] = &[
     "qml/components/SettingsPanel.qml",
     "qml/components/SignIn.qml",
     "qml/components/VouchDialog.qml",
+    "qml/components/Toggle.qml",
     "qml/components/VideoPlayer.qml",
     "qml/components/WorkspaceBar.qml",
+    "qml/components/ZapDialog.qml",
 ];
 
 const SINGLETONS: &[&str] = &["qml/Skin.qml", "qml/components/Icons.qml", "qml/components/MediaPrefs.qml"];

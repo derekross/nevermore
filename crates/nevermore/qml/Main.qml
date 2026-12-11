@@ -133,7 +133,7 @@ Window {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
-                text: "j/k move    h/l column    n new    / search    r reply    f like    b repost    ctrl+k assistant    ctrl+, settings"
+                text: "j/k move    h/l column    n new    / search    r reply    f like    z zap    b repost    ctrl+k assistant    ctrl+, settings"
                 color: Skin.textMuted
                 font.family: Skin.monoFont
                 font.pixelSize: 11
@@ -151,8 +151,10 @@ Window {
     CommandPalette { id: palette }
     SearchBox { id: searchBox; onOpenSpec: (spec) => detail.open(spec) }
     ReportDialog { id: reportDialog }
+    ZapDialog { id: zapDialog }
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
+    function openZap(pubkey, eventId, name) { zapDialog.openFor(pubkey, eventId, name) }
     function copyText(text) { clip.text = text; clip.selectAll(); clip.copy(); Actions.notify("Copied") }
     TextEdit { id: clip; visible: false }
     Composer { id: composer }
@@ -194,6 +196,7 @@ Window {
     Shortcut { sequence: "/"; enabled: root.keysLive; onActivated: searchBox.open() }
     Shortcut { sequence: "r"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) composer.replyToNote(n) } }
     Shortcut { sequence: "f"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.like(n.id) } }
+    Shortcut { sequence: "z"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) root.openZap(n.pubkey, n.id, n.author) } }
     Shortcut { sequence: "b"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.repost(n.id) } }
     Shortcut { sequence: "Ctrl+,"; enabled: Session.state === "signedIn"; onActivated: settingsPanel.open() }
     Shortcut { sequence: "Ctrl+K"; onActivated: palette.visible ? palette.close() : palette.open() }

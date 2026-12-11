@@ -141,45 +141,31 @@ Popup {
             onAccepted: Actions.attach(selectedFile.toString())
         }
 
-        // Proof of work for this post.
+        // Proof of work: a small switch; the amount shows only when it's on.
         RowLayout {
             Layout.leftMargin: 20
             Layout.rightMargin: 20
-            spacing: 8
-            Text { text: "Proof of work"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
-            Repeater {
-                model: [
-                    { label: "My default" + (Actions.powBits > 0 ? " (" + Actions.powBits + ")" : " (off)"), value: -1 },
-                    { label: "Off", value: 0 },
-                    { label: "Custom", value: 16 }
-                ]
-                Button {
-                    id: powChoice
-                    required property var modelData
-                    readonly property bool chosen: modelData.value < 0 ? composer.pow < 0
-                                                 : modelData.value === 0 ? composer.pow === 0 : composer.pow > 0
-                    enabled: !Actions.busy
-                    text: modelData.label
-                    onClicked: composer.pow = modelData.value === 16 ? Math.max(16, Actions.powBits) : modelData.value
-                    Accessible.name: "Proof of work: " + modelData.label
-                    contentItem: Text { text: powChoice.text; color: powChoice.chosen ? Skin.onAccent : Skin.text
-                        font.family: Skin.bodyFont; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { implicitHeight: 32; implicitWidth: powChoice.contentItem.implicitWidth + 24
-                        radius: Skin.pill > 0 ? 16 : 0; color: powChoice.chosen ? Skin.accent : "transparent"
-                        border.width: powChoice.visualFocus ? 2 : 1; border.color: powChoice.visualFocus ? Skin.link : Skin.line }
-                }
+            spacing: 10
+            Toggle {
+                text: "Proof of work"
+                enabled: !Actions.busy
+                checked: composer.effectiveBits > 0
+                onToggled: composer.pow = checked ? (Actions.powBits > 0 ? Actions.powBits : 16) : 0
+                Accessible.name: "Add proof of work to this post"
             }
             SpinBox {
-                visible: composer.pow > 0
+                visible: composer.effectiveBits > 0
                 from: 1; to: 32
-                value: Math.max(1, composer.pow)
+                value: Math.max(1, composer.effectiveBits)
                 onValueModified: composer.pow = value
+                implicitHeight: 26
+                font.pixelSize: 12
                 Accessible.name: "Proof of work bits"
             }
             Text {
                 visible: composer.effectiveBits > 0
-                text: Actions.powEstimate(composer.effectiveBits)
-                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
+                text: "bits · " + Actions.powEstimate(composer.effectiveBits)
+                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
             }
         }
 

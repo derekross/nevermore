@@ -34,6 +34,9 @@ pub mod qobject {
         #[qproperty(bool, uploading, READ, NOTIFY = changed)]
         /// Your Blossom servers as JSON: {servers: [...], mine: bool}.
         #[qproperty(QString, blossom_json, cxx_name = "blossomJson", READ, NOTIFY = prefs_changed)]
+        /// Wallet state and limits as JSON: {connected, balance, spentToday,
+        /// max, daily, confirmAbove, amounts}.
+        #[qproperty(QString, wallet_json, cxx_name = "walletJson", READ, NOTIFY = prefs_changed)]
         /// Your mutes as JSON: [{kind, value, label, private}] (refreshMutes()).
         #[qproperty(QString, mutes_json, cxx_name = "mutesJson", READ, NOTIFY = prefs_changed)]
         type Actions = super::ActionsRust;
@@ -89,6 +92,40 @@ pub mod qobject {
         /// Bookmark (privately) or un-bookmark a note.
         #[qinvokable]
         fn bookmark(self: Pin<&mut Actions>, event_id: &QString, add: bool);
+        #[qinvokable]
+        #[cxx_name = "refreshWallet"]
+        fn refresh_wallet(self: Pin<&mut Actions>);
+        /// Save a wallet connection (kept only in the OS keyring).
+        #[qinvokable]
+        #[cxx_name = "connectWallet"]
+        fn connect_wallet(self: Pin<&mut Actions>, uri: &QString);
+        #[qinvokable]
+        #[cxx_name = "disconnectWallet"]
+        fn disconnect_wallet(self: Pin<&mut Actions>);
+        #[qinvokable]
+        #[cxx_name = "setZapLimits"]
+        fn set_zap_limits(self: Pin<&mut Actions>, max: i32, daily: i32, confirm_above: i32);
+        /// Zap someone. Without `confirmed`, a large zap or a zap to a
+        /// compromised account asks first (zapNeedsConfirmation).
+        #[qinvokable]
+        fn zap(
+            self: Pin<&mut Actions>,
+            pubkey: &QString,
+            event_id: &QString,
+            sats: i32,
+            message: &QString,
+            confirmed: bool,
+        );
+        #[qsignal]
+        #[cxx_name = "zapNeedsConfirmation"]
+        fn zap_needs_confirmation(
+            self: Pin<&mut Actions>,
+            pubkey: QString,
+            event_id: QString,
+            sats: i32,
+            message: QString,
+            reason: QString,
+        );
         #[qinvokable]
         #[cxx_name = "searchPeople"]
         fn search_people(self: Pin<&mut Actions>, text: &QString);
@@ -159,6 +196,7 @@ pub struct ActionsRust {
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
+    wallet_json: QString,
     attachments_json: QString,
     uploading: bool,
     blossom_json: QString,
@@ -239,7 +277,14 @@ impl qobject::Actions {
 
         let qt = self.qt_thread();
         app::spawn(async move {
-            let result = task(core, job).await;
+            // A panic inside the task must not leave the app stuck "busy".
+            let result = match tokio::spawn(task(core, job)).await {
+                Ok(result) => result,
+                Err(e) => {
+                    tracing::error!("action task failed: {e}");
+                    Err(CoreError::Publish("something went wrong inside Nevermore (details in the log)".into()))
+                }
+            };
             ticker.abort();
             let ok = result.is_ok();
             let text = result_text(&result, verb);
@@ -346,7 +391,8 @@ impl qobject::Actions {
                 std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let result = match tokio::fs::read(&path).await {
                 Ok(bytes) if bytes.len() <= 100 * 1024 * 1024 => {
-                    core.upload(bytes, &name).await.map_err(|e| e.to_string())
+                    let (core, name) = (core.clone(), name.clone());
+                    guarded(async move { core.upload(bytes, &name).await }).await.map_err(|e| e.to_string())
                 }
                 Ok(_) => Err("that file is over 100 MB".to_string()),
                 Err(e) => Err(format!("couldn't read the file: {e}")),
@@ -415,6 +461,123 @@ impl qobject::Actions {
         let Ok(id) = EventId::from_hex(&event_id.to_string()) else { return };
         let verb = if add { "Saved the bookmark" } else { "Removed the bookmark" };
         self.as_mut().run(verb, false, move |core, _| async move { core.set_bookmarked(id, add, true).await });
+    }
+
+    pub fn refresh_wallet(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let info = core.wallet_info().await;
+            let json = wallet_json(&core, &info).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().wallet_json = QString::from(json.as_str());
+                this.prefs_changed();
+            });
+        });
+    }
+
+    pub fn connect_wallet(mut self: Pin<&mut Self>, uri: &QString) {
+        let uri = zeroize::Zeroizing::new(uri.to_string());
+        let Some(core) = app::core() else { return };
+        self.as_mut().set_state(true, "Checking the wallet…", None);
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = guarded({
+                let (core, uri) = (core.clone(), uri.clone());
+                async move { core.connect_wallet(&uri).await }
+            })
+            .await;
+            let json = match &result {
+                Ok(info) => Some(wallet_json(&core, info).await),
+                Err(_) => None,
+            };
+            let _ = qt.queue(move |mut this| {
+                let text = match &result {
+                    Ok(_) => "Wallet connected".to_string(),
+                    Err(e) => e.to_string(),
+                };
+                if let Some(json) = json {
+                    this.as_mut().rust_mut().wallet_json = QString::from(json.as_str());
+                }
+                this.as_mut().set_state(false, "", Some(&text));
+                this.prefs_changed();
+            });
+        });
+    }
+
+    pub fn disconnect_wallet(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.disconnect_wallet().await;
+            let _ = qt.queue(move |mut this| {
+                let text = match result {
+                    Ok(()) => "Wallet disconnected".to_string(),
+                    Err(e) => e.to_string(),
+                };
+                this.as_mut().set_state(false, "", Some(&text));
+                this.refresh_wallet();
+            });
+        });
+    }
+
+    pub fn set_zap_limits(self: Pin<&mut Self>, max: i32, daily: i32, confirm_above: i32) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.zap_max_sats = max.max(1) as u64;
+            prefs.zap_daily_sats = daily.max(1) as u64;
+            prefs.zap_confirm_above = confirm_above.max(0) as u64;
+            let _ = core.set_prefs(prefs).await;
+            let _ = qt.queue(|this| this.refresh_wallet());
+        });
+    }
+
+    pub fn zap(
+        mut self: Pin<&mut Self>,
+        pubkey: &QString,
+        event_id: &QString,
+        sats: i32,
+        message: &QString,
+        confirmed: bool,
+    ) {
+        use nm_core::nostr_sdk::prelude::PublicKey;
+        let Ok(recipient) = PublicKey::from_hex(&pubkey.to_string()) else { return };
+        let event = EventId::from_hex(&event_id.to_string()).ok();
+        if sats <= 0 || self.busy {
+            return;
+        }
+        let Some(core) = app::core() else { return };
+        let target = nm_core::ZapTarget { recipient, event, sats: sats as u64, message: message.to_string() };
+        let (pk, id, msg) = (pubkey.clone(), event_id.clone(), message.clone());
+        self.as_mut().set_state(true, "Zapping…", None);
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            if !confirmed && let Some(reason) = core.zap_warning(&target).await {
+                let _ = qt.queue(move |mut this| {
+                    this.as_mut().set_state(false, "", None);
+                    this.zap_needs_confirmation(pk, id, sats, msg, QString::from(reason.as_str()));
+                });
+                return;
+            }
+            let result = guarded({
+                let core = core.clone();
+                async move { core.zap(target).await }
+            })
+            .await;
+            let info = core.wallet_info().await;
+            let json = wallet_json(&core, &info).await;
+            let _ = qt.queue(move |mut this| {
+                let text = match result {
+                    Ok(n) => format!("Zapped {n} sats"),
+                    Err(e) => e.to_string(),
+                };
+                this.as_mut().rust_mut().wallet_json = QString::from(json.as_str());
+                this.as_mut().set_state(false, "", Some(&text));
+                this.prefs_changed();
+            });
+        });
     }
 
     pub fn search_people(self: Pin<&mut Self>, text: &QString) {
@@ -652,4 +815,32 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+async fn wallet_json(core: &Core, info: &nm_core::WalletInfo) -> String {
+    let prefs = core.prefs().await;
+    serde_json::json!({
+        "connected": info.connected,
+        "balance": info.balance_sats,
+        "spentToday": info.spent_today,
+        "max": prefs.zap_max_sats,
+        "daily": prefs.zap_daily_sats,
+        "confirmAbove": prefs.zap_confirm_above,
+        "amounts": prefs.zap_amounts,
+    })
+    .to_string()
+}
+
+/// Run a core call on its own task so a panic becomes an error message
+/// instead of a UI stuck waiting.
+async fn guarded<T: Send + 'static>(
+    fut: impl Future<Output = Result<T, CoreError>> + Send + 'static,
+) -> Result<T, CoreError> {
+    match tokio::spawn(fut).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!("task failed: {e}");
+            Err(CoreError::Publish("something went wrong inside Nevermore (details in the log)".into()))
+        }
+    }
 }
