@@ -525,7 +525,7 @@ impl cxx_qt::Initialize for qobject::Decks {
             let mut events = core.subscribe();
             loop {
                 match events.recv().await {
-                    Ok(nm_core::CoreEvent::Synced) => {
+                    Ok(nm_core::CoreEvent::Synced) | Ok(nm_core::CoreEvent::DecksChanged) => {
                         let decks = core.decks().await;
                         if qt.queue(move |this| this.apply(decks)).is_err() {
                             break;

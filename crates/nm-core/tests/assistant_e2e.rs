@@ -147,3 +147,71 @@ async fn tools_answer_and_proposals_wait_for_approval() {
     assert!(reply.contains("not allowed") && !reply.contains("Outbox"));
     core.shutdown().await;
 }
+
+/// "Build me a column of beer photos": the assistant searches, proposes a
+/// column with a live preview, and only on approval is it added to the
+/// deck (here without sharing, so nothing is signed).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn assistant_builds_a_column_you_approve() {
+    let relay = common::start_relay();
+    let (me, brewer) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&relay.url).await;
+    for k in [&me, &brewer] {
+        let list = EventBuilder::new(Kind::RelayList, "")
+            .tag(Tag::parse(["r", relay.url.as_str()]).unwrap())
+            .finalize(k)
+            .unwrap();
+        seed.send_event(&list).await.unwrap();
+    }
+    let photo = EventBuilder::new(Kind::from(20), "Fresh stout tonight #beerstr")
+        .tags([
+            Tag::hashtag("beerstr"),
+            Tag::parse(["imeta", "url https://example.com/stout.jpg", "m image/jpeg"]).unwrap(),
+        ])
+        .finalize(&brewer)
+        .unwrap();
+    let other = EventBuilder::new(Kind::from(20), "Sunset #photography")
+        .tag(Tag::hashtag("photography"))
+        .finalize(&brewer)
+        .unwrap();
+    seed.send_event(&photo).await.unwrap();
+    seed.send_event(&other).await.unwrap();
+
+    let dir = std::env::temp_dir().join(format!("nm-assistant-column-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    common::sign_in(&core, &link).await;
+    let columns_before = core.decks().await.decks.iter().map(|d| d.columns.len()).sum::<usize>();
+
+    let proposed = core
+        .call_tool(
+            "propose_column",
+            &json!({ "column": { "title": "Beerstr photos", "description": "Beer pictures from everyone",
+                "sources": [{ "kinds": [20], "who": "everyone", "hashtags": "beerstr" }] }, "why": "you asked" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(proposed["queued"], true, "{proposed}");
+    assert_eq!(proposed["preview_count"], 1, "only the #beerstr picture: {proposed}");
+    assert!(proposed.to_string().contains("Fresh stout"));
+    // Nothing added yet.
+    let after_propose = core.decks().await.decks.iter().map(|d| d.columns.len()).sum::<usize>();
+    assert_eq!(after_propose, columns_before);
+
+    let waiting = core.proposals().await;
+    let p = waiting.iter().find(|p| matches!(p.action, nm_core::assistant::Action::Column { .. })).expect("queued");
+    assert_eq!(p.preview, vec![photo.id], "the preview the user sees");
+    core.approve_proposal_sharing(p.id, Some(false)).await.unwrap();
+    let decks = core.decks().await;
+    let col = decks.decks.iter().flat_map(|d| d.columns.iter()).find(|c| c.title == "Beerstr photos").expect("added");
+    assert!(col.spec.is_some() && col.shared.is_none(), "added, not shared");
+    assert!(core.proposals().await.is_empty());
+
+    // A malformed column is refused with a reason the model can act on.
+    let bad = core.call_tool("propose_column", &json!({ "column": { "title": "", "sources": [] } })).await;
+    assert!(bad.is_err());
+    core.shutdown().await;
+}

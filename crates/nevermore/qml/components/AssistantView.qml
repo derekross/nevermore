@@ -75,6 +75,7 @@ Item {
                                 }
                                 // Exactly what would be posted.
                                 Rectangle {
+                                    visible: prop.modelData.kind !== "column" || prop.modelData.detail.length > 0
                                     Layout.fillWidth: true
                                     implicitHeight: detailText.implicitHeight + 12
                                     color: Skin.inset
@@ -90,6 +91,64 @@ Item {
                                         font.pixelSize: Skin.bodySize - 1
                                     }
                                 }
+                                // A proposed column: what it reads, and what it shows now.
+                                Repeater {
+                                    model: prop.modelData.kind === "column" ? prop.modelData.sources : []
+                                    Text {
+                                        required property string modelData
+                                        Layout.fillWidth: true
+                                        text: "• " + modelData
+                                        textFormat: Text.PlainText; wrapMode: Text.Wrap
+                                        color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12
+                                    }
+                                }
+                                Text {
+                                    visible: prop.modelData.kind === "column"
+                                    Layout.topMargin: 4
+                                    text: !prop.modelData.preview ? "" : prop.modelData.preview.length === 0
+                                          ? "Nothing to show right now. Ask the assistant to widen it, or add it anyway."
+                                          : "Preview: what it shows right now"
+                                    textFormat: Text.PlainText; wrapMode: Text.Wrap
+                                    color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold
+                                }
+                                Rectangle {
+                                    visible: prop.modelData.kind === "column" && prop.modelData.preview.length > 0
+                                    Layout.fillWidth: true
+                                    implicitHeight: Math.min(previewList.implicitHeight + 8, 260)
+                                    color: Skin.inset
+                                    radius: 4
+                                    Flickable {
+                                        anchors.fill: parent; anchors.margins: 4
+                                        clip: true
+                                        contentHeight: previewList.implicitHeight
+                                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                        ColumnLayout {
+                                            id: previewList
+                                            width: parent.width - 10
+                                            spacing: 6
+                                            Repeater {
+                                                model: prop.modelData.kind === "column" ? prop.modelData.preview : []
+                                                ColumnLayout {
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+                                                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight
+                                                        text: modelData.author; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 11 }
+                                                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
+                                                        text: modelData.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                CheckBox {
+                                    id: shareBox
+                                    visible: prop.modelData.kind === "column"
+                                    checked: true
+                                    text: "Also share it publicly (your signer will ask)"
+                                    contentItem: Text { leftPadding: shareBox.indicator.width + 6; text: shareBox.text; textFormat: Text.PlainText
+                                        color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12; verticalAlignment: Text.AlignVCenter }
+                                }
                                 Text {
                                     Layout.fillWidth: true
                                     visible: prop.modelData.why.length > 0
@@ -101,8 +160,9 @@ Item {
                                     spacing: 8
                                     Button {
                                         id: ok
-                                        text: "Approve and sign"
-                                        onClicked: assistant.approve(prop.modelData.id)
+                                        text: prop.modelData.kind === "column" ? "Add to deck" : "Approve and sign"
+                                        onClicked: prop.modelData.kind === "column" ? assistant.approveColumn(prop.modelData.id, shareBox.checked)
+                                                                                    : assistant.approve(prop.modelData.id)
                                         contentItem: Text {
                                             textFormat: Text.PlainText; text: ok.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
                                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }

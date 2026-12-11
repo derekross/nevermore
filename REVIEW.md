@@ -118,8 +118,10 @@ needs polish as you go; one combined list afterwards is all that's needed.
   membership links. Fetched when the tab opens and cached for a day; "Check again" refreshes.
 - [ ] Settings › About: version, build (git commit), platform, data folder, GitHub and issue links,
   copy version info.
-- [ ] Assistant: NIP-50 `search_nostr`, `draft_column` with a preview card, approve → create,
-  add to the deck, publish.
+- [ ] Assistant builds columns: ask "build me a column of beer photos". It searches (`search_nostr`:
+  this computer plus NIP-50 search relays), then proposes a column. The approval card shows its sources
+  and what it shows right now; "Add to deck" adds it to the current deck, and "Also share it publicly"
+  (on by default) publishes it too, signed by your signer.
 
 ## Tested without you
 

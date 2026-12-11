@@ -27,6 +27,10 @@ pub mod qobject {
         fn ask(self: Pin<&mut Assistant>, question: &QString);
         #[qinvokable]
         fn approve(self: Pin<&mut Assistant>, id: i32);
+        /// Approve a proposed column; `share` also publishes it.
+        #[qinvokable]
+        #[cxx_name = "approveColumn"]
+        fn approve_column(self: Pin<&mut Assistant>, id: i32, share: bool);
         #[qinvokable]
         fn reject(self: Pin<&mut Assistant>, id: i32);
         #[qinvokable]
@@ -73,10 +77,63 @@ static TURN: std::sync::Mutex<Option<tokio::task::AbortHandle>> = std::sync::Mut
 /// A conversation left alone this long starts afresh (with a recap).
 const IDLE: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
+/// A column source in a few words ("#beer pictures from everyone").
+fn describe_source(s: &nm_core::colform::SourceForm) -> String {
+    let what = if s.kinds.is_empty() {
+        "posts".to_string()
+    } else {
+        let names: Vec<&str> = s
+            .kinds
+            .iter()
+            .map(|k| match k {
+                1 => "notes",
+                20 => "pictures",
+                21 | 22 | 34235 | 34236 => "videos",
+                30023 => "articles",
+                1068 => "polls",
+                1111 => "comments",
+                _ => "events",
+            })
+            .collect();
+        let mut names = names;
+        names.dedup();
+        names.join(", ")
+    };
+    let mut parts = vec![what];
+    if !s.hashtags.trim().is_empty() {
+        let tags: Vec<String> = s
+            .hashtags
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("#{}", t.trim_start_matches('#')))
+            .collect();
+        parts.push(format!("tagged {}", tags.join(" ")));
+    }
+    if !s.search.trim().is_empty() {
+        parts.push(format!("matching “{}”", s.search.trim()));
+    }
+    parts.push(match s.who.as_str() {
+        "follows" => "from people you follow".into(),
+        "me" => "from you".into(),
+        "people" => "from chosen people".into(),
+        "mentions" => "mentioning you".into(),
+        _ => "from everyone".into(),
+    });
+    if !s.relay.trim().is_empty() {
+        parts.push(format!("on {}", s.relay.trim()));
+    }
+    if !s.since.trim().is_empty() {
+        parts.push(format!("(last {})", s.since.trim()));
+    }
+    parts.join(" ")
+}
+
 /// What a tool call looks like to the person waiting.
 fn tool_status(name: &str) -> String {
     match name {
         "search_notes" => "Searching notes".into(),
+        "search_nostr" => "Searching Nostr".into(),
+        "propose_column" => "Building a column preview".into(),
         "find_people" => "Looking for people".into(),
         "get_profile" => "Reading a profile".into(),
         "get_thread" => "Reading a thread".into(),
@@ -130,6 +187,23 @@ impl cxx_qt::Initialize for qobject::Assistant {
                 this.as_mut().rust_mut().backend = QString::from(name.as_str());
                 this.changed();
             });
+            // Test mode only (screenshots): a proposed column, as if the
+            // assistant had asked for one.
+            if app::get().ephemeral && std::env::args().any(|a| a == "--demo-column") {
+                let core = core.clone();
+                app::spawn(async move {
+                    while core.account().await.is_none() {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    let args = serde_json::json!({ "column": { "title": "Nostr talk", "description": "Notes tagged #nostr from everyone",
+                        "sources": [{ "kinds": [1], "who": "everyone", "hashtags": "nostr" }] },
+                        "why": "You asked for a column about Nostr itself." });
+                    if let Err(e) = core.call_tool("propose_column", &args).await {
+                        tracing::warn!("demo column: {e}");
+                    }
+                });
+            }
             let mut events = core.subscribe();
             while let Ok(ev) = events.recv().await {
                 if matches!(ev, CoreEvent::Proposals) && qt.queue(|this| this.load_proposals()).is_err() {
@@ -181,9 +255,30 @@ impl qobject::Assistant {
                         };
                         (name, String::new())
                     }
+                    Action::Column { form, .. } => {
+                        // What it would show now, so you can judge it.
+                        let mut items = Vec::new();
+                        for id in p.preview.iter().take(12) {
+                            let Some(e) = core.event(id).await else { continue };
+                            let who = core
+                                .profiles(&[e.pubkey])
+                                .await
+                                .first()
+                                .and_then(nm_core::display_name)
+                                .unwrap_or_else(|| crate::rows::short_npub(&e.pubkey));
+                            items.push(serde_json::json!({ "id": e.id.to_hex(), "author": who,
+                                "text": nm_core::decks::clip(&e.content, 240), "at": e.created_at.as_secs() }));
+                        }
+                        let sources: Vec<String> = form.sources.iter().map(describe_source).collect();
+                        out.push(serde_json::json!({ "id": p.id, "kind": "column", "title": p.action.describe(),
+                            "detail": form.description, "sources": sources, "preview": items, "to_text": "", "why": p.why }));
+                        continue;
+                    }
                 };
-                out.push(serde_json::json!({ "id": p.id, "title": p.action.describe(), "detail": detail,
-                    "to_text": to_text, "why": p.why }));
+                out.push(
+                    serde_json::json!({ "id": p.id, "kind": "action", "title": p.action.describe(), "detail": detail,
+                    "to_text": to_text, "why": p.why }),
+                );
             }
             let json = serde_json::to_string(&out).unwrap_or_default();
             let _ = qt.queue(move |mut this| {
@@ -390,6 +485,22 @@ impl qobject::Assistant {
             let _ = qt.queue(move |mut this| {
                 match result {
                     Ok(()) => this.as_mut().push("assistant", "Done: approved and signed."),
+                    Err(e) => this.as_mut().push("error", &format!("Couldn't do it: {e}")),
+                }
+                this.load_proposals();
+            });
+        });
+    }
+
+    pub fn approve_column(self: Pin<&mut Self>, id: i32, share: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.approve_proposal_sharing(id as u64, Some(share)).await;
+            let _ = qt.queue(move |mut this| {
+                match result {
+                    Ok(()) if share => this.as_mut().push("assistant", "Added to your deck and shared."),
+                    Ok(()) => this.as_mut().push("assistant", "Added to your deck."),
                     Err(e) => this.as_mut().push("error", &format!("Couldn't do it: {e}")),
                 }
                 this.load_proposals();

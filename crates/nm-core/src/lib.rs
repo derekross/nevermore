@@ -155,6 +155,9 @@ pub enum CoreEvent {
     },
     /// The assistant's approval queue changed.
     Proposals,
+    /// Decks changed here outside the decks screen (e.g. the assistant
+    /// added an approved column).
+    DecksChanged,
 }
 
 /// Where Nevermore keeps its files.

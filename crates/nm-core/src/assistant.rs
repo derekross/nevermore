@@ -23,11 +23,29 @@ const MAX_WAITING: usize = 20;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
-    Note { text: String },
-    Reply { to: String, text: String },
-    React { to: String, reaction: String },
-    Follow { pubkey: String },
-    Unfollow { pubkey: String },
+    Note {
+        text: String,
+    },
+    Reply {
+        to: String,
+        text: String,
+    },
+    React {
+        to: String,
+        reaction: String,
+    },
+    Follow {
+        pubkey: String,
+    },
+    Unfollow {
+        pubkey: String,
+    },
+    /// A new column for the active deck; `share` also publishes it (as any
+    /// shared column), which your signer signs.
+    Column {
+        form: crate::colform::ColumnForm,
+        share: bool,
+    },
 }
 
 impl Action {
@@ -39,6 +57,7 @@ impl Action {
             Action::React { reaction, .. } => format!("React {reaction}"),
             Action::Follow { .. } => "Follow".into(),
             Action::Unfollow { .. } => "Unfollow".into(),
+            Action::Column { form, .. } => format!("Add the column “{}”", clip(&form.title, 80)),
         }
     }
 }
@@ -50,6 +69,9 @@ pub struct Proposal {
     /// The assistant's reason, shown with the proposal.
     pub why: String,
     pub at: u64,
+    /// For columns: notes it would show right now (a preview).
+    #[serde(skip)]
+    pub preview: Vec<EventId>,
 }
 
 #[derive(Debug, Default)]
@@ -94,6 +116,37 @@ pub fn tools() -> Vec<Tool> {
             name: "find_people",
             description: "Find people by name (local profiles and search relays), with their trust in the user's network.",
             schema: || json!({"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","maximum":30}},"required":["query"]}),
+        },
+        Tool {
+            name: "search_nostr",
+            description: "Search Nostr: notes stored on this computer plus NIP-50 search relays. Use it to find what's out there (for answers, or to check a column idea has posts). `kinds`: any of notes, articles, pictures, videos.",
+            schema: || json!({"type":"object","properties":{"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["notes","articles","pictures","videos"]}},"limit":{"type":"integer","maximum":50}},"required":["query"]}),
+        },
+        Tool {
+            name: "propose_column",
+            description: "Propose a deck column. The user sees a live preview and approves it; on approval it's added to their deck (and shared, if they leave that on). The result tells you how many posts it shows now and a sample: if it's empty or off-topic, adjust and propose again. Prefer hashtags and search for topics; `who`: follows (people the user follows), everyone, people (list npubs in `people`), me, mentions. `kinds`: 1 notes, 20 pictures, 21/22 videos, 30023 articles, 1068 polls. `since` like \"7d\". `about` adds a local semantic filter (plain words).",
+            schema: || {
+                json!({"type":"object","properties":{
+                "column":{"type":"object","properties":{
+                    "title":{"type":"string"},
+                    "description":{"type":"string"},
+                    "sources":{"type":"array","items":{"type":"object","properties":{
+                        "kinds":{"type":"array","items":{"type":"integer"}},
+                        "who":{"type":"string","enum":["follows","everyone","people","me","mentions"]},
+                        "people":{"type":"string"},
+                        "hashtags":{"type":"string"},
+                        "search":{"type":"string"},
+                        "relay":{"type":"string"},
+                        "since":{"type":"string"}}}},
+                    "replies":{"type":"string","enum":["all","hide","only"]},
+                    "media_only":{"type":"boolean"},
+                    "min_rank":{"type":"integer","maximum":100},
+                    "include":{"type":"string"},
+                    "exclude":{"type":"string"},
+                    "about":{"type":"string"}},
+                    "required":["title","sources"]},
+                "why":{"type":"string"}},"required":["column"]})
+            },
         },
         Tool {
             name: "propose_note",
@@ -279,6 +332,79 @@ impl Core {
                 }
                 Ok(json!({ "note": UNTRUSTED, "people": out }))
             }
+            "search_nostr" => {
+                let q = arg(args, "query");
+                if q.is_empty() {
+                    return Err(CoreError::Publish("query is empty".into()));
+                }
+                let mut kinds: Vec<Kind> = Vec::new();
+                for k in args.get("kinds").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()) {
+                    match k {
+                        "notes" => kinds.extend([Kind::TextNote, Kind::Comment]),
+                        "articles" => kinds.push(Kind::LongFormTextNote),
+                        "pictures" => kinds.push(Kind::from(20)),
+                        "videos" => {
+                            kinds.extend([Kind::from(21), Kind::from(22), Kind::from(34235), Kind::from(34236)])
+                        }
+                        _ => {}
+                    }
+                }
+                if kinds.is_empty() {
+                    kinds = vec![Kind::TextNote, Kind::Comment, Kind::LongFormTextNote, Kind::from(20)];
+                }
+                let n = limit(args, 20, 50);
+                let f = Filter::new().search(q).kinds(kinds).limit(200);
+                let mut found: Vec<Event> =
+                    self.store.query(f.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
+                let local = found.len();
+                let relays = self.search_relays().await;
+                for r in &relays {
+                    let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+                    let _ = self.client.try_connect_relay(r.clone(), std::time::Duration::from_secs(3)).await;
+                }
+                let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone().limit(100)])));
+                if let Ok(more) = self.client.fetch_events(target).timeout(std::time::Duration::from_secs(8)).await {
+                    for e in more {
+                        if !found.iter().any(|x| x.id == e.id) {
+                            found.push(e);
+                        }
+                    }
+                }
+                let remote = found.len() - local;
+                let mut r = self.notes_result(found, n).await;
+                r["searched"] = json!({ "stored_here": local, "from_search_relays": remote,
+                    "search_relays": relays.iter().map(|r| r.to_string()).collect::<Vec<_>>() });
+                Ok(r)
+            }
+            "propose_column" => {
+                let column = args.get("column").cloned().unwrap_or(Value::Null);
+                let mut form: crate::colform::ColumnForm = serde_json::from_value(column)
+                    .map_err(|e| CoreError::Publish(format!("the column isn't in the expected shape: {e}")))?;
+                form.title = clip(form.title.trim(), 80);
+                form.description = clip(form.description.trim(), 300);
+                if form.title.is_empty() {
+                    return Err(CoreError::Publish("give the column a title".into()));
+                }
+                let spec = form.to_spec(None).map_err(CoreError::Publish)?;
+                let sample = self.preview_spec(&spec, 20).await;
+                let names = self.names_for(&sample).await;
+                let preview: Vec<EventId> = sample.iter().map(|e| e.id).collect();
+                let mut out =
+                    self.propose_with(Action::Column { form, share: true }, arg(args, "why"), preview).await?;
+                out["preview_count"] = json!(sample.len());
+                out["preview_sample"] =
+                    json!(sample.iter().take(5).map(|e| self.note_json(e, &names)).collect::<Vec<_>>());
+                out["note"] = json!(format!(
+                    "{} The user sees this preview and decides. {}",
+                    UNTRUSTED,
+                    if sample.is_empty() {
+                        "It shows nothing right now: consider broader sources and propose again."
+                    } else {
+                        ""
+                    }
+                ));
+                Ok(out)
+            }
             "propose_note" => {
                 let text = arg(args, "text");
                 self.propose(Action::Note { text: clip(text, 4000) }, arg(args, "why")).await
@@ -312,6 +438,58 @@ impl Core {
     }
 
     async fn propose(&self, action: Action, why: &str) -> Result<Value, CoreError> {
+        self.propose_with(action, why, Vec::new()).await
+    }
+
+    /// What a column would show right now: the store, then relays (its own
+    /// relays, or outbox routing), through its filters and your mutes.
+    pub async fn preview_spec(self: &Arc<Self>, spec: &crate::feedspec::FeedSpec, n: usize) -> Vec<Event> {
+        let Some(me) = self.account().await else { return Vec::new() };
+        let Ok(sources) = self.spec_filters(&me, spec).await else { return Vec::new() };
+        let mut found: Vec<Event> = Vec::new();
+        let mut set = tokio::task::JoinSet::new();
+        for (f, relays) in sources {
+            if let Ok(local) = self.store.query(f.clone().limit(200)).await {
+                found.extend(local);
+            }
+            let core = self.clone();
+            set.spawn(async move {
+                let f = f.limit(100);
+                let target = if relays.is_empty() {
+                    ReqTarget::auto(vec![f])
+                } else {
+                    for r in &relays {
+                        let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+                        let _ = core.client.try_connect_relay(r.clone(), std::time::Duration::from_secs(3)).await;
+                    }
+                    ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])))
+                };
+                core.client.fetch_events(target).timeout(std::time::Duration::from_secs(6)).await.ok()
+            });
+        }
+        while let Some(r) = set.join_next().await {
+            if let Ok(Some(events)) = r {
+                found.extend(events);
+            }
+        }
+        found.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+        found.dedup_by_key(|e| e.id);
+        let mut out = Vec::new();
+        for e in found {
+            if out.len() >= n {
+                break;
+            }
+            if !spec.passes(&e) {
+                continue;
+            }
+            if matches!(self.judge(&e, Default::default(), None).await, nm_trust::verdict::Verdict::Show) {
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    async fn propose_with(&self, action: Action, why: &str, preview: Vec<EventId>) -> Result<Value, CoreError> {
         if let Action::Note { text } | Action::Reply { text, .. } = &action
             && text.trim().is_empty()
         {
@@ -326,7 +504,7 @@ impl Core {
         }
         q.next += 1;
         let id = q.next;
-        q.waiting.push(Proposal { id, action, why: clip(why, 300), at: Timestamp::now().as_secs() });
+        q.waiting.push(Proposal { id, action, why: clip(why, 300), at: Timestamp::now().as_secs(), preview });
         drop(q);
         let _ = self.events.send(CoreEvent::Proposals);
         Ok(
@@ -347,6 +525,12 @@ impl Core {
     /// Do what a proposal says (through the normal signing path: your
     /// signer still sees and signs each event).
     pub async fn approve_proposal(self: &Arc<Self>, id: u64) -> Result<(), CoreError> {
+        self.approve_proposal_sharing(id, None).await
+    }
+
+    /// As `approve_proposal`; for a column, `share` (if given) says whether
+    /// to publish it too.
+    pub async fn approve_proposal_sharing(self: &Arc<Self>, id: u64, share: Option<bool>) -> Result<(), CoreError> {
         let p = {
             let mut q = self.proposals.write().await;
             let i = q.waiting.iter().position(|p| p.id == id).ok_or(CoreError::NotFound)?;
@@ -366,6 +550,29 @@ impl Core {
             Action::Follow { pubkey } | Action::Unfollow { pubkey } => {
                 let pk = PublicKey::from_hex(pubkey).map_err(|_| CoreError::NotFound)?;
                 self.set_following(&pk, matches!(p.action, Action::Follow { .. })).await.map(|_| ())
+            }
+            Action::Column { form, share: default_share } => {
+                // Added first (nothing to sign); sharing is a second step, and
+                // if only that fails the column stays and isn't proposed again.
+                let spec = form.to_spec(None).map_err(CoreError::Publish)?;
+                let mut decks = self.decks().await;
+                if decks.decks.is_empty() {
+                    return Err(CoreError::Publish("there's no deck to add it to".into()));
+                }
+                let column = crate::decks::Column::custom(spec);
+                let column_id = column.id.clone();
+                let a = decks.active.min(decks.decks.len() - 1);
+                decks.decks[a].columns.push(column);
+                self.save_decks(decks).await?;
+                let _ = self.events.send(CoreEvent::DecksChanged);
+                if share.unwrap_or(*default_share)
+                    && let Err(e) = self.share_column(&column_id).await
+                {
+                    let _ = self.events.send(CoreEvent::DecksChanged);
+                    return Err(CoreError::Publish(format!("the column was added, but sharing it failed: {e}")));
+                }
+                let _ = self.events.send(CoreEvent::DecksChanged);
+                Ok(())
             }
         };
         if result.is_err() {

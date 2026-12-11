@@ -414,18 +414,18 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         let log = work.join("from-client.jsonl");
         let script = format!(
-            r#"read a; echo "$a" >> {log}
+            r#"read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","id":2,"result":{{"protocolVersion":1}}}}'
-read a; echo "$a" >> {log}
+read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","id":3,"result":{{"sessionId":"s1"}}}}'
-read a; echo "$a" >> {log}
+read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t1","title":"nevermore_search_notes","status":"pending"}}}}}}'
 echo '{{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"t1","title":"nevermore_search_notes"}},"options":[{{"optionId":"yes","name":"Allow","kind":"allow_once"}},{{"optionId":"no","name":"Reject","kind":"reject_once"}}]}}}}'
-read a; echo "$a" >> {log}
+read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","id":"p2","method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"t2","title":"bash"}},"options":[{{"optionId":"yes","name":"Allow","kind":"allow_once"}},{{"optionId":"no","name":"Reject","kind":"reject_once"}}]}}}}'
-read a; echo "$a" >> {log}
+read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","id":"f1","method":"fs/read_text_file","params":{{"sessionId":"s1","path":"/etc/passwd"}}}}'
-read a; echo "$a" >> {log}
+read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Mara posted "}}}}}}}}'
 echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"about relays."}}}}}}}}'
 echo '{{"jsonrpc":"2.0","id":4,"result":{{"stopReason":"end_turn"}}}}'
