@@ -36,6 +36,8 @@ pub mod qobject {
         #[qproperty(QString, shape, READ, NOTIFY = changed)]
         /// Their Ditto profile theme (kind 16767) as JSON, or empty.
         #[qproperty(QString, theme_json, cxx_name = "themeJson", READ, NOTIFY = changed)]
+        /// Their verified badges (NIP-58) as JSON: [{name, description, image}].
+        #[qproperty(QString, badges_json, cxx_name = "badgesJson", READ, NOTIFY = changed)]
         #[qproperty(QString, nip05, READ, NOTIFY = changed)]
         #[qproperty(QString, website, READ, NOTIFY = changed)]
         #[qproperty(bool, followed, READ, NOTIFY = changed)]
@@ -139,6 +141,7 @@ pub struct ProfileRust {
     picture: QString,
     shape: QString,
     theme_json: QString,
+    badges_json: QString,
     nip05: QString,
     website: QString,
     followed: bool,
@@ -219,6 +222,7 @@ impl qobject::Profile {
             r.picture = QString::default();
             r.shape = QString::default();
             r.theme_json = QString::default();
+            r.badges_json = QString::default();
         }
         self.as_mut().changed();
         let qt = self.qt_thread();
@@ -239,6 +243,20 @@ impl qobject::Profile {
             });
             if qt.queue(move |this| this.apply(profile, Some(followed), is_me)).is_err() {
                 return;
+            }
+            // Badges load in the background (they need several fetches).
+            {
+                let (core, qt) = (core.clone(), qt.clone());
+                tokio::spawn(async move {
+                    let badges = core.profile_badges(&pk).await;
+                    let json = serde_json::to_string(&badges).unwrap_or_default();
+                    let _ = qt.queue(move |mut this| {
+                        if this.pubkey.to_string() == pk.to_hex() {
+                            this.as_mut().rust_mut().badges_json = QString::from(json.as_str());
+                            this.changed();
+                        }
+                    });
+                });
             }
             // Compromised / migrated? Fetches claims and vouches; can take a moment.
             let view = attest_view(&core, &pk).await;

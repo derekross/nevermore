@@ -206,6 +206,45 @@ Item {
             }
         }
 
+        // Badges (NIP-58), verified: issued by the badge's author to this person.
+        Flow {
+            Layout.fillWidth: true
+            spacing: 6
+            visible: profile.badgesJson.length > 2
+            Repeater {
+                model: profile.badgesJson.length > 0 ? JSON.parse(profile.badgesJson) : []
+                Rectangle {
+                    required property var modelData
+                    width: 28; height: 28
+                    radius: 14
+                    color: Skin.surfaceRaised
+                    border.width: 1
+                    border.color: Skin.line
+                    clip: true
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        // Badge art follows the media privacy rule.
+                        source: modelData.image.length > 0 && (profile.followed || profile.isMe || MediaPrefs.strangerMedia) ? modelData.image : ""
+                        sourceSize.width: 56
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: parent.children[0].status !== Image.Ready
+                        text: "★"
+                        color: header.accent
+                        font.pixelSize: 13
+                    }
+                    HoverHandler { id: badgeHover }
+                    ToolTip.visible: badgeHover.hovered
+                    ToolTip.text: modelData.name + (modelData.description.length > 0 ? " — " + modelData.description : "")
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: "Badge: " + modelData.name
+                }
+            }
+        }
         Text {
             Layout.fillWidth: true
             visible: profile.about.length > 0

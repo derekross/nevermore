@@ -174,7 +174,7 @@ Item {
         // Reply, repost, like. Shown on hover or for the selected note
         // (always there for keyboard and screen-reader users via r / b / f).
     Row {
-        anchors { top: parent.top; right: parent.right; topMargin: 6; rightMargin: 10 }
+        anchors { top: parent.top; right: parent.right; topMargin: 6 + card.headerHeight; rightMargin: 10 }
         visible: card.eventId.length > 0 && card.action === "" && card.showActions && !card.collapsed
         spacing: 2
         z: 2
