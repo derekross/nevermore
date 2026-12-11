@@ -22,6 +22,11 @@ pub mod qobject {
         /// `nostr:` link for a hex id: kind "note" (event) or "npub" (person).
         #[qinvokable]
         fn link(self: &Nav, kind: &QString, hex: &QString) -> QString;
+        /// `nostr:nevent…` for quoting a note (with its author, so clients
+        /// can find it and tag them).
+        #[qinvokable]
+        #[cxx_name = "quoteLink"]
+        fn quote_link(self: &Nav, id: &QString, author: &QString) -> QString;
     }
 
     extern "RustQt" {
@@ -147,6 +152,15 @@ impl qobject::Nav {
 }
 
 impl qobject::Nav {
+    pub fn quote_link(&self, id: &QString, author: &QString) -> QString {
+        let Ok(id) = EventId::from_hex(&id.to_string()) else { return QString::default() };
+        let mut ev = Nip19Event::new(id);
+        if let Ok(pk) = PublicKey::from_hex(&author.to_string()) {
+            ev = ev.author(pk);
+        }
+        QString::from(ev.to_bech32().map(|b| format!("nostr:{b}")).unwrap_or_default().as_str())
+    }
+
     pub fn link(&self, kind: &QString, hex: &QString) -> QString {
         let hex = hex.to_string();
         let bech = match kind.to_string().as_str() {

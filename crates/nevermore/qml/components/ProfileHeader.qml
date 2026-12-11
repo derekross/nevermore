@@ -12,10 +12,15 @@ Item {
     signal openProfile(string hex)
     signal tabSelected(string key)
     signal openLink(string link)
-    implicitHeight: body.implicitHeight + 28 + bannerHeight
+    implicitHeight: body.implicitHeight + (compact ? 14 : 28) + bannerHeight
+    /// Scrolled into their posts: a slim bar (picture, name, follow, tabs).
+    /// Warnings about compromised keys stay.
+    property bool compact: false
+    /// The whole bio, not just its first lines.
+    property bool bioOpen: false
 
     // Banner across the top; loads under the same rule as pictures.
-    readonly property bool showBanner: profile.banner.length > 0 && (profile.followed || profile.isMe || MediaPrefs.strangerMedia)
+    readonly property bool showBanner: !compact && profile.banner.length > 0 && (profile.followed || profile.isMe || MediaPrefs.strangerMedia)
     readonly property int bannerHeight: showBanner ? Math.round(Math.min(width / 3, 160)) : 0
 
     // Their Ditto profile theme, scoped to this header (Settings › Media).
@@ -76,7 +81,8 @@ Item {
 
     ColumnLayout {
         id: body
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20; topMargin: 14 + header.bannerHeight }
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20; topMargin: (header.compact ? 8 : 14) + header.bannerHeight
+                  bottomMargin: header.compact ? 6 : 20 }
         spacing: 8
 
         RowLayout {
@@ -84,7 +90,7 @@ Item {
             Layout.fillWidth: true
             spacing: 12
             Avatar {
-                size: 56
+                size: header.compact ? 32 : 56
                 url: profile.picture
                 shape: profile.shape
                 name: profile.name
@@ -105,6 +111,7 @@ Item {
                     font.weight: Skin.titleWeight
                 }
                 Text {
+                    visible: !header.compact
                     Layout.fillWidth: true
                     text: profile.nip05.length > 0 ? profile.nip05 : profile.npub
                     textFormat: Text.PlainText
@@ -118,7 +125,7 @@ Item {
             // on their own line (so the name isn't cut short).
             RowLayout {
                 id: actions
-                parent: header.width >= 520 ? nameRow : actionRow
+                parent: header.width >= 520 || header.compact ? nameRow : actionRow
                 Layout.alignment: Qt.AlignRight
                 spacing: 8
                 IconButton {
@@ -175,14 +182,15 @@ Item {
         RowLayout {
             id: actionRow
             Layout.fillWidth: true
-            visible: header.width < 520
+            visible: header.width < 520 && !header.compact
             Item { Layout.fillWidth: true }
         }
 
         // Attestations: compromised or migrated keys, vouched for by your network.
         Rectangle {
             Layout.fillWidth: true
-            visible: profile.attest.length > 0
+            // Folded away with the rest when compact, unless it's a warning.
+            visible: profile.attest.length > 0 && (!header.compact || profile.attest !== "migratedFrom")
             implicitHeight: attestBody.implicitHeight + 24
             radius: Skin.radius / 2
             readonly property bool warning: profile.attest !== "migratedFrom"
@@ -271,20 +279,34 @@ Item {
         }
 
         Text {
+            id: bio
             Layout.fillWidth: true
-            visible: profile.about.length > 0
+            visible: profile.about.length > 0 && !header.compact
             text: profile.about
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            maximumLineCount: 6
+            // A long bio shows its first lines; "Show more" opens the rest.
+            maximumLineCount: header.bioOpen ? 200 : 3
             elide: Text.ElideRight
             color: header.fg
             font.family: header.bodyFont
             font.pixelSize: Skin.bodySize - 1
         }
         Text {
+            visible: bio.visible && (bio.truncated || header.bioOpen)
             textFormat: Text.PlainText
-            visible: profile.website.length > 0
+            text: header.bioOpen ? "Show less" : "Show more"
+            color: header.accent
+            font.family: header.bodyFont
+            font.pixelSize: 13
+            Accessible.role: Accessible.Button
+            Accessible.name: text
+            TapHandler { onTapped: header.bioOpen = !header.bioOpen }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+        }
+        Text {
+            textFormat: Text.PlainText
+            visible: profile.website.length > 0 && !header.compact
             text: profile.website.replace(/^https?:\/\//, "")
             color: Skin.link
             font.family: header.bodyFont

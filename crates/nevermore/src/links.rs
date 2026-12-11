@@ -29,6 +29,9 @@ pub mod qobject {
         /// Fetch the preview (contacts the site).
         #[qinvokable]
         fn load(self: Pin<&mut LinkPreview>);
+        /// Forget the preview (the card now shows another link).
+        #[qinvokable]
+        fn clear(self: Pin<&mut LinkPreview>);
         /// Resolve the YouTube stream for the in-app player.
         #[qinvokable]
         fn play(self: Pin<&mut LinkPreview>);
@@ -55,11 +58,26 @@ pub struct LinkPreviewRust {
     state: QString,
     stream: QString,
     error: QString,
+    /// The link the current state belongs to (cards are reused for others).
+    loaded_for: String,
 }
 
 impl qobject::LinkPreview {
+    pub fn clear(mut self: Pin<&mut Self>) {
+        let url = self.url.to_string();
+        {
+            let mut r = self.as_mut().rust_mut();
+            let keep_url = std::mem::take(&mut r.url);
+            *r = LinkPreviewRust { url: keep_url, loaded_for: url, ..Default::default() };
+        }
+        self.changed();
+    }
+
     pub fn load(mut self: Pin<&mut Self>) {
         let url = self.url.to_string();
+        if self.loaded_for != url {
+            self.as_mut().clear();
+        }
         if url.is_empty() || !self.state.is_empty() {
             return;
         }

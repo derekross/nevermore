@@ -30,13 +30,16 @@ pub fn add_mention_tags(mut unsigned: UnsignedEvent) -> UnsignedEvent {
         })
     };
     let before = tags.len();
-    for (kind, value, hint) in mentions_in(&unsigned.content) {
+    for (kind, value, hint, author) in mentions_in(&unsigned.content) {
         if has(&tags, kind, &value) {
             continue;
         }
         let mut t = vec![kind.to_string(), value];
-        if let Some(h) = hint {
-            t.push(h);
+        if hint.is_some() || author.is_some() {
+            t.push(hint.unwrap_or_default());
+        }
+        if let Some(a) = author {
+            t.push(a);
         }
         if let Ok(tag) = Tag::parse(t) {
             tags.push(tag);
@@ -49,27 +52,40 @@ pub fn add_mention_tags(mut unsigned: UnsignedEvent) -> UnsignedEvent {
     unsigned
 }
 
-/// `("p"|"q", hex, relay hint)` for each `nostr:` mention in the text.
-fn mentions_in(text: &str) -> Vec<(&'static str, String, Option<String>)> {
+/// `("p"|"q", hex, relay hint, quoted author)` for each `nostr:` mention in
+/// the text. A quoted note's author (when its nevent names them) is also
+/// mentioned, so they hear about it (NIP-18).
+fn mentions_in(text: &str) -> Vec<Mention> {
     let mut out = Vec::new();
     for (i, _) in text.match_indices("nostr:") {
         let rest = &text[i + 6..];
         let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
         let Ok(nip21) = Nip21::parse(&format!("nostr:{}", &rest[..end])) else { continue };
         let first = |r: &[RelayUrl]| r.first().map(|u| u.to_string());
-        let item = match nip21 {
-            Nip21::Pubkey(pk) => ("p", pk.to_hex(), None),
-            Nip21::Profile(p) => ("p", p.public_key.to_hex(), first(&p.relays)),
-            Nip21::EventId(id) => ("q", id.to_hex(), None),
-            Nip21::Event(e) => ("q", e.event_id.to_hex(), first(&e.relays)),
+        let mut items = match nip21 {
+            Nip21::Pubkey(pk) => vec![("p", pk.to_hex(), None, None)],
+            Nip21::Profile(p) => vec![("p", p.public_key.to_hex(), first(&p.relays), None)],
+            Nip21::EventId(id) => vec![("q", id.to_hex(), None, None)],
+            Nip21::Event(e) => {
+                let author = e.author.map(|a| a.to_hex());
+                let mut v = vec![("q", e.event_id.to_hex(), first(&e.relays), author.clone())];
+                if let Some(a) = author {
+                    v.push(("p", a, None, None));
+                }
+                v
+            }
             _ => continue,
         };
-        if !out.iter().any(|o: &(&str, String, Option<String>)| o.0 == item.0 && o.1 == item.1) {
-            out.push(item);
+        for item in items.drain(..) {
+            if !out.iter().any(|o: &Mention| o.0 == item.0 && o.1 == item.1) {
+                out.push(item);
+            }
         }
     }
     out
 }
+
+type Mention = (&'static str, String, Option<String>, Option<String>);
 
 /// Someone to mention.
 #[derive(Debug, Clone)]
@@ -223,6 +239,17 @@ mod tests {
         assert_eq!(tags.iter().filter(|t| t[0] == "p").count(), 1, "one p per person: {tags:?}");
         assert!(tags.contains(&vec!["p".into(), pk.to_hex(), relay.to_string()]));
         assert!(tags.contains(&vec!["q".into(), note.to_hex()]));
+    }
+
+    #[test]
+    fn a_quote_tags_the_note_and_its_author() {
+        let author = Keys::generate().public_key();
+        let id = EventId::from_byte_array([4; 32]);
+        let nevent = Nip19Event::new(id).author(author).to_bech32().unwrap();
+        let e = add_mention_tags(unsigned(1, &format!("Worth reading\n\nnostr:{nevent}")));
+        let tags: Vec<Vec<String>> = e.tags.iter().map(|t| t.as_slice().to_vec()).collect();
+        assert!(tags.contains(&vec!["q".into(), id.to_hex(), String::new(), author.to_hex()]), "{tags:?}");
+        assert!(tags.contains(&vec!["p".into(), author.to_hex()]), "{tags:?}");
     }
 
     #[test]

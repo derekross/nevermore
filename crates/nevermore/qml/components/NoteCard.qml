@@ -10,6 +10,9 @@ Item {
     property string content: ""
     property string age: ""
     property string action: ""
+    /// A custom-emoji reaction's image (the action then ends in ":code:").
+    property string reactionImage: ""
+    readonly property bool showReactionImage: reactionImage.length > 0 && (autoload || MediaPrefs.strangerMedia)
     property string eventId: ""
     property string pubkey: ""
     property string html: ""
@@ -38,6 +41,13 @@ Item {
     property bool revealed: false
     readonly property bool collapsed: hidden.length > 0 && !revealed
     signal replyRequested()
+    function repostNow() {
+        if (myRepost) return
+        Actions.repost(eventId)
+        myRepost = true
+        repostDelta += 1
+        refresh.restart()
+    }
     signal linkActivated(string link)
     property bool current: false
     /// Threads: the opened note, and the line joining it to its ancestors.
@@ -175,16 +185,21 @@ Item {
         radius: 1.5
         color: Skin.accent
     }
-    Avatar {
-        visible: !card.collapsed
-        x: 16
-        y: 16 + card.headerHeight
-        size: 40
-        url: card.avatar
-        shape: card.shape
-        name: card.author
-        allowed: card.autoload || MediaPrefs.strangerMedia
-        TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
+    // Made afresh for each author: list rows are reused for other notes,
+    // and a reused masked avatar could keep drawing the previous one.
+    Repeater {
+        model: [card.pubkey]
+        Avatar {
+            visible: !card.collapsed
+            x: 16
+            y: 16 + card.headerHeight
+            size: 40
+            url: card.avatar
+            shape: card.shape
+            name: card.author
+            allowed: card.autoload || MediaPrefs.strangerMedia
+            TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
+        }
     }
 
     ColumnLayout {
@@ -193,20 +208,81 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16; leftMargin: 66; topMargin: 16 + card.headerHeight }
         spacing: 6
 
-        Text {
-            id: headerLine
+        // Shown after being collapsed: the reason stays, with a way back
+        // and the same "Not spam" choice the collapsed line had.
+        RowLayout {
+            visible: card.revealed && card.hidden.length > 0
             Layout.fillWidth: true
-            textFormat: Text.PlainText
-            text: card.author + (card.action.length > 0 ? " " + card.action : "")
-                  + (card.replyTo.length > 0 ? "  ↳ replying to " + card.replyTo : "") + "  ·  " + card.age
-                  + (card.pow > 0 && card.pow >= Math.max(1, Actions.powBadgeMin) ? "  ·  ⛏ " + card.pow : "")
-            // Author opens their profile.
-            TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
-            HoverHandler { cursorShape: card.pubkey.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
-            color: Skin.textMuted
-            font.family: Skin.bodyFont
-            font.pixelSize: Skin.bodySize - 1
-            elide: Text.ElideRight
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: "Hidden for: " + card.hidden
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: Skin.bodySize - 3
+                font.italic: true
+            }
+            Button {
+                id: rehideButton
+                text: "Hide"
+                onClicked: card.revealed = false
+                contentItem: Text { textFormat: Text.PlainText; text: rehideButton.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                background: Rectangle { color: "transparent"; border.width: rehideButton.visualFocus ? 2 : 0; border.color: Skin.link }
+            }
+            Button {
+                id: revealedNotSpam
+                text: "Not spam"
+                onClicked: Actions.notSpam(card.pubkey)
+                contentItem: Text { textFormat: Text.PlainText; text: revealedNotSpam.text; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                background: Rectangle { color: "transparent"; border.width: revealedNotSpam.visualFocus ? 2 : 0; border.color: Skin.link }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 4
+            Text {
+                id: headerLine
+                Layout.fillWidth: !card.showReactionImage
+                Layout.maximumWidth: card.showReactionImage ? parent.width - 26 - headerRest.implicitWidth : -1
+                textFormat: Text.PlainText
+                // A custom emoji reaction: "Name reacted" + its picture.
+                text: card.author + (card.action.length > 0
+                        ? " " + (card.showReactionImage ? card.action.replace(/\s*:[^:\s]+:$/, "") : card.action) : "")
+                      + (card.showReactionImage ? "" : headerRest.text)
+                // Author opens their profile.
+                TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
+                HoverHandler { cursorShape: card.pubkey.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: Skin.bodySize - 1
+                elide: Text.ElideRight
+            }
+            Image {
+                visible: card.showReactionImage
+                source: card.showReactionImage ? card.reactionImage : ""
+                Layout.preferredWidth: 20
+                Layout.preferredHeight: 20
+                sourceSize.width: 40
+                sourceSize.height: 40
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                cache: true
+            }
+            Text {
+                id: headerRest
+                visible: card.showReactionImage
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: (card.replyTo.length > 0 ? "  ↳ replying to " + card.replyTo : "") + "  ·  " + card.age
+                      + (card.pow > 0 && card.pow >= Math.max(1, Actions.powBadgeMin) ? "  ·  ⛏ " + card.pow : "")
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: Skin.bodySize - 1
+                elide: Text.ElideRight
+            }
         }
         // What this like, zap or reply is about, above it (conversation order).
         ContextNote {
@@ -290,22 +366,35 @@ Item {
             }
             StatButton {
                 iconPath: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3"
-                label: card.myRepost ? "You reposted this" : "Repost (b)"
+                id: repostButton
+                label: card.myRepost ? "You reposted this · quote it" : "Repost or quote (b)"
                 count: card.st.reposts + card.repostDelta
                 active: card.myRepost
                 activeColor: Skin.link
-                onClicked: {
-                    if (card.myRepost) return
-                    Actions.repost(card.eventId)
-                    card.myRepost = true
-                    card.repostDelta += 1
-                    refresh.restart()
+                onClicked: repostMenu.popup()
+                PopMenu {
+                    id: repostMenu
+                    PopItem {
+                        text: card.myRepost ? "Reposted" : "Repost"
+                        enabled: !card.myRepost
+                        onTriggered: card.repostNow()
+                    }
+                    PopItem {
+                        text: "Quote…"
+                        onTriggered: card.Window.window.openQuote(card.eventId, card.pubkey, card.author, card.content)
+                    }
                 }
             }
             StatButton {
                 id: reactButton
                 iconPath: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z"
                 // Yours, else the most used ones.
+                images: {
+                    const out = {}
+                    const imgs = card.st.images || {}
+                    for (const f in imgs) if (imgs[f].trusted || MediaPrefs.strangerMedia) out[f] = imgs[f].url
+                    return out
+                }
                 emoji: card.myReaction.length > 0 ? card.myReaction
                      : card.st.top.slice(0, 2).map(t => t[0]).join("")
                 label: card.myReaction.length > 0 ? "Take back your reaction"

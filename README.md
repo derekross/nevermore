@@ -107,7 +107,7 @@ After an update, the first launch may upgrade the local store once (new
 indexes, a counts table). On a large store that takes a little longer than a
 normal start; your data stays where it is.
 
-macOS and Windows builds run in CI as experimental jobs.
+macOS and Windows builds run in CI on every push.
 
 ## Testing
 

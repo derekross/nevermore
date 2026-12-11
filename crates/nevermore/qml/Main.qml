@@ -39,6 +39,11 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "dashboard") dashTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
             if (Session.state === "signedIn" && root.arg("open") === "gifs") { composer.compose(); gifTimer.start() }
+            if (Session.state === "signedIn" && root.arg("open") === "emoji") { composer.compose(); emojiTimer.start() }
+            if (Session.state === "signedIn" && root.arg("open") === "myprofile") detail.open("nostr:" + Session.npub)
+            if (Session.state === "signedIn" && root.arg("open") === "quote") quoteTimer.start()
+            if (Session.state === "signedIn" && root.arg("gallery").length > 0)
+                testGallery.showAll(root.arg("gallery").split(",").map(u => ({ url: u, video: /\.(mp4|webm|mov)$/i.test(u) })), 1, "Test")
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             if (Session.state === "signedIn" && root.arg("switchdecks").length > 0) Qt.callLater(() => root.startSwitchTest())
             // Test hook: start with another column active (screenshots).
@@ -454,12 +459,18 @@ Window {
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
     function openZap(pubkey, eventId, name) { zapDialog.openFor(pubkey, eventId, name) }
+    function openQuote(eventId, pubkey, author, text) { composer.quoteNote(eventId, pubkey, author, text) }
     function importColumn(link) { columnBuilder.startImport(link) }
     function copyText(text) { clip.text = text; clip.selectAll(); clip.copy(); Actions.notify("Copied") }
     TextEdit { id: clip; visible: false }
     Composer { id: composer }
     ColumnBuilder { id: columnBuilder }
     PromptDialog { id: prompt }
+    // Test hook (--gallery=url,url…): the large viewer with several items.
+    ImageViewer { id: testGallery }
+    Timer { id: emojiTimer; interval: 800; onTriggered: composer.testEmoji() }
+    // Test hook (--open=quote): quote the first note once the feed has loaded.
+    Timer { id: quoteTimer; interval: 4000; onTriggered: { const n = root.selectedNote(); if (n) root.openQuote(n.id, n.pubkey, n.author, n.content) } }
     Timer { id: gifTimer; interval: 800; onTriggered: { composer.pickGif(); if (root.arg("query").length > 0) Actions.searchGifs(root.arg("query")) } }
     // Test hook (--open=reply): reply to the first note once the feed has loaded.
     Timer { id: replyTimer; interval: 4000; onTriggered: {
@@ -579,6 +590,7 @@ Window {
     Shortcut { sequence: "f"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c && !c.reactToCurrent()) { const n = root.selectedNote(); if (n) Actions.like(n.id) } } }
     Shortcut { sequence: "z"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) root.openZap(n.pubkey, n.id, n.author) } }
     Shortcut { sequence: "b"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.repost(n.id) } }
+    Shortcut { sequence: "q"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) composer.quoteNote(n.id, n.pubkey || "", n.author, n.content) } }
     Shortcut { sequence: "Ctrl+,"; enabled: Session.state === "signedIn"; onActivated: settingsPanel.open() }
     Shortcut { sequence: "Ctrl+K"; onActivated: palette.visible ? palette.close() : palette.open() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: Skin.cycle() }

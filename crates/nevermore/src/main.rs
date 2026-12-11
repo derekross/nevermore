@@ -13,6 +13,7 @@ mod kinds;
 mod links;
 mod live;
 mod markdown;
+mod media_cache;
 mod messages;
 mod migration;
 mod nest;
@@ -72,6 +73,10 @@ fn main() {
                 std::process::exit(1);
             })
             .release();
+        // Pictures are kept on disk between launches (Settings › Media).
+        if let Some(core) = app::core() {
+            media_cache::install(engine.as_mut(), core.data_dir());
+        }
         engine.load(&QUrl::from("qrc:/qt/qml/app/nevermore/qml/Main.qml"));
     }
 

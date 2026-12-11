@@ -201,6 +201,8 @@ pub struct Core {
     bootstrap_relays: Vec<RelayUrl>,
     /// The user's relay list (saved in relays.json).
     user_relays: RwLock<Vec<String>>,
+    /// Held while the custom emoji list is being refreshed.
+    emoji_refresh: tokio::sync::Mutex<()>,
     discovery_relays: Vec<RelayUrl>,
     prefs: RwLock<prefs::Prefs>,
     trust: RwLock<trust::TrustState>,
@@ -291,6 +293,7 @@ impl Core {
             data_dir,
             bootstrap_relays,
             user_relays: RwLock::new(config.relays.clone()),
+            emoji_refresh: tokio::sync::Mutex::new(()),
             discovery_relays: config.discovery_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect(),
             prefs: RwLock::new(prefs),
             trust: RwLock::new(Default::default()),
@@ -304,6 +307,11 @@ impl Core {
         core.load_safelist().await;
         core.clone().spawn_notification_pump();
         Ok(core)
+    }
+
+    /// The data folder (the encrypted store, prefs, the picture cache).
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
@@ -444,6 +452,11 @@ impl Core {
         if let Err(e) = self.client.subscribe(target).await {
             tracing::warn!("couldn't watch your lists for changes: {e}");
         }
+        // Your custom emoji, resolved ahead of the first time you need them.
+        let core = self.clone();
+        tokio::spawn(async move {
+            core.refresh_custom_emoji().await;
+        });
         // Build the web of trust in the background; it fetches a lot.
         let core = self.clone();
         tokio::spawn(async move { core.refresh_trust().await });

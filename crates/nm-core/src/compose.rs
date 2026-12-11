@@ -216,8 +216,57 @@ impl Core {
 
     /// Your custom emoji: your NIP-30 emoji list (10030) and the emoji sets
     /// (30030) it points to, as (shortcode, image URL, set name).
+    /// Your custom emoji, at once: the last resolved list from the store,
+    /// refreshed in the background when it's older than ten minutes (and at
+    /// sign-in). Only the very first time does this wait for relays.
     pub async fn my_custom_emoji(self: &Arc<Self>) -> Vec<(String, String, String)> {
         let Some(me) = self.account().await else { return Vec::new() };
+        let scope = format!("emoji:{}", me.to_hex());
+        let cached: Option<CachedEmoji> = match self.store.get_value(&scope, "mine").await {
+            Ok(Some(json)) => serde_json::from_str(&json).ok(),
+            _ => None,
+        };
+        // Your list changed since (edited here or in another app).
+        let newer_list = match &cached {
+            Some(c) => self
+                .store
+                .query(
+                    Filter::new().author(me).kind(Kind::Custom(10030)).since(Timestamp::from_secs(c.at + 1)).limit(1),
+                )
+                .await
+                .map(|s| !s.is_empty())
+                .unwrap_or(false),
+            None => false,
+        };
+        match cached {
+            Some(_) if newer_list => self.refresh_custom_emoji().await,
+            Some(c) => {
+                if Timestamp::now().as_secs().saturating_sub(c.at) > EMOJI_FRESH_SECS {
+                    let core = self.clone();
+                    tokio::spawn(async move { core.refresh_custom_emoji().await });
+                }
+                c.list
+            }
+            None => self.refresh_custom_emoji().await,
+        }
+    }
+
+    /// Resolve your emoji list (10030 and the sets it points to) and keep it.
+    pub async fn refresh_custom_emoji(self: &Arc<Self>) -> Vec<(String, String, String)> {
+        let Some(me) = self.account().await else { return Vec::new() };
+        // One refresh at a time; a caller arriving during one waits for it.
+        let _busy = self.emoji_refresh.lock().await;
+        let list = self.resolve_custom_emoji(me).await;
+        let cached = CachedEmoji { at: Timestamp::now().as_secs(), list: list.clone() };
+        if self.account().await == Some(me)
+            && let Ok(json) = serde_json::to_string(&cached)
+        {
+            let _ = self.store.set_value(&format!("emoji:{}", me.to_hex()), "mine", &json).await;
+        }
+        list
+    }
+
+    async fn resolve_custom_emoji(self: &Arc<Self>, me: PublicKey) -> Vec<(String, String, String)> {
         let list = Filter::new().author(me).kind(Kind::Custom(10030)).limit(1);
         let mut found: Vec<Event> =
             self.store.query(list.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
@@ -260,13 +309,15 @@ impl Core {
                     self.store.query(f.clone()).await.map(|s| s.into_iter().collect::<Vec<_>>()).unwrap_or_default(),
                 );
             }
-            if events.len() < sets.len() {
-                for f in filters {
-                    if let Ok(more) = self.client.fetch_events(f).timeout(std::time::Duration::from_secs(4)).await {
-                        events.extend(more);
-                    }
-                }
+            // Sets not stored yet (or updated since): ask for all of them at
+            // once, from their authors' relays.
+            if let Ok(more) = self.client.fetch_events(filters).timeout(std::time::Duration::from_secs(5)).await {
+                events.extend(more);
             }
+            // The newest version of each set.
+            events.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+            let mut seen = std::collections::HashSet::new();
+            events.retain(|e| seen.insert((e.pubkey, e.tags.identifier())));
             for e in events {
                 let name = e
                     .tags
@@ -287,6 +338,15 @@ impl Core {
         out.truncate(500);
         out
     }
+}
+
+/// How long a resolved emoji list is used before refreshing it.
+const EMOJI_FRESH_SECS: u64 = 600;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedEmoji {
+    at: u64,
+    list: Vec<(String, String, String)>,
 }
 
 #[cfg(test)]

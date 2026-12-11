@@ -39,6 +39,8 @@ pub struct Row {
     pub card: String,
     /// Media from imeta tags (pictures and video kinds): (images, videos).
     pub media: (Vec<String>, Vec<String>),
+    /// A reaction with a custom emoji (NIP-30): its image URL.
+    pub reaction_image: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +118,7 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             kind: repost.kind.as_u16(),
             card: String::new(),
             media: Default::default(),
+            reaction_image: None,
         },
     };
     r.subject = original.map(|o| o.id).or_else(|| reposted_id(repost));
@@ -270,7 +273,15 @@ pub fn row(event: &Event) -> Row {
         kind: event.kind.as_u16(),
         card,
         media,
+        reaction_image: if event.kind == Kind::Reaction { reaction_image(event) } else { None },
     }
+}
+
+/// A reaction's custom emoji image (NIP-30): content ":code:" with a
+/// matching `emoji` tag pointing at an https URL.
+pub fn reaction_image(event: &Event) -> Option<String> {
+    let code = event.content.trim().strip_prefix(':')?.strip_suffix(':')?;
+    crate::content::emoji_tags(event).get(code).cloned()
 }
 
 /// The author being replied to: a comment's lowercase `p` (parent author), or
@@ -347,6 +358,16 @@ mod tests {
         let k = Keys::generate();
         assert_eq!(row(&ev(&k, Kind::Reaction, "+", vec![])).action, "liked");
         assert_eq!(row(&ev(&k, Kind::Reaction, "🔥", vec![])).action, "reacted 🔥");
+        let custom = row(&ev(
+            &k,
+            Kind::Reaction,
+            ":raven:",
+            vec![Tag::parse(["emoji", "raven", "https://cdn.example/raven.png"]).unwrap()],
+        ));
+        assert_eq!(custom.action, "reacted :raven:");
+        assert_eq!(custom.reaction_image.as_deref(), Some("https://cdn.example/raven.png"));
+        // Without its tag it stays text.
+        assert_eq!(row(&ev(&k, Kind::Reaction, ":raven:", vec![])).action, "reacted :raven:");
     }
 
     #[test]

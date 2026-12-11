@@ -123,6 +123,24 @@ needs polish as you go; one combined list afterwards is all that's needed.
   this computer plus NIP-50 search relays), then proposes a column. The approval card shows its sources
   and what it shows right now; "Add to deck" adds it to the current deck, and "Also share it publicly"
   (on by default) publishes it too, signed by your signer.
+- [ ] Quote posts: the repost button opens a menu with "Repost" and "Quote…". Quote opens the composer
+  with the note shown under the text box (× removes it); "Post quote" adds its `nostr:nevent` link,
+  a `q` tag and a `p` tag for its author. `q` quotes the selected note from the keyboard; `b` still reposts.
+- [ ] Spam you chose to show: a strip says why it was hidden, with "Hide" and "Not spam".
+- [ ] Emoji picker stays on screen (opens above the button when there's no room below).
+- [ ] Your custom emoji load instantly: cached, refreshed in the background every 10 minutes or when
+  your emoji list changes.
+- [ ] Custom emoji reactions show as pictures in reaction counts and notifications (pictures from
+  strangers follow "Load pictures from people I don't follow").
+- [ ] Profiles: long bios clamp to 3 lines with "Show more"; scrolling the notes collapses the header
+  to a slim bar, and scrolling back to the top expands it.
+- [ ] Notes with several pictures or videos: the viewer has arrows, ←/→ keys, dots and "2 / 3".
+  Videos have "View large".
+- [ ] Settings › Media › Picture cache: pictures are kept on disk (up to 512 MB) so they load fast
+  after a restart; shows the size and has Clear.
+- [ ] Rows reused while scrolling no longer keep an empty avatar or a "Show preview" link
+  for people you follow.
+
 
 ## Tested without you
 
@@ -138,4 +156,3 @@ needs polish as you go; one combined list afterwards is all that's needed.
 ## Not tested yet
 
 - A Nests room with real people, and your own speakers and mic.
-- macOS and Windows builds of the interface.

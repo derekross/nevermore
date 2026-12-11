@@ -22,6 +22,15 @@ pub struct Engagement {
     /// Your reaction: what it was and its event (to take it back).
     pub mine: Option<(String, EventId)>,
     pub reposted: bool,
+    /// Custom emoji among `top` and `mine` (":code:"): (image URL, whether
+    /// you or someone you follow used it, so the picture may load).
+    pub images: HashMap<String, (String, bool)>,
+}
+
+/// ":code:" for a NIP-30 custom emoji reaction.
+fn custom_code(face: &str) -> Option<&str> {
+    let code = face.strip_prefix(':')?.strip_suffix(':')?;
+    (!code.is_empty() && code.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')).then_some(code)
 }
 
 /// How a reaction's content is shown: "+" (and empty) is a like, ❤️.
@@ -86,6 +95,57 @@ impl Core {
                 top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                 top.truncate(3);
                 n.top = top;
+            }
+        }
+
+        // Pictures for custom emoji reactions, from the reactions' own tags.
+        let wanted: Vec<EventId> = out
+            .iter()
+            .filter(|(_, n)| {
+                n.top.iter().any(|(f, _)| custom_code(f).is_some())
+                    || n.mine.as_ref().is_some_and(|(f, _)| custom_code(f).is_some())
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        if !wanted.is_empty() {
+            let trusted: std::collections::HashSet<PublicKey> = match me {
+                Some(me) => self.follows(&me).await.into_iter().chain([me]).collect(),
+                None => Default::default(),
+            };
+            for id in wanted {
+                let Some(n) = out.get_mut(&id) else { continue };
+                let faces: Vec<String> = n
+                    .top
+                    .iter()
+                    .map(|(f, _)| f.clone())
+                    .chain(n.mine.iter().map(|(f, _)| f.clone()))
+                    .filter(|f| custom_code(f).is_some())
+                    .collect();
+                let Ok(found) = self.store.query(Filter::new().kind(Kind::Reaction).event(id).limit(500)).await else {
+                    continue;
+                };
+                for e in found.iter() {
+                    let face = e.content.trim();
+                    let Some(code) = custom_code(face) else { continue };
+                    if !faces.iter().any(|f| f == face) {
+                        continue;
+                    }
+                    let url = e.tags.iter().find_map(|t| {
+                        let s = t.as_slice();
+                        (s.len() >= 3 && s[0] == "emoji" && s[1] == code && s[2].starts_with("https://"))
+                            .then(|| s[2].clone())
+                    });
+                    let Some(url) = url else { continue };
+                    let ok = trusted.contains(&e.pubkey);
+                    match n.images.get_mut(face) {
+                        // A trusted person's copy wins.
+                        Some(have) if !have.1 && ok => *have = (url, true),
+                        Some(_) => {}
+                        None => {
+                            n.images.insert(face.to_string(), (url, ok));
+                        }
+                    }
+                }
             }
         }
 

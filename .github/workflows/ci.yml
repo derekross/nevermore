@@ -73,10 +73,8 @@ jobs:
       - name: Unit tests
         run: cargo test --locked --workspace --exclude nevermore
 
-  # Experimental until it has passed once.
   windows:
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Install Qt

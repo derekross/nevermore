@@ -23,7 +23,7 @@ Popup {
     property string tab: "appearance"
     /// Open the compromised-key steps for an old key.
     function startMigration(key) { tab = "compromised"; oldKeyField.text = key; migration.load(key) }
-    onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false) }
+    onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); if (tab === "media") Actions.loadMediaCacheSize() }
     readonly property var tabs: [
         { key: "appearance", label: "Appearance" },
         { key: "account", label: "Account & sync" },
@@ -40,7 +40,7 @@ Popup {
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
-    onOpened: { if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
+    onOpened: { if (tab === "media") Actions.loadMediaCacheSize(); if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
     // Relay status changes while the screen is open.
     Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: { Session.refreshSettings(); Actions.refreshBlossom() } }
 
@@ -650,6 +650,21 @@ Popup {
                         }
                     }
                     Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically." }
+
+                    // ---- Picture cache
+                    SectionTitle { text: "Picture cache" }
+                    RowLayout {
+                        spacing: 10
+                        Text {
+                            textFormat: Text.PlainText
+                            text: "Stored on this computer: " + (Actions.mediaCacheSize.length > 0 ? Actions.mediaCacheSize : "…")
+                            color: Skin.text
+                            font.family: Skin.bodyFont
+                            font.pixelSize: Skin.bodySize
+                        }
+                        SmallButton { text: "Clear"; enabled: Actions.mediaCacheSize !== "Empty" && Actions.mediaCacheSize !== "Clearing…"; onClicked: Actions.clearMediaCache() }
+                    }
+                    Quiet { text: "Profile pictures, custom emoji and post pictures are kept on this computer (up to 512 MB, oldest removed first) so they don't download again each time. They're stored unencrypted in your data folder; clearing removes them." }
 
                 }
                 ColumnLayout {

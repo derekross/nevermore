@@ -143,6 +143,8 @@ const ROLE_KIND: i32 = 0x0114;
 const ROLE_CARD: i32 = 0x0115;
 /// Counts under the note, as JSON (see `stats_json`), or "" until known.
 const ROLE_STATS: i32 = 0x0116;
+/// A custom-emoji reaction's image URL, or "".
+const ROLE_REACTION_IMAGE: i32 = 0x0117;
 /// Rows per page when scrolling back.
 const OLDER_PAGE: usize = 200;
 
@@ -274,6 +276,28 @@ impl qobject::Timeline {
         }
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_HIDDEN);
+        for i in changed {
+            let idx = self.index(i, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&idx, &idx, &roles);
+        }
+    }
+
+    /// Your follows changed (or loaded after this column first painted):
+    /// rows whose author moved in or out load their media accordingly.
+    fn set_trusted(mut self: Pin<&mut Self>, trusted: HashSet<PublicKey>) {
+        if trusted == self.trusted {
+            return;
+        }
+        let changed: Vec<i32> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| trusted.contains(&r.author) != self.trusted.contains(&r.author))
+            .map(|(i, _)| i as i32)
+            .collect();
+        self.as_mut().rust_mut().trusted = trusted;
+        let mut roles = QVector::<i32>::default();
+        roles.append(ROLE_AUTOLOAD);
         for i in changed {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -591,8 +615,14 @@ impl qobject::Timeline {
                         let judged = judged_rows(&core, &kind, &page).await;
                         let verdicts: HashMap<EventId, Option<String>> =
                             judged.into_iter().map(|r| (r.id, r.hidden)).collect();
+                        let mut trusted: HashSet<PublicKey> = HashSet::new();
+                        if let Some(me) = core.account().await {
+                            trusted.extend(core.follows(&me).await);
+                            trusted.insert(me);
+                        }
                         if qt
                             .queue(move |mut this| {
+                                this.as_mut().set_trusted(trusted);
                                 this.as_mut().remove_rows(&removed);
                                 this.rejudge(verdicts)
                             })
@@ -724,6 +754,7 @@ impl qobject::Timeline {
             ROLE_KIND => QVariant::from(&(r.kind as i32)),
             ROLE_CARD => s(&r.card),
             ROLE_STATS => s(self.stats.get(&r.target()).map(String::as_str).unwrap_or("")),
+            ROLE_REACTION_IMAGE => s(r.reaction_image.as_deref().unwrap_or("")),
             ROLE_CONTEXT => match &r.context {
                 Some(c) => {
                     let v = match &c.found {
@@ -763,6 +794,7 @@ impl qobject::Timeline {
         let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
         roles.insert(ROLE_ID, QByteArray::from("eventId"));
         roles.insert(ROLE_STATS, QByteArray::from("stats"));
+        roles.insert(ROLE_REACTION_IMAGE, QByteArray::from("reactionImage"));
         roles.insert(ROLE_AUTHOR, QByteArray::from("author"));
         roles.insert(ROLE_CONTENT, QByteArray::from("content"));
         roles.insert(ROLE_AGE, QByteArray::from("age"));
@@ -933,6 +965,8 @@ fn stats_json(e: &nm_core::Engagement) -> String {
         "reactions": e.reactions,
         "zaps": e.zap_sats,
         "top": e.top.iter().map(|(f, n)| serde_json::json!([f, n])).collect::<Vec<_>>(),
+        "images": e.images.iter().map(|(f, (url, trusted))| (f.clone(), serde_json::json!({ "url": url, "trusted": trusted })))
+            .collect::<serde_json::Map<_, _>>(),
         "mine": e.mine.as_ref().map(|(f, _)| f.as_str()).unwrap_or(""),
         "mineId": e.mine.as_ref().map(|(_, id)| id.to_hex()).unwrap_or_default(),
         "reposted": e.reposted,

@@ -8,6 +8,9 @@ FocusScope {
     property string title: ""
     property string subtitle: ""
     property bool active: false
+    // A banner that can shrink (profiles) does once you scroll into the
+    // list, and opens again back at the top.
+    property bool bannerCompact: false
     property alias model: list.model
     property alias listView: list
     property alias currentIndex: list.currentIndex
@@ -108,6 +111,19 @@ FocusScope {
             anchors { left: parent.left; right: parent.right; top: header.bottom }
             sourceComponent: column.banner
             height: item ? item.implicitHeight : 0
+            Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        }
+        // Test hook (--scroll=N): scroll columns with a banner down N pixels.
+        Timer {
+            interval: 7000
+            running: column.banner !== null && column.Window.window && column.Window.window.arg && column.Window.window.arg("scroll").length > 0
+            onTriggered: list.contentY = list.originY + parseInt(column.Window.window.arg("scroll"))
+        }
+        Binding {
+            when: bannerLoader.item !== null && bannerLoader.item.compact !== undefined
+            target: bannerLoader.item
+            property: "compact"
+            value: column.bannerCompact && column.body === null
         }
         Rectangle {
             anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom }
@@ -136,7 +152,14 @@ FocusScope {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             // Two screens from the bottom: fetch the page before (it's
             // ignored while one is loading or once the feed runs out).
-            onContentYChanged: if (count > 0 && contentY + height > contentHeight - height * 2 && model && model.loadOlder) model.loadOlder()
+            onContentYChanged: {
+                if (count > 0 && contentY + height > contentHeight - height * 2 && model && model.loadOlder) model.loadOlder()
+                // Collapse only when there's enough below to stay scrolled
+                // (else the header would flap open and shut).
+                if (!bannerLoader.item) return
+                if (!column.bannerCompact && contentY - originY > 120 && contentHeight > height + 400) column.bannerCompact = true
+                else if (column.bannerCompact && atYBeginning) column.bannerCompact = false
+            }
             delegate: NoteCard {
                 required property var model
                 required property int index
@@ -157,6 +180,7 @@ FocusScope {
                 kind: model.kind
                 kindCard: model.card
                 stats: model.stats
+                reactionImage: model.reactionImage
                 feed: list.model
                 showContext: column.focusId.length === 0
                 focused: column.focusId.length > 0 && index === column.focusIndex

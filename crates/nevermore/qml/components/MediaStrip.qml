@@ -19,6 +19,16 @@ ColumnLayout {
     visible: images.length > 0 || videos.length > 0
     readonly property bool allowed: autoload || MediaPrefs.strangerMedia
 
+    // Everything in the post for the large view: pictures, then videos.
+    function gallery() {
+        return strip.images.map(u => ({ url: u, video: false })).concat(strip.videos.map(u => ({ url: u, video: true })))
+    }
+    function openAt(i, url) {
+        const list = gallery()
+        if (url) list[i] = { url: url, video: list[i].video }  // a Blossom spare in use
+        viewerLoader.active = true
+        viewerLoader.item.showAll(list, i, "From " + strip.hostOf(list[i].url))
+    }
     function hostOf(url) { const m = /^https?:\/\/([^\/]+)/.exec(url); return m ? m[1] : "an unknown server" }
 
     Repeater {
@@ -26,6 +36,7 @@ ColumnLayout {
         Item {
             id: tile
             required property string modelData
+            required property int index
             // The URL in use: the original, or a copy on another of the
             // author's Blossom servers if the original fails.
             property string url: modelData
@@ -103,7 +114,7 @@ ColumnLayout {
                 anchors.fill: parent
                 visible: parent.loaded
                 cursorShape: Qt.PointingHandCursor
-                onClicked: { viewerLoader.active = true; viewerLoader.item.show(tile.url, "Image from " + strip.hostOf(tile.url)) }
+                onClicked: strip.openAt(tile.index, tile.url)
             }
         }
     }
@@ -118,11 +129,21 @@ ColumnLayout {
     Repeater {
         model: strip.videos
         VideoPlayer {
+            id: clip
             required property string modelData
+            required property int index
             Layout.fillWidth: true
             url: modelData
             trusted: strip.allowed
-            onScreen: strip.onScreen
+            onScreen: strip.onScreen && !(viewerLoader.item && viewerLoader.item.opened)
+            // Open it (and the post's other media) large.
+            IconButton {
+                visible: strip.allowed || clip.started
+                anchors { top: parent.top; right: parent.right; margins: 6 }
+                iconPath: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"
+                label: strip.images.length + strip.videos.length > 1 ? "View large (all media in this post)" : "View large"
+                onClicked: strip.openAt(strip.images.length + clip.index)
+            }
         }
     }
 }

@@ -42,6 +42,8 @@ pub mod qobject {
         #[qproperty(bool, mention_relay_search, cxx_name = "mentionRelaySearch", READ, NOTIFY = prefs_changed)]
         /// Your custom emoji (NIP-30): [{code, url, set}].
         #[qproperty(QString, custom_emoji_json, cxx_name = "customEmojiJson", READ, NOTIFY = changed)]
+        /// How much the picture cache holds ("38 MB"), after loadMediaCacheSize.
+        #[qproperty(QString, media_cache_size, cxx_name = "mediaCacheSize", READ, NOTIFY = changed)]
         /// Files attached to the note being written: [{url, mime, size}].
         #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
         /// Safety screen: {safelist: [{pubkey, name}], filtered: [{pubkey, name, reason, count}]}
@@ -118,6 +120,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "loadCustomEmoji"]
         fn load_custom_emoji(self: Pin<&mut Actions>);
+        /// Measure the picture cache into mediaCacheSize.
+        #[qinvokable]
+        #[cxx_name = "loadMediaCacheSize"]
+        fn load_media_cache_size(self: Pin<&mut Actions>);
+        /// Empty the picture cache (pictures download again as needed).
+        #[qinvokable]
+        #[cxx_name = "clearMediaCache"]
+        fn clear_media_cache(self: Pin<&mut Actions>);
         /// Version, build and links for Settings › About.
         #[qinvokable]
         #[cxx_name = "buildInfoJson"]
@@ -342,6 +352,7 @@ pub struct ActionsRust {
     mentions_json: QString,
     voice_level: f64,
     custom_emoji_json: QString,
+    media_cache_size: QString,
     mention_relay_search: bool,
     wallet_json: QString,
     attachments_json: QString,
@@ -613,6 +624,59 @@ impl qobject::Actions {
             let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().custom_emoji_json = QString::from(json.as_str());
+                this.changed();
+            });
+        });
+    }
+
+    pub fn load_media_cache_size(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let dir = core.data_dir().to_path_buf();
+            let bytes = tokio::task::spawn_blocking(move || crate::media_cache::size(&dir)).await.unwrap_or(0);
+            let text = human_size(bytes);
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().media_cache_size = QString::from(text.as_str());
+                this.changed();
+            });
+        });
+    }
+
+    pub fn clear_media_cache(mut self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        crate::media_cache::clear();
+        self.as_mut().rust_mut().media_cache_size = QString::from("Clearing…");
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            // Each cache empties itself on its own thread; then sweep up
+            // anything left by caches not running yet.
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            let dir = crate::media_cache::dir(core.data_dir());
+            let data = core.data_dir().to_path_buf();
+            let bytes = tokio::task::spawn_blocking(move || {
+                fn sweep(p: &std::path::Path) {
+                    let Ok(entries) = std::fs::read_dir(p) else { return };
+                    for e in entries.flatten() {
+                        match e.file_type() {
+                            Ok(t) if t.is_dir() => sweep(&e.path()),
+                            Ok(_) => {
+                                let _ = std::fs::remove_file(e.path());
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                }
+                sweep(&dir);
+                crate::media_cache::size(&data)
+            })
+            .await
+            .unwrap_or(0);
+            let text = human_size(bytes);
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().media_cache_size = QString::from(text.as_str());
+                this.as_mut().rust_mut().notice = QString::from("Picture cache cleared");
                 this.changed();
             });
         });
@@ -1497,5 +1561,16 @@ async fn guarded<T: Send + 'static>(
             tracing::error!("task failed: {e}");
             Err(CoreError::Publish("something went wrong inside Nevermore (details in the log)".into()))
         }
+    }
+}
+
+/// 0 → "Empty", 1_234_567 → "1.2 MB".
+fn human_size(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    match bytes {
+        0 => "Empty".into(),
+        b if (b as f64) < MB => format!("{} KB", (b as f64 / 1024.0).ceil() as u64),
+        b if (b as f64) < 100.0 * MB => format!("{:.1} MB", b as f64 / MB),
+        b => format!("{} MB", (b as f64 / MB).round() as u64),
     }
 }

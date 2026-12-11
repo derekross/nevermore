@@ -11,6 +11,9 @@ Popup {
     id: composer
     // Set when replying: { id, author, content }.
     property var replyTo: null
+    /// The note being quoted ({id, pubkey, author, text, link}), or null.
+    /// Its link is added below the text when posting.
+    property var quoting: null
     // -1 = my default, 0 = off, n = custom bits.
     property int pow: -1
     // "note", "poll" or "event" (replies are always notes).
@@ -45,8 +48,15 @@ Popup {
         pollOptions = ["", ""]; pollMultiple = false; pollHours = 24
         eventTitle.text = ""; eventAllDay = false; eventLocation.text = ""
         const t = new Date(Date.now() + 86400000); eventDate.text = isoDate(t); eventTime.text = "19:00"; eventEndDate.text = ""; eventEndTime.text = "" }
-    function compose() { replyTo = null; reset(); open() }
-    function replyToNote(note) { replyTo = note; reset(); open() }
+    function compose() { replyTo = null; quoting = null; reset(); open() }
+    function replyToNote(note) { replyTo = note; quoting = null; reset(); open() }
+    /// Quote a note: the composer opens with its link below, to write above it.
+    function quoteNote(eventId, authorHex, authorName, text) {
+        compose()
+        const link = Nav.quoteLink(eventId, authorHex)
+        if (link.length === 0) return
+        quoting = { id: eventId, pubkey: authorHex, author: authorName || "", text: text || "", link: link }
+    }
 
     // Poll
     property var pollOptions: ["", ""]
@@ -215,6 +225,26 @@ Popup {
                     }
                 }
                 MentionPopup { id: mentions; editor: editor }
+            }
+        }
+
+        // The quoted note, as it will appear under the post.
+        RowLayout {
+            visible: composer.quoting !== null && composer.mode === "note"
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            spacing: 8
+            QuoteCard {
+                Layout.fillWidth: true
+                note: composer.quoting || ({})
+                enabled: false
+            }
+            IconButton {
+                Layout.alignment: Qt.AlignTop
+                iconPath: Icons.close
+                label: "Remove the quote"
+                onClicked: composer.quoting = null
             }
         }
 
@@ -402,7 +432,7 @@ Popup {
                 onClicked: emojiPicker.open()
                 EmojiPicker {
                     id: emojiPicker
-                    y: emojiButton.height + 6
+                    anchorItem: emojiButton
                     onPicked: (text, code, url) => composer.insertEmoji(text, code, url)
                 }
             }
@@ -706,9 +736,10 @@ Popup {
                     composer.mode === "voice" ? composer.voiceState === "recorded"
                     : composer.mode === "poll" ? editor.text.trim().length > 0 && composer.filledOptions >= 2
                     : composer.mode === "event" ? composer.eventProblem.length === 0
-                    : (editor.text.trim().length > 0 || (Actions.attachmentsJson !== "[]" && Actions.attachmentsJson !== "")))
+                    : (editor.text.trim().length > 0 || composer.quoting !== null || (Actions.attachmentsJson !== "[]" && Actions.attachmentsJson !== "")))
                 text: composer.mode === "voice" ? (composer.replyTo ? "Send voice reply" : "Post voice note")
-                    : composer.replyTo ? "Reply" : composer.mode === "poll" ? "Post poll" : composer.mode === "event" ? "Post event" : "Post"
+                    : composer.replyTo ? "Reply" : composer.mode === "poll" ? "Post poll" : composer.mode === "event" ? "Post event"
+                    : composer.quoting ? "Post quote" : "Post"
                 onClicked: composer.send()
                 contentItem: Text {
                     textFormat: Text.PlainText; text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted
@@ -725,6 +756,8 @@ Popup {
     // Test hook: type `text` (e.g. "gm @ma") to see suggestions.
     // Test mode: "poll", "event", "emoji", "cw", or "post-poll"/"post-event"
     // (fill in a sample and post it).
+    // Test hook (--open=emoji): the emoji picker, for screenshots.
+    function testEmoji() { emojiPicker.open() }
     function testMode(m) {
         if (m === "emoji") { emojiPicker.open(); return }
         if (m === "voice") { mode = "voice"; return }
@@ -758,7 +791,8 @@ Popup {
             recordedUrl = ""
             return
         }
-        const text = mentions.expand(editor.text)
+        let text = mentions.expand(editor.text)
+        if (quoting && mode === "note") text = (text.trim().length > 0 ? text.trimEnd() + "\n\n" : "") + quoting.link
         if (replyTo) { Actions.reply(replyTo.id, text, pow, extrasJson()); return }
         if (mode === "poll") {
             Actions.postPoll(JSON.stringify({ question: text, options: pollOptions, multiple: pollMultiple,

@@ -28,8 +28,12 @@ Rectangle {
     readonly property bool available: preview.state !== "none"
 
     LinkPreview { id: preview; url: card.url }
+    // Cards are reused for other posts: a new link starts over, and one
+    // whose author becomes trusted loads by itself.
     Component.onCompleted: if (trusted) preview.load()
-    onUrlChanged: if (trusted) preview.load()
+    // After the preview's own url binding has caught up (same change).
+    onUrlChanged: Qt.callLater(() => card.trusted ? preview.load() : preview.clear())
+    onTrustedChanged: if (trusted) Qt.callLater(() => preview.load())
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler {

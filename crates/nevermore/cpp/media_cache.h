@@ -1,0 +1,16 @@
+#pragma once
+// A disk cache for pictures QML loads over the network (avatars, emoji,
+// post images), so they aren't downloaded again on every launch.
+
+#include <QtCore/QString>
+#include <QtQml/QQmlApplicationEngine>
+#include <cstdint>
+
+namespace nevermore {
+// Give the engine's network layer a disk cache in `dir`, at most
+// `max_bytes`. Call before loading QML.
+void install_media_cache(QQmlApplicationEngine& engine, const QString& dir, std::int64_t max_bytes);
+// Empty every cache made by install_media_cache (they live on QML's
+// loader threads, so each is told on its own thread).
+void clear_media_cache();
+}

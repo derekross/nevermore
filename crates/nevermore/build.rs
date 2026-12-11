@@ -126,6 +126,8 @@ fn main() {
         .qt_module("Quick")
         .qt_module("QuickControls2")
         .qt_module("Multimedia")
+        .qt_module("Network")
+        .cpp_file("cpp/media_cache.cpp")
         .files([
             "src/actions.rs",
             "src/decks.rs",
@@ -144,6 +146,7 @@ fn main() {
             "src/profile.rs",
             "src/session.rs",
             "src/timeline.rs",
+            "src/media_cache.rs",
         ])
         .qrc_resources(QResources::new().resource(fonts))
         .build();
