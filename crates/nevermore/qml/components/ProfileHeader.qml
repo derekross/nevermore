@@ -11,6 +11,7 @@ Item {
     readonly property alias profileObject: profile
     signal openProfile(string hex)
     signal tabSelected(string key)
+    signal openLink(string link)
     implicitHeight: body.implicitHeight + 28 + bannerHeight
 
     // Banner across the top; loads under the same rule as pictures.
@@ -136,6 +137,12 @@ Item {
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 110; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
                     border.width: editButton.visualFocus ? 2 : 1; border.color: editButton.visualFocus ? Skin.link : Skin.line }
+            }
+            IconButton {
+                visible: !profile.isMe
+                iconPath: Icons.messages
+                label: "Message"
+                onClicked: header.openLink("dm:" + profile.pubkey)
             }
             Button {
                 id: followButton

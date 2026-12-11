@@ -34,7 +34,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
-            if (Session.state === "signedIn" && /^((profile|thread|article|search):|bookmarks$)/.test(root.arg("open"))) detail.open(root.arg("open"))
+            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm):|bookmarks$|messages$)/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
     // The active deck's columns, kept in step with Decks by id: a column
@@ -127,6 +127,7 @@ Window {
                     else if (target === "profile") detail.open("nostr:" + Session.npub)
                     else if (target === "search") searchBox.open()
                     else if (target === "bookmarks") detail.open("bookmarks")
+                    else if (target === "messages") detail.open("messages")
                     else if (target === "decks") deckMenu.popup()
                 }
             }
