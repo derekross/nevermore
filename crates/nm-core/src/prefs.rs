@@ -49,6 +49,8 @@ pub struct Prefs {
     pub ai_backend: String,
     /// Model for the assistant ("" = its default).
     pub ai_model: String,
+    /// Authors you marked "not spam" (hex): spam filters never apply to them.
+    pub safelist: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -72,6 +74,7 @@ impl Default for Prefs {
             sync_settings: true,
             ai_backend: String::new(),
             ai_model: String::new(),
+            safelist: Vec::new(),
         }
     }
 }
@@ -93,6 +96,10 @@ impl Prefs {
     /// Clamp values from the UI to something sane.
     pub fn sanitized(mut self) -> Self {
         self.pow_bits = self.pow_bits.min(32);
+        self.safelist.retain(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        self.safelist.sort();
+        self.safelist.dedup();
+        self.safelist.truncate(2000);
         self
     }
 }
@@ -113,5 +120,12 @@ mod tests {
         assert_eq!(Prefs::load(&dir).pow_bits, 20);
         assert_eq!(Prefs { pow_bits: 99, ..Prefs::default() }.sanitized().pow_bits, 32);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn safelist_is_cleaned() {
+        let k = "a".repeat(64);
+        let p = Prefs { safelist: vec![k.clone(), "junk".into(), k.clone()], ..Prefs::default() }.sanitized();
+        assert_eq!(p.safelist, vec![k]);
     }
 }

@@ -8,6 +8,7 @@ import app.nevermore
 Popup {
     id: settings
     signal addAccountRequested()
+    signal openProfile(string hex)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -20,7 +21,7 @@ Popup {
 
     // Which section shows (the list on the left).
     property string tab: "appearance"
-    onTabChanged: scroller.ScrollBar.vertical.position = 0
+    onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety() }
     readonly property var tabs: [
         { key: "appearance", label: "Appearance" },
         { key: "account", label: "Account & sync" },
@@ -30,10 +31,11 @@ Popup {
         { key: "wallet", label: "Wallet" },
         { key: "safety", label: "Safety & spam" }
     ]
+    readonly property var safety: Actions.safetyJson.length > 0 ? JSON.parse(Actions.safetyJson) : ({})
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
-    onOpened: { Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
+    onOpened: { if (tab === "safety") Actions.refreshSafety(); Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
     // Relay status changes while the screen is open.
     Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: { Session.refreshSettings(); Actions.refreshBlossom() } }
 
@@ -312,6 +314,46 @@ Popup {
                         Text { visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
                     Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
+
+                    Text { text: "Not spam"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Quiet { text: "People you marked \"Not spam\". Filters never collapse their posts. Kept with your settings." }
+                    Quiet { visible: (settings.safety.safelist || []).length === 0; text: "Nobody yet." }
+                    Repeater {
+                        model: settings.safety.safelist || []
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
+                                color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                                TapHandler { onTapped: { settings.close(); settings.openProfile(modelData.pubkey) } }
+                                HoverHandler { cursorShape: Qt.PointingHandCursor } }
+                            SmallButton { text: "Remove"; onClicked: Actions.unsafelist(modelData.pubkey) }
+                        }
+                    }
+
+                    Text { text: "Filtered this session"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Quiet { text: "Authors whose posts were collapsed since Nevermore started, and why. Nothing is deleted: collapsed posts open with a click." }
+                    Quiet { visible: (settings.safety.filtered || []).length === 0; text: "Nothing filtered yet." }
+                    Repeater {
+                        model: settings.safety.filtered || []
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
+                                    color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                                    TapHandler { onTapped: { settings.close(); settings.openProfile(modelData.pubkey) } }
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor } }
+                                Text { Layout.fillWidth: true; text: modelData.reason + " · " + modelData.count + (modelData.count === 1 ? " post" : " posts")
+                                    textFormat: Text.PlainText; elide: Text.ElideRight; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                            }
+                            SmallButton { text: "Not spam"; onClicked: Actions.notSpam(modelData.pubkey) }
+                        }
+                    }
 
                 }
                 ColumnLayout {

@@ -224,6 +224,7 @@ impl Core {
         let prefs = prefs.sanitized();
         prefs.save(&self.data_dir)?;
         *self.prefs.write().await = prefs;
+        self.load_safelist().await;
         // Some prefs change what columns collapse.
         let _ = self.events.send(crate::CoreEvent::TrustUpdated);
         Ok(())

@@ -330,7 +330,7 @@ Window {
     ConfirmDialog { id: shareConfirm; danger: false }
     ShareDialog { id: shareDialog }
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
-    SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true }
+    SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex) }
 
     // Developer flags: --skin=<name> forces a skin for this run (not saved);
     // --screenshot=<path> saves the window after the first columns load, then quits.

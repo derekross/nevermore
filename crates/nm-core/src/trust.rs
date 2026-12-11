@@ -30,6 +30,23 @@ pub(crate) struct TrustState {
     pub nspam: std::collections::HashMap<PublicKey, (f32, usize)>,
     /// Keys your network says were compromised, with since when (if known).
     pub compromised: std::collections::HashMap<PublicKey, Option<Timestamp>>,
+    /// Authors collapsed this session: (why, how many of their posts).
+    pub filtered: std::collections::HashMap<PublicKey, (String, u32)>,
+}
+
+/// What the Safety screen shows.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SafetyReport {
+    pub safelist: Vec<PersonNote>,
+    pub filtered: Vec<PersonNote>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PersonNote {
+    pub pubkey: String,
+    pub name: String,
+    pub reason: String,
+    pub count: u32,
 }
 
 impl Core {
@@ -163,7 +180,19 @@ impl Core {
             parent_created_at,
             nspam_flag,
         };
-        verdict::judge(&facts, policy)
+        let v = verdict::judge(&facts, policy);
+        // Remember who got collapsed, for the Safety screen.
+        if let Verdict::Collapse(reason) = &v
+            && !matches!(reason, nm_trust::verdict::Reason::Compromised)
+        {
+            if t.filtered.len() > 500 && !t.filtered.contains_key(&event.pubkey) {
+                t.filtered.clear();
+            }
+            let entry = t.filtered.entry(event.pubkey).or_insert_with(|| (reason.describe(), 0));
+            entry.0 = reason.describe();
+            entry.1 += 1;
+        }
+        v
     }
 
     /// nspam on a stranger's reply: scores the author from their last 1–10
@@ -226,10 +255,69 @@ impl Core {
         score >= threshold
     }
 
-    /// Mark an author as "not spam" for this session.
-    pub async fn safelist(&self, pk: PublicKey) {
-        self.trust.write().await.safelist.insert(pk);
-        let _ = self.events.send(CoreEvent::TrustUpdated);
+    /// Mark an author as "not spam" (kept, and synced with your settings).
+    pub async fn safelist(self: &Arc<Self>, pk: PublicKey) {
+        self.edit_safelist(pk, true).await;
+    }
+
+    /// Take someone off the "not spam" list.
+    pub async fn unsafelist(self: &Arc<Self>, pk: PublicKey) {
+        self.edit_safelist(pk, false).await;
+    }
+
+    async fn edit_safelist(self: &Arc<Self>, pk: PublicKey, add: bool) {
+        let mut prefs = self.prefs().await;
+        prefs.safelist.retain(|h| *h != pk.to_hex());
+        if add {
+            prefs.safelist.push(pk.to_hex());
+        }
+        if let Err(e) = self.set_prefs(prefs).await {
+            tracing::warn!("couldn't save the safelist: {e}");
+        }
+        if add {
+            self.trust.write().await.filtered.remove(&pk);
+        }
+    }
+
+    /// Mirror the saved safelist into the trust state (start, prefs changed).
+    pub(crate) async fn load_safelist(&self) {
+        let list: HashSet<PublicKey> =
+            self.prefs.read().await.safelist.iter().filter_map(|h| PublicKey::from_hex(h).ok()).collect();
+        self.trust.write().await.safelist = list;
+    }
+
+    /// The "not spam" list and who was collapsed this session, with names.
+    pub async fn safety_report(self: &Arc<Self>) -> SafetyReport {
+        let (safe, filtered): (Vec<PublicKey>, Vec<(PublicKey, (String, u32))>) = {
+            let t = self.trust.read().await;
+            let mut f: Vec<_> = t.filtered.iter().map(|(k, v)| (*k, v.clone())).collect();
+            f.sort_by(|a, b| b.1.1.cmp(&a.1.1));
+            f.truncate(200);
+            (t.safelist.iter().copied().collect(), f)
+        };
+        let mut people: Vec<PublicKey> = safe.clone();
+        people.extend(filtered.iter().map(|(k, _)| *k));
+        self.fetch_missing_profiles(people.clone());
+        let names: std::collections::HashMap<PublicKey, String> =
+            self.profiles(&people).await.iter().filter_map(|p| crate::display_name(p).map(|n| (p.pubkey, n))).collect();
+        let name = |k: &PublicKey| names.get(k).cloned().unwrap_or_else(|| format!("{}…", &k.to_hex()[..12]));
+        let mut safelist: Vec<PersonNote> = safe
+            .iter()
+            .map(|k| PersonNote { pubkey: k.to_hex(), name: name(k), reason: String::new(), count: 0 })
+            .collect();
+        safelist.sort_by_key(|p| p.name.to_lowercase());
+        SafetyReport {
+            safelist,
+            filtered: filtered
+                .iter()
+                .map(|(k, (reason, count))| PersonNote {
+                    pubkey: k.to_hex(),
+                    name: name(k),
+                    reason: reason.clone(),
+                    count: *count,
+                })
+                .collect(),
+        }
     }
 
     /// Attestation status of an account: compromised, migrated, the new key

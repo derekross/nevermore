@@ -34,6 +34,8 @@ pub mod qobject {
         #[qproperty(QString, people_json, cxx_name = "peopleJson", READ, NOTIFY = prefs_changed)]
         /// Files attached to the note being written: [{url, mime, size}].
         #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
+        /// Safety screen: {safelist: [{pubkey, name}], filtered: [{pubkey, name, reason, count}]}
+        #[qproperty(QString, safety_json, cxx_name = "safetyJson", READ, NOTIFY = changed)]
         /// GIF results: {query, loading, error, gifs: [{url, title, width, height, blurhash}]}
         #[qproperty(QString, gifs_json, cxx_name = "gifsJson", READ, NOTIFY = changed)]
         #[qproperty(bool, uploading, READ, NOTIFY = changed)]
@@ -161,6 +163,13 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "notSpam"]
         fn not_spam(self: Pin<&mut Actions>, pubkey_hex: &QString);
+        /// Take an author off the "not spam" list.
+        #[qinvokable]
+        fn unsafelist(self: Pin<&mut Actions>, pubkey_hex: &QString);
+        /// Load the Safety screen's lists into safetyJson.
+        #[qinvokable]
+        #[cxx_name = "refreshSafety"]
+        fn refresh_safety(self: Pin<&mut Actions>);
         /// Show a notice (used by the UI for warnings).
         #[qinvokable]
         fn notify(self: Pin<&mut Actions>, text: &QString);
@@ -230,6 +239,7 @@ pub struct ActionsRust {
     wallet_json: QString,
     attachments_json: QString,
     gifs_json: QString,
+    safety_json: QString,
     uploading: bool,
     blossom_json: QString,
     attachments: Vec<nm_core::Uploaded>,
@@ -780,7 +790,33 @@ impl qobject::Actions {
     pub fn not_spam(self: Pin<&mut Self>, pubkey_hex: &QString) {
         let Ok(pk) = nm_core::nostr_sdk::prelude::PublicKey::from_hex(&pubkey_hex.to_string()) else { return };
         let Some(core) = app::core() else { return };
-        app::spawn(async move { core.safelist(pk).await });
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            core.safelist(pk).await;
+            let _ = qt.queue(|this| this.refresh_safety());
+        });
+    }
+
+    pub fn unsafelist(self: Pin<&mut Self>, pubkey_hex: &QString) {
+        let Ok(pk) = nm_core::nostr_sdk::prelude::PublicKey::from_hex(&pubkey_hex.to_string()) else { return };
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            core.unsafelist(pk).await;
+            let _ = qt.queue(|this| this.refresh_safety());
+        });
+    }
+
+    pub fn refresh_safety(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let json = serde_json::to_string(&core.safety_report().await).unwrap_or_default();
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().safety_json = QString::from(&json);
+                this.changed();
+            });
+        });
     }
 
     pub fn notify(mut self: Pin<&mut Self>, text: &QString) {

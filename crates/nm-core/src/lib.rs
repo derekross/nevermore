@@ -248,6 +248,7 @@ impl Core {
             trust: RwLock::new(Default::default()),
             lists_loaded: RwLock::new(false),
         });
+        core.load_safelist().await;
         core.clone().spawn_notification_pump();
         Ok(core)
     }
