@@ -130,6 +130,7 @@ const ROLE_LINK: i32 = 0x0112;
 const ROLE_CONTEXT: i32 = 0x0113;
 /// The shown event's kind (e.g. 30023 opens the reader).
 const ROLE_KIND: i32 = 0x0114;
+const ROLE_CARD: i32 = 0x0115;
 
 pub struct TimelineRust {
     loading: bool,
@@ -528,11 +529,13 @@ impl qobject::Timeline {
                     |pk| self.names.get(pk).cloned(),
                     self.trusted.contains(&r.author),
                 )),
+                // Kinds with a card show it instead.
+                None if !r.card.is_empty() => s(""),
                 None => s(&crate::content::escape(&r.text).replace('\n', "<br>")),
             },
             ROLE_IMAGES => {
                 let mut list = cxx_qt_lib::QStringList::default();
-                for url in r.content.iter().flat_map(|c| c.images.iter()) {
+                for url in r.content.iter().flat_map(|c| c.images.iter()).chain(r.media.0.iter()) {
                     list.append(QString::from(url.as_str()));
                 }
                 QVariant::from(&list)
@@ -545,7 +548,7 @@ impl qobject::Timeline {
             }
             ROLE_VIDEOS => {
                 let mut list = cxx_qt_lib::QStringList::default();
-                for url in r.content.iter().flat_map(|c| c.videos.iter()) {
+                for url in r.content.iter().flat_map(|c| c.videos.iter()).chain(r.media.1.iter()) {
                     list.append(QString::from(url.as_str()));
                 }
                 QVariant::from(&list)
@@ -562,6 +565,7 @@ impl qobject::Timeline {
                 None => s(""),
             },
             ROLE_KIND => QVariant::from(&(r.kind as i32)),
+            ROLE_CARD => s(&r.card),
             ROLE_CONTEXT => match &r.context {
                 Some(c) => {
                     let v = match &c.found {
@@ -616,6 +620,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_LINK, QByteArray::from("link"));
         roles.insert(ROLE_CONTEXT, QByteArray::from("context"));
         roles.insert(ROLE_KIND, QByteArray::from("kind"));
+        roles.insert(ROLE_CARD, QByteArray::from("card"));
         roles.insert(ROLE_POW, QByteArray::from("pow"));
         roles.insert(ROLE_SHAPE, QByteArray::from("shape"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));

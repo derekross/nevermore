@@ -242,7 +242,8 @@ Window {
     // Links from note content. nostr: and hashtag: stay in the app.
     function openLink(link) {
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
-            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link === "bookmarks") detail.open(link)
+            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:")
+            || link === "bookmarks" || link === "messages") detail.open(link)
         else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
 

@@ -28,9 +28,9 @@ pub const TABS: &[(&str, &str, bool)] = &[
     ("about", "About", false),
 ];
 
-const CURATION: &[u16] = &[crate::feedspec::KIND_COLUMN, 39089, 30000, 9802, 36767];
+const CURATION: &[u16] = &[crate::feedspec::KIND_COLUMN, 39089, 30000, 9802, 36767, 30030];
 const LIVE: &[u16] = &[30311, 30312, 21, 22, 34235, 34236];
-const BUILDER: &[u16] = &[30617, 32267, 35128, 15128];
+const BUILDER: &[u16] = &[30617, 32267, 35128, 15128, 1621, 1617];
 const MARKET: &[u16] = &[30402, 31922, 31923, 1068];
 
 /// Apply your order and hidden tabs. About can't be hidden (it's where

@@ -17,6 +17,7 @@ pub mod feedspec;
 pub mod gifs;
 pub mod links;
 mod lists;
+pub mod polls;
 pub mod pow;
 mod prefs;
 pub mod profile_tabs;

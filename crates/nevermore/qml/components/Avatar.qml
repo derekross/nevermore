@@ -57,46 +57,50 @@ Item {
         }
     }
 
-    // The mask: the skin's shape, or the emoji's alpha.
-    Item {
-        id: mask
-        anchors.fill: parent
-        visible: false
-        layer.enabled: avatar.canMask
-        layer.smooth: true
-        Rectangle {
-            anchors.fill: parent
-            visible: !avatar.shaped
-            radius: Skin.avatarRound ? width / 2 : Math.max(2, Skin.radius / 6)
-            color: "white"
-        }
-        // Rebuilt whenever the shape changes: a shape arriving after the
-        // avatar was created (a profile loading) otherwise never reached the
-        // hidden mask layer, and the avatar showed nothing.
-        Repeater {
-            model: avatar.shaped ? [avatar.shape] : []
-            Text {
+    // The mask: the skin's shape, or the emoji's alpha. A hidden layer
+    // doesn't redraw when its content changes (a shape arriving late, or a
+    // reused list row switching to someone with another shape), so the
+    // whole mask is rebuilt for each shape.
+    property Item maskItem: null
+    Repeater {
+        model: [avatar.shaped ? avatar.shape : ""]
+        Item {
+            id: mask
             required property string modelData
-            anchors.fill: parent
-            text: modelData
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            fontSizeMode: Text.Fit
-            minimumPixelSize: 4
-            font.pixelSize: avatar.size * 1.1
-            // Color emoji are bitmap glyphs: the distance-field renderer
-            // (QtRendering) can't draw them, which left a faint, useless mask.
-            renderType: Text.NativeRendering
+            width: avatar.size
+            height: avatar.size
+            visible: false
+            layer.enabled: avatar.canMask
+            layer.smooth: true
+            Component.onCompleted: avatar.maskItem = mask
+            Rectangle {
+                anchors.fill: parent
+                visible: mask.modelData.length === 0
+                radius: Skin.avatarRound ? width / 2 : Math.max(2, Skin.radius / 6)
+                color: "white"
+            }
+            Text {
+                anchors.fill: parent
+                visible: mask.modelData.length > 0
+                text: mask.modelData
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                fontSizeMode: Text.Fit
+                minimumPixelSize: 4
+                font.pixelSize: avatar.size * 1.1
+                // Color emoji are bitmap glyphs: the distance-field renderer
+                // (QtRendering) can't draw them, which left a faint, useless mask.
+                renderType: Text.NativeRendering
             }
         }
     }
 
     MultiEffect {
         anchors.fill: parent
-        visible: avatar.canMask
+        visible: avatar.canMask && avatar.maskItem !== null
         source: content
         maskEnabled: true
-        maskSource: mask
+        maskSource: avatar.maskItem
         // A hard edge: with a low threshold and wide spread, fully
         // transparent mask areas let the square picture show through.
         maskThresholdMin: 0.5

@@ -35,6 +35,10 @@ pub struct Row {
     pub context: Option<Context>,
     /// Kind of the shown event (the original, for reposts).
     pub kind: u16,
+    /// A typed card for kinds beyond notes (`kinds::card`), as JSON.
+    pub card: String,
+    /// Media from imeta tags (pictures and video kinds): (images, videos).
+    pub media: (Vec<String>, Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +114,8 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             pow: 0,
             context: None,
             kind: repost.kind.as_u16(),
+            card: String::new(),
+            media: Default::default(),
         },
     };
     r.subject = original.map(|o| o.id).or_else(|| reposted_id(repost));
@@ -222,6 +228,13 @@ pub fn row(event: &Event) -> Row {
             (body, what.map(String::from).unwrap_or_default())
         }
     };
+    // Kinds with their own card show it instead of the plain text.
+    let card = crate::kinds::card(event).map(|c| c.to_string()).unwrap_or_default();
+    let media = if crate::kinds::media_kind(event.kind.as_u16()) {
+        crate::kinds::imeta_media(event)
+    } else {
+        Default::default()
+    };
     // A zap receipt is signed by the wallet service; the zapper is the `P` tag
     // or the request's author.
     let author = if event.kind == Kind::ZapReceipt {
@@ -253,6 +266,8 @@ pub fn row(event: &Event) -> Row {
         pow: nm_core::pow::pow_of(event),
         context: context_of(event),
         kind: event.kind.as_u16(),
+        card,
+        media,
     }
 }
 
@@ -312,6 +327,7 @@ mod tests {
         let r = row(&ev(&k, Kind::from(30617), "", tags));
         assert_eq!(r.action, "published a git repository");
         assert!(r.text.starts_with("nevermore-relay\nA tiny relay"), "{}", r.text);
+        assert!(r.card.contains("\"type\":\"repo\""), "{}", r.card);
     }
 
     #[test]

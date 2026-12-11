@@ -80,6 +80,7 @@ Item {
         spacing: 8
 
         RowLayout {
+            Layout.fillWidth: true
             spacing: 12
             Avatar {
                 size: 56

@@ -19,6 +19,8 @@ Item {
     /// The note a like, zap or reply is about (JSON, "" for none).
     property string context: ""
     property int kind: 1
+    /// Typed card for kinds beyond notes (JSON, "" for notes).
+    property string kindCard: ""
     /// Hidden in threads, where the conversation is already on screen.
     property bool showContext: true
     property string replyTo: ""
@@ -197,6 +199,17 @@ Item {
             lineHeight: 1.15
             onLinkActivated: (link) => card.linkActivated(link)
             HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        }
+        KindCard {
+            visible: card.kindCard.length > 0
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
+            eventId: card.eventId
+            author: card.pubkey
+            autoload: card.autoload
+            onScreen: card.onScreen
+            onOpen: (link) => card.linkActivated(link)
         }
         Repeater {
             model: JSON.parse(card.quotes)
