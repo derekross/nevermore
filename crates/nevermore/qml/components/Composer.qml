@@ -285,6 +285,9 @@ Popup {
 
     // Test hook: send `text` with `bits` of proof of work.
     function testSend(text, bits) { editor.text = text; pow = bits; send() }
+    // Test hook (--voice, ephemeral only): record for `ms`, then post.
+    function testVoice(ms) { voiceRecorder.active = true; voiceStop.interval = ms; voiceStop.start() }
+    Timer { id: voiceStop; onTriggered: if (voiceRecorder.item) voiceRecorder.item.finish() }
     function send() {
         if (!sendButton.enabled) return
         if (replyTo) Actions.reply(replyTo.id, editor.text, pow)

@@ -885,7 +885,16 @@ impl qobject::Actions {
                 let bytes = tokio::fs::read(&path)
                     .await
                     .map_err(|e| nm_core::CoreError::Publish(format!("couldn't read the recording: {e}")))?;
-                let result = core.post_voice(bytes, &name, secs, &[], parent.as_ref()).await;
+                // The waveform (and the real length) from the recording itself.
+                let ext = name.rsplit('.').next().unwrap_or("m4a").to_string();
+                let copy = bytes.clone();
+                let shape =
+                    tokio::task::spawn_blocking(move || nm_core::waveform::waveform(copy, &ext)).await.ok().flatten();
+                let (bars, secs) = match shape {
+                    Some((bars, s)) => (bars, (s.ceil() as u64).max(1)),
+                    None => (Vec::new(), secs),
+                };
+                let result = core.post_voice(bytes, &name, secs, &bars, parent.as_ref()).await;
                 // The recording isn't kept either way.
                 let _ = tokio::fs::remove_file(&path).await;
                 result
