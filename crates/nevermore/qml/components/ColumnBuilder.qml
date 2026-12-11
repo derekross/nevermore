@@ -16,8 +16,8 @@ Popup {
     readonly property bool editing: columnId.length > 0
     readonly property var preview: Decks.importJson.length > 0 ? JSON.parse(Decks.importJson) : null
 
-    function create() { columnId = ""; tab = 0; usePreset("notes"); importLink.text = ""; open() }
-    function edit(id) { columnId = id; tab = 0; error = ""; form = JSON.parse(Decks.formFor(id)); open() }
+    function create() { columnId = ""; tab = 0; usePreset("notes"); importLink.text = ""; explanation = ""; askField.text = ""; open() }
+    function edit(id) { columnId = id; tab = 0; error = ""; explanation = ""; askField.text = ""; form = JSON.parse(Decks.formFor(id)); open() }
     function startImport(link) { columnId = ""; tab = 1; importLink.text = link || ""; open(); if (link) Decks.previewImport(link) }
     onTabChanged: if (tab === 1) Decks.loadShared()
     readonly property var shared: Decks.sharedJson.length > 0 ? JSON.parse(Decks.sharedJson) : []
@@ -58,8 +58,18 @@ Popup {
         { key: "notifications", label: "Notifications" }
     ]
 
+    property string explanation: ""
+    /// Open the builder and ask the assistant for a column.
+    function describe(request) { create(); askField.text = request; ask() }
+    function ask() {
+        const q = askField.text.trim()
+        if (q.length === 0 || Decks.thinking) return
+        error = ""; explanation = ""
+        Decks.compile(q, editing ? JSON.stringify(form) : "")
+    }
     Connections {
         target: Decks
+        function onCompiled(formJson, why) { builder.form = JSON.parse(formJson); builder.explanation = why; builder.preset = "" }
         function onFormError(message) { builder.error = message }
         function onFormSaved() { builder.close() }
     }
@@ -141,6 +151,31 @@ Popup {
                 y: 16
                 spacing: 10
 
+                // Say it: the assistant fills in the form below; you review it.
+                RowLayout {
+                    visible: Decks.assistant.length > 0
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Field {
+                        id: askField
+                        Layout.fillWidth: true
+                        placeholderText: builder.editing ? "✦ Change it: “no memes”, “add Mara”, “only with pictures”…"
+                                                         : "✦ Describe it: “Rust devs talking about relays, no replies”"
+                        enabled: !Decks.thinking
+                        onAccepted: builder.ask()
+                    }
+                    Action {
+                        text: Decks.thinking ? "Thinking…" : (builder.editing ? "Change" : "Build")
+                        enabled: !Decks.thinking && askField.text.trim().length > 0
+                        onClicked: builder.ask()
+                    }
+                }
+                Label {
+                    visible: Decks.thinking || builder.explanation.length > 0
+                    text: Decks.thinking ? Decks.assistant + " is building the column. Nothing is saved or posted until you press Save."
+                                         : "✦ " + builder.explanation + " Check it below, then save."
+                    color: Decks.thinking ? Skin.textMuted : Skin.text
+                }
                 Label { visible: !builder.editing; text: "Start from" }
                 Flow {
                     visible: !builder.editing
@@ -333,7 +368,7 @@ Popup {
                 RowLayout {
                     spacing: 8
                     Label { Layout.fillWidth: false; text: "Strangers need a trust score of at least" }
-                    SpinBox {
+                    Stepper {
                         from: 0; to: 100
                         value: builder.form.min_rank || 0
                         onValueModified: builder.form.min_rank = value
@@ -345,7 +380,7 @@ Popup {
                 RowLayout {
                     spacing: 8
                     Label { Layout.fillWidth: false; text: "Proof of work of at least" }
-                    SpinBox {
+                    Stepper {
                         from: 0; to: 40
                         value: builder.form.min_pow || 0
                         onValueModified: builder.form.min_pow = value

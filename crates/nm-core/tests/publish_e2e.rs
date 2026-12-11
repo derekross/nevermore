@@ -35,7 +35,7 @@ async fn publish_note_reply_reaction_repost() {
 
     let note = core.post_note("hello from nevermore", PowChoice::Bits(10), MiningJob::new()).await.unwrap();
     assert!(note.accepted_by >= 1, "relay accepted the note");
-    let reply = core.reply(&friends_note.id, "nice", PowChoice::Off, MiningJob::new()).await.unwrap();
+    let reply = core.reply(&friends_note.id, "nice", PowChoice::Bits(12), MiningJob::new()).await.unwrap();
     let like = core.react(&friends_note.id, "+").await.unwrap();
     let repost = core.repost(&friends_note.id).await.unwrap();
 
@@ -52,6 +52,7 @@ async fn publish_note_reply_reaction_repost() {
     // Replies are always NIP-22 comments, also to kind 1 notes.
     let r = by_id(reply.event.id);
     assert_eq!(r.kind, Kind::Comment);
+    assert!(pow_of(&r) >= 12, "replies keep their proof of work: {}", pow_of(&r));
     let has = |tag: &[&str]| {
         r.tags.iter().any(|t| t.as_slice().iter().map(String::as_str).take(tag.len()).eq(tag.iter().copied()))
     };

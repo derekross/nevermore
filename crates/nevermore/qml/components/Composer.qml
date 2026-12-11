@@ -153,7 +153,7 @@ Popup {
                 onToggled: composer.pow = checked ? (Actions.powBits > 0 ? Actions.powBits : 16) : 0
                 Accessible.name: "Add proof of work to this post"
             }
-            SpinBox {
+            Stepper {
                 visible: composer.effectiveBits > 0
                 from: 1; to: 32
                 value: Math.max(1, composer.effectiveBits)
@@ -208,6 +208,8 @@ Popup {
         }
     }
 
+    // Test hook: send `text` with `bits` of proof of work.
+    function testSend(text, bits) { editor.text = text; pow = bits; send() }
     function send() {
         if (!sendButton.enabled) return
         if (replyTo) Actions.reply(replyTo.id, editor.text, pow)

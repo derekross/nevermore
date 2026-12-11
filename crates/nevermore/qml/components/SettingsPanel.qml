@@ -147,7 +147,7 @@ Popup {
                         checked: Actions.powBits > 0
                         onToggled: Actions.setPowBits(checked ? 16 : 0)
                     }
-                    SpinBox {
+                    Stepper {
                         visible: Actions.powBits > 0
                         from: 1; to: 32
                         value: Math.max(1, Actions.powBits)
@@ -162,7 +162,7 @@ Popup {
                 RowLayout {
                     spacing: 8
                     Text { text: "Show ⛏ on notes with at least"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                    SpinBox {
+                    Stepper {
                         from: 1; to: 64
                         value: Math.max(1, Actions.powBadgeMin)
                         onValueModified: Actions.setPowBadgeMin(value)
@@ -218,7 +218,7 @@ Popup {
                         onToggled: Actions.setSpamFilter(checked, Actions.spamThreshold)
                     }
                     Text { visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                    SpinBox {
+                    Stepper {
                         visible: Actions.spamFilter
                         from: 50; to: 99
                         value: Actions.spamThreshold > 0 ? Actions.spamThreshold : 90
@@ -384,13 +384,13 @@ Popup {
                         Text { required property var modelData; required property int index; Layout.row: 0; Layout.column: index; text: modelData.label
                             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
-                    SpinBox { id: zapMax; Layout.row: 1; Layout.column: 0; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                    Stepper { id: zapMax; Layout.row: 1; Layout.column: 0; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
                         value: page.wallet.max || 10000; Accessible.name: "Most sats per zap"
                         onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
-                    SpinBox { id: zapDaily; Layout.row: 1; Layout.column: 1; from: 1; to: 10000000; stepSize: 1000; editable: true; implicitHeight: 28
+                    Stepper { id: zapDaily; Layout.row: 1; Layout.column: 1; from: 1; to: 10000000; stepSize: 1000; editable: true; implicitHeight: 28
                         value: page.wallet.daily || 50000; Accessible.name: "Most sats per day"
                         onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
-                    SpinBox { id: zapConfirm; Layout.row: 1; Layout.column: 2; from: 0; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                    Stepper { id: zapConfirm; Layout.row: 1; Layout.column: 2; from: 0; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
                         value: page.wallet.confirmAbove || 1000; Accessible.name: "Ask before zapping more than this many sats"
                         onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
                 }

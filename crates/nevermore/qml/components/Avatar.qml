@@ -75,7 +75,9 @@ Item {
             fontSizeMode: Text.Fit
             minimumPixelSize: 4
             font.pixelSize: avatar.size * 1.1
-            renderType: Text.QtRendering
+            // Color emoji are bitmap glyphs: the distance-field renderer
+            // (QtRendering) can't draw them, which left a faint, useless mask.
+            renderType: Text.NativeRendering
         }
     }
 
@@ -85,7 +87,9 @@ Item {
         source: content
         maskEnabled: true
         maskSource: mask
-        maskThresholdMin: 0.1
-        maskSpreadAtMin: 0.2
+        // A hard edge: with a low threshold and wide spread, fully
+        // transparent mask areas let the square picture show through.
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 0.1
     }
 }

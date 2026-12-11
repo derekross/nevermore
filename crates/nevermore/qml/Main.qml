@@ -26,8 +26,10 @@ Window {
             if (Session.state === "signedIn") root.lastNpub = Session.npub
             if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
+            if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
             if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
+            if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
             if (Session.state === "signedIn" && /^((profile|thread|search):|bookmarks$)/.test(root.arg("open"))) detail.open(root.arg("open"))
@@ -243,10 +245,10 @@ Window {
 
     CommandPalette {
         id: palette
-        onOpenLink: (link) => root.openLink(link.startsWith("nostr:") ? link : "nostr:" + link)
-        onSearch: (q) => detail.open("search:" + q)
+        openLinkWith: (link) => root.openLink(link.startsWith("nostr:") ? link : "nostr:" + link)
+        searchWith: (q) => detail.open("search:" + q)
         // The assistant arrives with the feed compiler; until then, search.
-        onAsk: (q) => root.askAssistant(q)
+        askWith: (q) => root.askAssistant(q)
         commands: {
             const cur = deckModel.count > 0 ? deckModel.get(Math.min(root.activeColumn, deckModel.count - 1)) : null
             const list = [
@@ -273,7 +275,8 @@ Window {
             return list
         }
     }
-    function askAssistant(q) { detail.open("search:" + q); Actions.notify("The assistant arrives with the feed builder; searched instead.") }
+    // Free text in the palette: build a column from it (when an assistant is set up).
+    function askAssistant(q) { if (Decks.assistant.length > 0) columnBuilder.describe(q); else detail.open("search:" + q) }
     SearchBox { id: searchBox; onOpenSpec: (spec) => detail.open(spec) }
     ReportDialog { id: reportDialog }
     ZapDialog { id: zapDialog }
@@ -286,6 +289,14 @@ Window {
     Composer { id: composer }
     ColumnBuilder { id: columnBuilder }
     PromptDialog { id: prompt }
+    // Test hook (--open=reply): reply to the first note once the feed has loaded.
+    Timer { id: replyTimer; interval: 4000; onTriggered: {
+        const n = root.selectedNote(); if (!n) return
+        composer.replyToNote(n)
+        if (root.arg("pow").length > 0) composer.testSend("test reply with proof of work", parseInt(root.arg("pow")))
+    } }
+    Connections { target: Actions; enabled: root.arg("pow").length > 0
+        function onChanged() { console.warn("TEST notice:", Actions.notice, "progress:", Actions.progress, "busy:", Actions.busy) } }
     Menu {
         id: deckMenu
         Repeater {

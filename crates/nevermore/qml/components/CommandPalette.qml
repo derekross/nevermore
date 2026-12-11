@@ -10,9 +10,9 @@ Popup {
     /// [{label, key, run}] from the window.
     property var commands: []
     /// Called with free text that isn't a command: (text) => ...
-    property var onAsk: null
-    property var onSearch: null
-    property var onOpenLink: null
+    property var askWith: null
+    property var searchWith: null
+    property var openLinkWith: null
     property int selected: 0
 
     readonly property string query: input.text.trim()
@@ -27,11 +27,11 @@ Popup {
             found.sort((a, b) => (b.label.toLowerCase().startsWith(q) ? 1 : 0) - (a.label.toLowerCase().startsWith(q) ? 1 : 0))
         }
         found = found.slice(0, 9)
-        if (isLink) found = [{ label: "Open " + query.slice(0, 24) + "…", key: "", run: () => palette.onOpenLink && palette.onOpenLink(query) }].concat(found)
+        if (isLink) found = [{ label: "Open " + query.slice(0, 24) + "…", key: "", run: () => palette.openLinkWith && palette.openLinkWith(query) }].concat(found)
         else if (q.length > 0) {
             found = found.concat([
-                { label: "Search for “" + query + "”", key: "/", run: () => palette.onSearch && palette.onSearch(query) },
-                { label: "Ask the assistant: “" + query + "”", key: "", run: () => palette.onAsk && palette.onAsk(query) }
+                { label: "Search for “" + query + "”", key: "/", run: () => palette.searchWith && palette.searchWith(query) },
+                { label: (Decks.assistant.length > 0 ? "✦ Build a column: “" : "Search for “") + query + "”", key: "", run: () => palette.askWith && palette.askWith(query) }
             ])
         }
         return found

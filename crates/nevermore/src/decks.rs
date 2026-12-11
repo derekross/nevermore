@@ -18,6 +18,10 @@ pub mod qobject {
         /// True once this account's decks have been read.
         #[qproperty(bool, loaded, READ, NOTIFY = changed)]
         #[qproperty(bool, busy, READ, NOTIFY = busy_changed)]
+        /// The assistant is building a column.
+        #[qproperty(bool, thinking, READ, NOTIFY = busy_changed)]
+        /// Which assistant builds columns ("" if none is set up).
+        #[qproperty(QString, assistant, READ, NOTIFY = busy_changed)]
         /// The last import preview: {ok, error, title, description, author,
         /// sources: [summary], relays, form}
         #[qproperty(QString, import_json, cxx_name = "importJson", READ, NOTIFY = busy_changed)]
@@ -37,6 +41,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "formError"]
         fn form_error(self: Pin<&mut Decks>, message: QString);
+        /// The assistant built a column form: (form JSON, explanation).
+        #[qsignal]
+        fn compiled(self: Pin<&mut Decks>, form_json: QString, explanation: QString);
         /// A column was saved (builder can close).
         #[qsignal]
         #[cxx_name = "formSaved"]
@@ -89,6 +96,10 @@ pub mod qobject {
         #[cxx_name = "previewImport"]
         fn preview_import(self: Pin<&mut Decks>, link: &QString);
         /// Add the previewed column to the active deck.
+        /// Ask the assistant for a column ("" current = new; else refine it).
+        /// Answers with `compiled` or `formError`; `thinking` while it works.
+        #[qinvokable]
+        fn compile(self: Pin<&mut Decks>, request: &QString, current_json: &QString);
         /// Load columns shared by people you follow into sharedJson.
         #[qinvokable]
         #[cxx_name = "loadShared"]
@@ -124,6 +135,8 @@ pub struct DecksRust {
     busy: bool,
     import_json: QString,
     shared_json: QString,
+    thinking: bool,
+    assistant: QString,
     state: Option<Decks>,
     imported: Option<Imported>,
 }
@@ -415,6 +428,29 @@ impl qobject::Decks {
         });
     }
 
+    pub fn compile(mut self: Pin<&mut Self>, request: &QString, current_json: &QString) {
+        let Some(core) = app::core() else { return };
+        let request = request.to_string();
+        let current: Option<ColumnForm> = serde_json::from_str(&current_json.to_string()).ok();
+        self.as_mut().rust_mut().thinking = true;
+        self.as_mut().busy_changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.compile_column(&request, current).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().thinking = false;
+                this.as_mut().busy_changed();
+                match result {
+                    Ok(c) => {
+                        let form = serde_json::to_string(&c.form).unwrap_or_default();
+                        this.compiled(QString::from(&form), QString::from(&c.explanation));
+                    }
+                    Err(e) => this.form_error(QString::from(&e.to_string())),
+                }
+            });
+        });
+    }
+
     pub fn load_shared(self: Pin<&mut Self>) {
         let Some(core) = app::core() else { return };
         let qt = self.qt_thread();
@@ -456,6 +492,12 @@ impl cxx_qt::Initialize for qobject::Decks {
         let Some(core) = app::core() else { return };
         let qt = self.qt_thread();
         app::spawn(async move {
+            let prefs = core.prefs().await;
+            let name = nm_core::ai::Backend::choose(&prefs.ai_backend, &prefs.ai_model).map(|b| b.name()).unwrap_or("");
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().assistant = QString::from(name);
+                this.busy_changed();
+            });
             let mut events = core.subscribe();
             loop {
                 match events.recv().await {
