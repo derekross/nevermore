@@ -36,6 +36,8 @@ pub mod qobject {
         #[qproperty(QString, website, READ, NOTIFY = changed)]
         #[qproperty(bool, followed, READ, NOTIFY = changed)]
         #[qproperty(bool, is_me, cxx_name = "isMe", READ, NOTIFY = changed)]
+        /// Editable fields as JSON (your own profile), for the editor.
+        #[qproperty(QString, fields_json, cxx_name = "fieldsJson", READ, NOTIFY = changed)]
         /// You muted this person.
         #[qproperty(bool, muted, READ, NOTIFY = changed)]
         #[qproperty(bool, busy, READ, NOTIFY = changed)]
@@ -60,6 +62,10 @@ pub mod qobject {
         /// Load a profile by hex pubkey and keep it up to date.
         #[qinvokable]
         fn load(self: Pin<&mut Profile>, pubkey_hex: &QString);
+
+        /// Save edits to your own profile: JSON object of fields.
+        #[qinvokable]
+        fn save(self: Pin<&mut Profile>, fields_json: &QString);
 
         #[qinvokable]
         #[cxx_name = "toggleFollow"]
@@ -91,6 +97,9 @@ pub struct NavRust;
 impl qobject::Nav {
     pub fn resolve(&self, link: &QString) -> QString {
         let link = link.to_string();
+        if link.starts_with("search:") {
+            return QString::from(link.as_str());
+        }
         if let Some(tag) = link.strip_prefix("hashtag:") {
             return QString::from(format!("hashtag:{}", tag.to_lowercase()).as_str());
         }
@@ -129,6 +138,7 @@ pub struct ProfileRust {
     followed: bool,
     is_me: bool,
     muted: bool,
+    fields_json: QString,
     busy: bool,
     attest: QString,
     attest_count: i32,
@@ -150,6 +160,12 @@ impl qobject::Profile {
         {
             let mut r = self.as_mut().rust_mut();
             if let Some(p) = profile {
+                let raw: serde_json::Value = serde_json::from_str(&p.content).unwrap_or_default();
+                let fields: serde_json::Map<String, serde_json::Value> = nm_core::PROFILE_FIELDS
+                    .iter()
+                    .map(|k| (k.to_string(), raw.get(*k).cloned().unwrap_or(serde_json::Value::String(String::new()))))
+                    .collect();
+                r.fields_json = QString::from(serde_json::Value::Object(fields).to_string().as_str());
                 let meta = Metadata::from_json(&p.content).unwrap_or_default();
                 let name = nm_core::display_name(&p).unwrap_or_default();
                 r.name = QString::from(name.as_str());
@@ -277,6 +293,28 @@ impl qobject::Profile {
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().busy = false;
                 this.apply_attestation(view);
+            });
+        });
+    }
+
+    pub fn save(mut self: Pin<&mut Self>, fields_json: &QString) {
+        let Ok(serde_json::Value::Object(edits)) = serde_json::from_str::<serde_json::Value>(&fields_json.to_string()) else {
+            return;
+        };
+        let Some(core) = app::core() else { return };
+        self.as_mut().rust_mut().busy = true;
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.update_profile(edits).await;
+            let saved = result.as_ref().ok().map(|p| p.event.clone());
+            if let Err(e) = &result {
+                tracing::warn!("profile save failed: {e}");
+            }
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().busy = false;
+                let is_me = this.is_me;
+                this.apply(saved, None, is_me);
             });
         });
     }

@@ -28,6 +28,8 @@ pub enum FeedKind {
     Thread(EventId),
     /// Notes with a hashtag.
     Hashtag(String),
+    /// Full-text search: the local store first, then NIP-50 search relays.
+    Search(String),
 }
 
 impl FeedKind {
@@ -44,6 +46,7 @@ impl FeedKind {
                     "profile" => PublicKey::from_hex(arg).ok().map(Self::Profile),
                     "thread" => EventId::from_hex(arg).ok().map(Self::Thread),
                     "hashtag" if !arg.is_empty() => Some(Self::Hashtag(arg.to_lowercase())),
+                    "search" if !arg.trim().is_empty() => Some(Self::Search(arg.trim().to_string())),
                     _ => None,
                 }
             }
@@ -56,7 +59,7 @@ impl FeedKind {
             // Your follows, or a profile you chose to open: show everything.
             FeedKind::Following | FeedKind::Conversations | FeedKind::Articles | FeedKind::Profile(_) => 0,
             // Strangers replying, mentioning or tagging: collapse below 5/100.
-            FeedKind::Notifications | FeedKind::Thread(_) | FeedKind::Hashtag(_) => 5,
+            FeedKind::Notifications | FeedKind::Thread(_) | FeedKind::Hashtag(_) | FeedKind::Search(_) => 5,
         };
         nm_trust::verdict::Policy { min_rank }
     }
@@ -72,6 +75,7 @@ impl FeedKind {
         match self {
             FeedKind::Following | FeedKind::Conversations => Some(Duration::from_secs(2 * DAY)),
             FeedKind::Notifications | FeedKind::Hashtag(_) => Some(Duration::from_secs(7 * DAY)),
+            FeedKind::Search(_) => None,
             FeedKind::Articles => Some(Duration::from_secs(30 * DAY)),
             // A profile or thread wants everything relays have (limit applies).
             FeedKind::Profile(_) | FeedKind::Thread(_) => None,
@@ -295,6 +299,9 @@ impl Core {
                 ]
             }
             FeedKind::Hashtag(tag) => vec![Filter::new().hashtag(tag).kinds([Kind::TextNote, Kind::Comment])],
+            FeedKind::Search(text) => {
+                vec![Filter::new().search(text).kinds([Kind::TextNote, Kind::Comment, Kind::LongFormTextNote])]
+            }
         };
 
         let replies = match kind {
@@ -315,9 +322,20 @@ impl Core {
             })
             .collect();
         let (core, slot) = (self.clone(), feed.subscription.clone());
+        let is_search = matches!(kind, FeedKind::Search(_));
         tokio::spawn(async move {
             let started = std::time::Instant::now();
-            match core.client.subscribe(ReqTarget::auto(live)).await {
+            let target = if is_search {
+                let relays = core.search_relays().await;
+                for r in &relays {
+                    let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+                    let _ = core.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
+                }
+                ReqTarget::manual(relays.into_iter().map(|r| (r, live.clone())))
+            } else {
+                ReqTarget::auto(live)
+            };
+            match core.client.subscribe(target).await {
                 Ok(output) => {
                     tracing::debug!("{kind:?} subscribed in {:?}", started.elapsed());
                     *slot.lock().unwrap() = Some(output.id().clone());
@@ -359,6 +377,53 @@ impl Core {
         out.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
         out.truncate(limit);
         out
+    }
+
+    /// NIP-50 search relays: your kind 10007 list, or sensible defaults.
+    pub async fn search_relays(&self) -> Vec<RelayUrl> {
+        if let Some(me) = self.account().await
+            && let Ok(lists) = self.store.query(Filter::new().author(me).kind(Kind::SearchRelays).limit(1)).await
+            && let Some(list) = lists.into_iter().next()
+        {
+            let mine: Vec<RelayUrl> = list
+                .tags
+                .iter()
+                .filter(|t| t.kind() == "relay")
+                .filter_map(|t| t.content())
+                .filter_map(|u| RelayUrl::parse(u).ok())
+                .collect();
+            if !mine.is_empty() {
+                return mine;
+            }
+        }
+        crate::DEFAULT_SEARCH_RELAYS.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect()
+    }
+
+    /// People whose profile matches `text`: local first, then search relays.
+    pub async fn search_people(self: &Arc<Self>, text: &str, limit: usize) -> Vec<Event> {
+        let local = Filter::new().search(text).kind(Kind::Metadata).limit(limit);
+        let mut found: Vec<Event> = self.store.query(local.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
+        if found.len() < limit {
+            let relays = self.search_relays().await;
+            let target = ReqTarget::manual(relays.into_iter().map(|r| (r, vec![local.clone()])));
+            if let Ok(events) = self.client.fetch_events(target).timeout(Duration::from_secs(4)).await {
+                let events: Vec<Event> = events.into_iter().collect();
+                self.announce(events.clone());
+                for e in events {
+                    if !found.iter().any(|f| f.pubkey == e.pubkey) {
+                        found.push(e);
+                    }
+                }
+            }
+        }
+        // People in your network first.
+        let mut scored: Vec<(u8, Event)> = Vec::new();
+        for e in found {
+            let rank = self.score(&e.pubkey).await.rank;
+            scored.push((rank, e));
+        }
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.into_iter().map(|(_, e)| e).take(limit).collect()
     }
 
     /// Newest profile (kind 0) for each pubkey that's in the store.

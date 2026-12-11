@@ -255,3 +255,73 @@ mod follow_tests {
         assert_eq!(edit_contact_tags(&list, &a, true).iter().filter(|t| t.kind() == "p").count(), 2);
     }
 }
+
+/// Profile fields Nevermore edits. Everything else in the profile JSON is kept.
+pub const PROFILE_FIELDS: &[&str] =
+    &["name", "display_name", "about", "picture", "banner", "website", "nip05", "lud16"];
+
+/// Merge edited fields into the current profile JSON, keeping unknown fields.
+/// Empty values remove the field.
+pub(crate) fn merge_profile(current: &str, edits: &serde_json::Map<String, serde_json::Value>) -> String {
+    let mut obj: serde_json::Map<String, serde_json::Value> = serde_json::from_str(current).unwrap_or_default();
+    for key in PROFILE_FIELDS {
+        if let Some(v) = edits.get(*key) {
+            match v.as_str().map(str::trim) {
+                Some("") | None => {
+                    obj.remove(*key);
+                }
+                Some(text) => {
+                    obj.insert((*key).to_string(), serde_json::Value::String(text.to_string()));
+                }
+            }
+        }
+    }
+    serde_json::Value::Object(obj).to_string()
+}
+
+impl Core {
+    /// Edit your profile (kind 0). Only the fields in `edits` change; fields
+    /// Nevermore doesn't know (other clients' extras, Ditto's shape…) stay.
+    pub async fn update_profile(
+        self: &Arc<Self>,
+        edits: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Published, CoreError> {
+        use nm_store::nostr_database::NostrDatabase;
+        let me = self.account().await.ok_or(CoreError::SignedOut)?;
+        if !*self.lists_loaded.read().await {
+            return Err(CoreError::Publish(
+                "your profile hasn't loaded from your relays yet, so saving now could lose fields. Try again in a moment.".into(),
+            ));
+        }
+        let current = self
+            .store
+            .query(Filter::new().author(me).kind(Kind::Metadata).limit(1))
+            .await
+            .ok()
+            .and_then(|s| s.into_iter().next());
+        let content = merge_profile(current.as_ref().map(|e| e.content.as_str()).unwrap_or("{}"), &edits);
+        // Keep any tags the old profile had (e.g. NIP-39 identities).
+        let tags: Vec<Tag> = current.map(|e| e.tags.iter().cloned().collect()).unwrap_or_default();
+        self.publish(EventBuilder::new(Kind::Metadata, content).tags(tags), PowChoice::Off, MiningJob::new()).await
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn merging_keeps_unknown_fields_and_clears_empty_ones() {
+        let current = r#"{"name":"derek","about":"old","shape":"🌙","lud16":"x@y.z"}"#;
+        let mut edits = serde_json::Map::new();
+        edits.insert("about".into(), "new about".into());
+        edits.insert("lud16".into(), "".into());
+        edits.insert("evil".into(), "ignored".into());
+        let merged: serde_json::Value = serde_json::from_str(&merge_profile(current, &edits)).unwrap();
+        assert_eq!(merged["about"], "new about");
+        assert_eq!(merged["shape"], "🌙", "Ditto's shape survives");
+        assert_eq!(merged["name"], "derek");
+        assert!(merged.get("lud16").is_none(), "emptied field removed");
+        assert!(merged.get("evil").is_none(), "only known fields are edited");
+    }
+}

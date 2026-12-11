@@ -30,7 +30,7 @@ pub use lists::{MuteItem, Mutes, ReportKind};
 pub use nm_trust;
 pub use nostr_sdk;
 pub use prefs::Prefs;
-pub use publish::{PowChoice, Published};
+pub use publish::{PROFILE_FIELDS, PowChoice, Published};
 pub use settings::{AccountInfo, RelayInfo};
 
 /// Relays used before we know anything about the user, and to find people's
@@ -38,6 +38,8 @@ pub use settings::{AccountInfo, RelayInfo};
 pub const DEFAULT_RELAYS: &[&str] =
     &["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub"];
 pub const DISCOVERY_RELAYS: &[&str] = &["wss://purplepag.es", "wss://user.kindpag.es"];
+/// NIP-50 search relays used when you haven't chosen any (kind 10007).
+pub const DEFAULT_SEARCH_RELAYS: &[&str] = &["wss://relay.nostr.band", "wss://search.nos.today"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {

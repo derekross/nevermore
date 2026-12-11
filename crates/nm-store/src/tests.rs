@@ -172,3 +172,37 @@ async fn audit_log_records_newest_first() {
     assert_eq!(log.len(), 2);
     assert_eq!(log[0].outcome, "declined");
 }
+
+#[tokio::test]
+async fn full_text_search_over_notes_articles_and_profiles() {
+    let s = store();
+    let k = Keys::generate();
+    let fun = note(&k, 1, "Running a relay for one is surprisingly fun", T, vec![]);
+    let article = note_with(&k, 30023, "body text", T + 1, vec![Tag::identifier("a"), Tag::parse(["title", "Outbox routing explained"]).unwrap()]);
+    let profile = note(&k, 0, r#"{"name":"mara","display_name":"Mara Quill","about":"relay operator"}"#, T, vec![]);
+    let other = note(&k, 7, "relay", T, vec![]); // reactions aren't indexed
+    for e in [&fun, &article, &profile, &other] {
+        s.save_event(e).await.unwrap();
+    }
+    let by = |q: &str| {
+        let s = s.clone();
+        let q = q.to_string();
+        async move { s.query(Filter::new().search(q)).await.unwrap() }
+    };
+    assert_eq!(by("relay fun").await.len(), 1);
+    assert_eq!(by("outbox").await.iter().next().unwrap().id, article.id, "titles are searched");
+    assert_eq!(by("mara quill").await.iter().next().unwrap().kind, Kind::Metadata, "profiles are searched");
+    assert_eq!(by("RUNN").await.len(), 1, "prefix and case-insensitive");
+    assert!(by("relay").await.iter().all(|e| e.kind != Kind::Reaction));
+    // Deleted events leave the index.
+    let del = note(&k, 5, "", T + 9, vec![Tag::event(fun.id)]);
+    s.save_event(&del).await.unwrap();
+    assert!(by("surprisingly").await.is_empty());
+    // Quotes and operators in user input are harmless.
+    assert!(by("\"; DROP TABLE events; --").await.is_empty());
+}
+
+fn note_with(keys: &Keys, kind: u16, content: &str, at: u64, tags: Vec<Tag>) -> Event {
+    note(keys, kind, content, at, tags)
+}
+

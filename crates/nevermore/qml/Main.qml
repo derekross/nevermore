@@ -25,7 +25,7 @@ Window {
             if (Session.state === "signedIn") root.lastNpub = Session.npub
             if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
-            if (Session.state === "signedIn" && /^(profile|thread):/.test(root.arg("open"))) detail.open(root.arg("open"))
+            if (Session.state === "signedIn" && /^(profile|thread|search):/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
     readonly property var columns: [
@@ -79,19 +79,22 @@ Window {
                     if (target === "compose") composer.compose()
                     else if (target === "assistant") palette.open()
                     else if (target === "settings") settingsPanel.open()
+                    else if (target === "profile") detail.open("nostr:" + Session.npub)
+                    else if (target === "search") searchBox.open()
                 }
             }
 
             ListView {
                 id: deck
-                property string account: Session.npub
-                onAccountChanged: { model = []; model = root.columns }
+                // Built once signed in; rebuilt (fresh timelines) when you switch accounts.
+                property string account: Session.state === "signedIn" ? Session.npub : ""
+                onAccountChanged: { model = []; if (account.length > 0) model = root.columns }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 orientation: ListView.Horizontal
                 spacing: Skin.gap
                 clip: true
-                model: root.columns
+                model: []
                 boundsBehavior: Flickable.StopAtBounds
                 currentIndex: root.activeColumn
                 highlightFollowsCurrentItem: true
@@ -129,7 +132,7 @@ Window {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
-                text: "j/k move    h/l column    n new    r reply    f like    b repost    ctrl+k assistant    ctrl+, settings"
+                text: "j/k move    h/l column    n new    / search    r reply    f like    b repost    ctrl+k assistant    ctrl+, settings"
                 color: Skin.textMuted
                 font.family: Skin.monoFont
                 font.pixelSize: 11
@@ -140,11 +143,12 @@ Window {
     // Links from note content. nostr: and hashtag: stay in the app.
     function openLink(link) {
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
-            || link.startsWith("profile:") || link.startsWith("thread:")) detail.open(link)
+            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("search:")) detail.open(link)
         else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
 
     CommandPalette { id: palette }
+    SearchBox { id: searchBox; onOpenSpec: (spec) => detail.open(spec) }
     ReportDialog { id: reportDialog }
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
@@ -183,9 +187,10 @@ Window {
     Shortcut { sequence: "j"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
     Shortcut { sequence: "k"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
     // Note actions on the selected note.
-    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible
+    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !searchBox.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
+    Shortcut { sequence: "/"; enabled: root.keysLive; onActivated: searchBox.open() }
     Shortcut { sequence: "r"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) composer.replyToNote(n) } }
     Shortcut { sequence: "f"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.like(n.id) } }
     Shortcut { sequence: "b"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.repost(n.id) } }

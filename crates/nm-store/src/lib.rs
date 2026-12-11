@@ -294,6 +294,9 @@ fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, Databas
         params![id, author, kind, created, d_tag, expires, event.as_json()],
     )
     .map_err(storage)?;
+    if let Some(text) = search_text(event) {
+        tx.execute("INSERT INTO events_fts (id, text) VALUES (?1, ?2)", params![id, text]).map_err(storage)?;
+    }
     {
         let mut stmt =
             tx.prepare_cached("INSERT INTO tags (event_id, name, value) VALUES (?1, ?2, ?3)").map_err(storage)?;
@@ -307,6 +310,45 @@ fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, Databas
     Ok(SaveEventStatus::Success)
 }
 
+/// Kinds whose text goes into the search index.
+const SEARCHABLE: &[u16] = &[1, 1111, 30023, 20, 21, 22, 34235, 34236, 30402, 9802, 1068, 30311, 31922, 31923];
+
+/// The text to index for an event (titles and summaries included), if any.
+fn search_text(event: &Event) -> Option<String> {
+    let k = event.kind.as_u16();
+    if k == 0 {
+        let v: serde_json::Value = serde_json::from_str(&event.content).ok()?;
+        let parts: Vec<&str> = ["display_name", "name", "nip05", "about"].iter().filter_map(|f| v.get(*f)?.as_str()).collect();
+        return Some(parts.join(" "));
+    }
+    if !SEARCHABLE.contains(&k) {
+        return None;
+    }
+    let mut text = String::new();
+    for tag in event.tags.iter() {
+        if matches!(tag.kind(), "title" | "summary" | "subject" | "alt" | "t")
+            && let Some(v) = tag.content()
+        {
+            text.push_str(v);
+            text.push(' ');
+        }
+    }
+    text.push_str(&event.content);
+    Some(text)
+}
+
+/// Make a user's query safe for FTS5: each word quoted, matched as a prefix.
+pub fn fts_query(input: &str) -> Option<String> {
+    let words: Vec<String> = input
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .take(12)
+        .map(|w| format!("\"{}\"*", w.replace('"', "")))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 fn decode(json: String) -> Result<Event, DatabaseError> {
     Event::from_json(json).map_err(DatabaseError::storage)
 }
@@ -317,7 +359,7 @@ impl NostrDatabase for Store {
     }
 
     fn features(&self) -> Features {
-        Features { persistent: true, event_expiration: true, full_text_search: false, request_to_vanish: false }
+        Features { persistent: true, event_expiration: true, full_text_search: true, request_to_vanish: false }
     }
 
     fn save_event<'a>(&'a self, event: &'a Event) -> BoxedFuture<'a, Result<SaveEventStatus, DatabaseError>> {

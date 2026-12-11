@@ -11,6 +11,7 @@ Item {
     implicitHeight: body.implicitHeight + 28
 
     Profile { id: profile; Component.onCompleted: load(header.pubkey) }
+    ProfileEditor { id: profileEditor; profile: profile }
     VouchDialog { id: vouchDialog; profile: profile; personName: profile.attest === "migrated" ? profile.attestOtherName : profile.name }
 
     ColumnLayout {
@@ -81,6 +82,16 @@ Item {
                     MenuSeparator {}
                     MenuItem { text: "Copy npub"; onTriggered: header.Window.window.copyText(Nav.link("npub", profile.pubkey)) }
                 }
+            }
+            Button {
+                id: editButton
+                visible: profile.isMe
+                text: "Edit profile"
+                onClicked: profileEditor.edit()
+                contentItem: Text { text: editButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { implicitWidth: 110; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
+                    border.width: editButton.visualFocus ? 2 : 1; border.color: editButton.visualFocus ? Skin.link : Skin.line }
             }
             Button {
                 id: followButton

@@ -23,6 +23,8 @@ pub mod qobject {
         #[qproperty(i32, pow_bits, cxx_name = "powBits", READ, NOTIFY = prefs_changed)]
         /// Measured hashes per second on this machine (0 until measured).
         #[qproperty(f64, hash_rate, cxx_name = "hashRate", READ, NOTIFY = prefs_changed)]
+        /// People matching the last searchPeople(): [{pubkey, name, nip05}].
+        #[qproperty(QString, people_json, cxx_name = "peopleJson", READ, NOTIFY = prefs_changed)]
         /// Your mutes as JSON: [{kind, value, label, private}] (refreshMutes()).
         #[qproperty(QString, mutes_json, cxx_name = "mutesJson", READ, NOTIFY = prefs_changed)]
         type Actions = super::ActionsRust;
@@ -55,6 +57,9 @@ pub mod qobject {
         fn mute(self: Pin<&mut Actions>, kind: &QString, value: &QString, secret: bool);
         #[qinvokable]
         fn unmute(self: Pin<&mut Actions>, kind: &QString, value: &QString);
+        #[qinvokable]
+        #[cxx_name = "searchPeople"]
+        fn search_people(self: Pin<&mut Actions>, text: &QString);
         #[qinvokable]
         #[cxx_name = "refreshMutes"]
         fn refresh_mutes(self: Pin<&mut Actions>);
@@ -113,6 +118,7 @@ pub struct ActionsRust {
     pow_bits: i32,
     hash_rate: f64,
     mutes_json: QString,
+    people_json: QString,
     job: Option<MiningJob>,
 }
 
@@ -262,6 +268,31 @@ impl qobject::Actions {
         };
         let verb = if mute { "Muted" } else { "Unmuted" };
         self.as_mut().run(verb, false, move |core, _| async move { core.set_muted(item, mute, private).await });
+    }
+
+    pub fn search_people(self: Pin<&mut Self>, text: &QString) {
+        let text = text.to_string();
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let found = if text.trim().len() < 2 { Vec::new() } else { core.search_people(&text, 8).await };
+            let list: Vec<serde_json::Value> = found
+                .iter()
+                .map(|e| {
+                    let meta = nm_core::nostr_sdk::prelude::Metadata::from_json(&e.content).unwrap_or_default();
+                    serde_json::json!({
+                        "pubkey": e.pubkey.to_hex(),
+                        "name": nm_core::display_name(e).unwrap_or_else(|| crate::rows::short_npub(&e.pubkey)),
+                        "nip05": meta.nip05.unwrap_or_default(),
+                    })
+                })
+                .collect();
+            let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().people_json = QString::from(json.as_str());
+                this.prefs_changed();
+            });
+        });
     }
 
     pub fn refresh_mutes(self: Pin<&mut Self>) {

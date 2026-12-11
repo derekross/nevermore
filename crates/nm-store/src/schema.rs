@@ -49,6 +49,25 @@ const MIGRATIONS: &[&str] = &[
          summary   TEXT NOT NULL
      );
      CREATE INDEX audit_log_at ON audit_log (at DESC);",
+    // 3: full-text search over content kinds and profiles. Rows follow the
+    // events table (a trigger removes them when an event goes).
+    "CREATE VIRTUAL TABLE events_fts USING fts5(
+         id UNINDEXED,
+         text,
+         tokenize = 'unicode61 remove_diacritics 2'
+     );
+     CREATE TRIGGER events_fts_delete AFTER DELETE ON events BEGIN
+         DELETE FROM events_fts WHERE id = old.id;
+     END;
+     INSERT INTO events_fts (id, text)
+         SELECT id, json_extract(json, '$.content') FROM events
+         WHERE kind IN (1, 1111, 30023, 20, 21, 22, 34235, 34236, 30402, 9802, 1068, 30311, 31922, 31923)
+         UNION ALL
+         SELECT id, coalesce(json_extract(json_extract(json, '$.content'), '$.display_name'), '') || ' ' ||
+                    coalesce(json_extract(json_extract(json, '$.content'), '$.name'), '') || ' ' ||
+                    coalesce(json_extract(json_extract(json, '$.content'), '$.nip05'), '') || ' ' ||
+                    coalesce(json_extract(json_extract(json, '$.content'), '$.about'), '')
+         FROM events WHERE kind = 0 AND json_valid(json_extract(json, '$.content'));",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

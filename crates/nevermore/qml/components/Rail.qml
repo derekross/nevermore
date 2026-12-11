@@ -35,6 +35,7 @@ Rectangle {
         Repeater {
             model: [
                 { key: "decks", icon: Icons.decks, label: "Decks" },
+                { key: "search", icon: Icons.search, label: "Search" },
                 { key: "messages", icon: Icons.messages, label: "Messages" },
                 { key: "notifications", icon: Icons.bell, label: "Notifications" },
                 { key: "assistant", icon: Icons.sparkle, label: "Assistant" }
@@ -49,6 +50,8 @@ Rectangle {
             }
         }
         Item { Layout.fillHeight: true }
+        IconButton { Layout.alignment: Qt.AlignHCenter; iconPath: Icons.person; label: "My profile"
+            onClicked: rail.navigate("profile") }
         IconButton { Layout.alignment: Qt.AlignHCenter; iconPath: Icons.settings; label: "Settings"
             onClicked: rail.navigate("settings") }
     }

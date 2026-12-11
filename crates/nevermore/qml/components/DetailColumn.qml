@@ -31,6 +31,7 @@ Item {
         if (spec.startsWith("profile:")) return "Profile"
         if (spec.startsWith("thread:")) return "Thread"
         if (spec.startsWith("hashtag:")) return "#" + spec.slice(8)
+        if (spec.startsWith("search:")) return "Search: " + spec.slice(7)
         return ""
     }
 

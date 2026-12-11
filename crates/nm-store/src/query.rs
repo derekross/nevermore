@@ -11,12 +11,17 @@ fn storage(e: rusqlite::Error) -> DatabaseError {
 
 /// SQL `WHERE` clause and its parameters for a filter.
 fn where_clause(filter: &Filter) -> Result<(String, Vec<Value>), DatabaseError> {
-    if filter.search.is_some() {
-        // Full-text search arrives with the FTS index in M3.
-        return Err(DatabaseError::new(ErrorKind::Unsupported, "search filters are not supported yet"));
-    }
     let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<Value> = Vec::new();
+    if let Some(search) = &filter.search {
+        // NIP-50 extensions (include:spam, domain:…) are for relays; ignore them.
+        let words: String = search.split_whitespace().filter(|w| !w.contains(':')).collect::<Vec<_>>().join(" ");
+        let Some(q) = crate::fts_query(&words) else {
+            return Err(DatabaseError::new(ErrorKind::Unsupported, "empty search"));
+        };
+        clauses.push("e.id IN (SELECT id FROM events_fts WHERE events_fts MATCH ?)".into());
+        params.push(Value::Text(q));
+    }
 
     let list = |column: &str, values: Vec<Value>, clauses: &mut Vec<String>, params: &mut Vec<Value>| {
         let marks = vec!["?"; values.len()].join(",");
