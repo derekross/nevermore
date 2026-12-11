@@ -11,13 +11,25 @@ Popup {
 
     parent: Overlay.overlay
     anchors.centerIn: parent
-    width: Math.min(760, parent.width - 48)
+    width: Math.min(900, parent.width - 48)
     height: Math.min(820, parent.height - 48)
     modal: true
     focus: true
     padding: 0
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
 
+    // Which section shows (the list on the left).
+    property string tab: "appearance"
+    onTabChanged: scroller.ScrollBar.vertical.position = 0
+    readonly property var tabs: [
+        { key: "appearance", label: "Appearance" },
+        { key: "account", label: "Account & sync" },
+        { key: "posting", label: "Posting & alerts" },
+        { key: "media", label: "Media" },
+        { key: "relays", label: "Relays" },
+        { key: "wallet", label: "Wallet" },
+        { key: "safety", label: "Safety & spam" }
+    ]
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
@@ -76,6 +88,52 @@ Popup {
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
 
+        RowLayout {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: 0
+
+        // Sections.
+        ListView {
+            id: tabList
+            Layout.preferredWidth: 180
+            Layout.fillHeight: true
+            Layout.topMargin: 12
+            model: settings.tabs
+            currentIndex: settings.tabs.findIndex(t => t.key === settings.tab)
+            keyNavigationEnabled: true
+            activeFocusOnTab: true
+            Keys.onUpPressed: settings.tab = settings.tabs[Math.max(0, currentIndex - 1)].key
+            Keys.onDownPressed: settings.tab = settings.tabs[Math.min(settings.tabs.length - 1, currentIndex + 1)].key
+            Accessible.role: Accessible.PageTabList
+            delegate: Rectangle {
+                id: tabItem
+                required property var modelData
+                required property int index
+                readonly property bool active: settings.tab === modelData.key
+                width: tabList.width - 16
+                x: 8
+                height: 38
+                radius: Skin.pill > 0 ? 19 : Math.max(2, Skin.radius / 4)
+                color: active ? Skin.surfaceRaised : (tabHover.hovered ? Qt.rgba(1, 1, 1, 0.04) : "transparent")
+                Rectangle { visible: tabItem.active && Skin.pill === 0; width: 2; height: parent.height - 12; anchors.verticalCenter: parent.verticalCenter; color: Skin.accent }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 14
+                    text: tabItem.modelData.label
+                    color: tabItem.active ? Skin.text : Skin.textMuted
+                    font.family: Skin.bodyFont
+                    font.pixelSize: 14
+                    font.weight: tabItem.active ? Font.DemiBold : Font.Normal
+                }
+                HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: settings.tab = tabItem.modelData.key }
+                Accessible.role: Accessible.PageTab
+                Accessible.name: modelData.label
+            }
+        }
+        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Skin.line }
+
         ScrollView {
             id: scroller
             Layout.fillWidth: true
@@ -92,424 +150,485 @@ Popup {
 
                 Item { Layout.preferredHeight: 4 }
 
-                // ---- Appearance
-                SectionTitle { text: "Appearance" }
-                RowLayout {
-                    spacing: 8
-                    Repeater {
-                        model: Skin.available
-                        SmallButton {
-                            required property string modelData
-                            text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
-                            checkable: true
-                            checked: Skin.active === modelData
-                            onClicked: Skin.use(modelData)
-                            background: Rectangle { implicitHeight: 34; implicitWidth: 100; radius: Skin.pill > 0 ? 17 : 0
-                                color: parent.checked ? Skin.accent : "transparent"
-                                border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
-                            contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
-                                font.family: Skin.bodyFont; font.pixelSize: 13
-                                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                        }
-                    }
-                }
-                Quiet {
-                    text: Skin.omarchyAvailable
-                          ? "Omarchy follows your desktop theme (now: " + OmarchyTheme.themeName + ") and changes when you switch themes."
-                          : "The Omarchy skin appears when Nevermore runs on Omarchy."
-                }
-
-                // ---- Posting
-                SectionTitle { text: "Posting" }
-                RowLayout {
-                    spacing: 8
-                    CheckBox {
-                        id: clientTagBox
-                        checked: Actions.clientTag
-                        onToggled: Actions.setClientTag(checked)
-                        Accessible.name: clientTagLabel.text
-                    }
-                    Text {
-                        id: clientTagLabel
-                        text: "Use Nevermore client ID tag"
-                        color: Skin.text
-                        font.family: Skin.bodyFont
-                        font.pixelSize: Skin.bodySize
-                        TapHandler { onTapped: { clientTagBox.toggle(); Actions.setClientTag(clientTagBox.checked) } }
-                    }
-                }
-                Quiet { text: "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages." }
-                RowLayout {
-                    spacing: 10
-                    Toggle {
-                        id: powToggle
-                        text: "Proof of work on my notes"
-                        checked: Actions.powBits > 0
-                        onToggled: Actions.setPowBits(checked ? 16 : 0)
-                    }
-                    Stepper {
-                        visible: Actions.powBits > 0
-                        from: 1; to: 32
-                        value: Math.max(1, Actions.powBits)
-                        onValueModified: Actions.setPowBits(value)
-                        implicitHeight: 26
-                        font.pixelSize: 12
-                        Accessible.name: "Proof of work bits"
-                    }
-                    Text { visible: Actions.powBits > 0; text: "bits · " + Actions.powEstimate(Actions.powBits)
-                        color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                }
-                RowLayout {
-                    spacing: 8
-                    Text { text: "Show ⛏ on notes with at least"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                    Stepper {
-                        from: 1; to: 64
-                        value: Math.max(1, Actions.powBadgeMin)
-                        onValueModified: Actions.setPowBadgeMin(value)
-                        implicitHeight: 26
-                        font.pixelSize: 12
-                        Accessible.name: "Proof of work badge threshold, bits"
-                    }
-                    Text { text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                }
-
-                // ---- Sync
-                SectionTitle { text: "Sync" }
-                Toggle {
-                    text: "Sync decks and settings between my devices"
-                    checked: Actions.syncSettings
-                    onToggled: Actions.setSyncSettings(checked)
-                }
-                Quiet { text: "Saved on your own relays, encrypted so only you can read them (your signer encrypts and decrypts). Each change asks your signer once, a few seconds after you stop changing things." }
-
-                // ---- Profiles
-                SectionTitle { text: "Profiles" }
-                Quiet { text: "Tabs on profiles, in this order. Optional tabs only appear when the person has that kind of content. About always shows: it has trust and safety information." }
-                Repeater {
-                    id: tabPrefs
-                    readonly property var tabs: Actions.profileTabsJson.length > 0 ? JSON.parse(Actions.profileTabsJson) : []
-                    function save(list) { Actions.setProfileTabs(JSON.stringify(list.map(t => t.key)), JSON.stringify(list.filter(t => t.hidden).map(t => t.key))) }
-                    function move(i, d) { const l = tabs.slice(); const j = i + d; if (j < 0 || j >= l.length) return; const t = l[i]; l[i] = l[j]; l[j] = t; save(l) }
-                    model: tabs
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "appearance"
+                    // ---- Appearance
+                    SectionTitle { text: "Appearance" }
                     RowLayout {
-                        required property var modelData
-                        required property int index
-                        Layout.fillWidth: true
                         spacing: 8
-                        Toggle {
-                            Layout.fillWidth: true
-                            text: modelData.label + (modelData.optional ? "  (when they have it)" : "")
-                            checked: !modelData.hidden
-                            enabled: modelData.key !== "about"
-                            onToggled: { const l = tabPrefs.tabs.slice(); l[index] = Object.assign({}, l[index], { hidden: !checked }); tabPrefs.save(l) }
-                        }
-                        IconButton { iconPath: "M18 15l-6-6-6 6"; label: "Move " + modelData.label + " up"; enabled: index > 0; onClicked: tabPrefs.move(index, -1) }
-                        IconButton { iconPath: "M6 9l6 6 6-6"; label: "Move " + modelData.label + " down"; enabled: index < tabPrefs.tabs.length - 1; onClicked: tabPrefs.move(index, 1) }
-                    }
-                }
-
-                // ---- Spam
-                SectionTitle { text: "Spam" }
-                RowLayout {
-                    spacing: 10
-                    Toggle {
-                        text: "Collapse likely spam replies from strangers"
-                        checked: Actions.spamFilter
-                        onToggled: Actions.setSpamFilter(checked, Actions.spamThreshold)
-                    }
-                    Text { visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                    Stepper {
-                        visible: Actions.spamFilter
-                        from: 50; to: 99
-                        value: Actions.spamThreshold > 0 ? Actions.spamThreshold : 90
-                        onValueModified: Actions.setSpamFilter(true, value)
-                        implicitHeight: 26
-                        font.pixelSize: 12
-                        Accessible.name: "Spam score threshold, percent"
-                    }
-                    Text { visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                }
-                Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
-
-                // ---- Notifications
-                SectionTitle { text: "Notifications" }
-                RowLayout {
-                    spacing: 8
-                    Repeater {
-                        model: [ { label: "From everyone", net: false }, { label: "Only from my network", net: true } ]
-                        SmallButton {
-                            required property var modelData
-                            text: modelData.label
-                            checkable: true
-                            checked: Actions.networkNotifications === modelData.net
-                            onClicked: Actions.setNetworkNotifications(modelData.net)
-                            background: Rectangle { implicitHeight: 34; implicitWidth: 170; radius: Skin.pill > 0 ? 17 : 0
-                                color: parent.checked ? Skin.accent : "transparent"
-                                border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
-                            contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
-                                font.family: Skin.bodyFont; font.pixelSize: 13
-                                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        Repeater {
+                            model: Skin.available
+                            SmallButton {
+                                required property string modelData
+                                text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                                checkable: true
+                                checked: Skin.active === modelData
+                                onClicked: Skin.use(modelData)
+                                background: Rectangle { implicitHeight: 34; implicitWidth: 100; radius: Skin.pill > 0 ? 17 : 0
+                                    color: parent.checked ? Skin.accent : "transparent"
+                                    border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
+                                contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                    font.family: Skin.bodyFont; font.pixelSize: 13
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
                         }
                     }
-                }
-                Quiet { text: "\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way." }
+                    Quiet {
+                        text: Skin.omarchyAvailable
+                              ? "Omarchy follows your desktop theme (now: " + OmarchyTheme.themeName + ") and changes when you switch themes."
+                              : "The Omarchy skin appears when Nevermore runs on Omarchy."
+                    }
 
-                // ---- Media
-                SectionTitle { text: "Media" }
-                Repeater {
-                    model: [
-                        { key: "autoplayGifs", label: "Play GIFs automatically" },
-                        { key: "autoplayVideos", label: "Play videos from people I follow automatically" },
-                        { key: "videoMuted", label: "Start videos muted (changes when you unmute one)" },
-                        { key: "strangerMedia", label: "Load pictures and media from people I don't follow" },
-                        { key: "profileThemes", label: "Show people's profile themes (colors, fonts, backgrounds)" }
-                    ]
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "posting"
+                    // ---- Posting
+                    SectionTitle { text: "Posting" }
                     RowLayout {
-                        required property var modelData
                         spacing: 8
                         CheckBox {
-                            id: mediaBox
-                            checked: MediaPrefs[modelData.key]
-                            onToggled: MediaPrefs[modelData.key] = checked
-                            Accessible.name: modelData.label
+                            id: clientTagBox
+                            checked: Actions.clientTag
+                            onToggled: Actions.setClientTag(checked)
+                            Accessible.name: clientTagLabel.text
                         }
                         Text {
-                            text: modelData.label
+                            id: clientTagLabel
+                            text: "Use Nevermore client ID tag"
                             color: Skin.text
                             font.family: Skin.bodyFont
                             font.pixelSize: Skin.bodySize
-                            TapHandler { onTapped: { mediaBox.toggle(); MediaPrefs[modelData.key] = mediaBox.checked } }
+                            TapHandler { onTapped: { clientTagBox.toggle(); Actions.setClientTag(clientTagBox.checked) } }
                         }
                     }
-                }
-                Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically." }
-
-                // ---- Accounts
-                SectionTitle { text: "Accounts" }
-                Repeater {
-                    model: settings.accounts
+                    Quiet { text: "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages." }
                     RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
                         spacing: 10
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-                            Text { text: (modelData.name || "Unnamed") + (modelData.active ? "  ·  active" : "")
-                                color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; textFormat: Text.PlainText }
-                            Text { Layout.fillWidth: true; text: modelData.npub; elide: Text.ElideMiddle
-                                color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 11 }
+                        Toggle {
+                            id: powToggle
+                            text: "Proof of work on my notes"
+                            checked: Actions.powBits > 0
+                            onToggled: Actions.setPowBits(checked ? 16 : 0)
                         }
-                        SmallButton { visible: !modelData.active; text: "Switch"; onClicked: Session.switchAccount(modelData.pubkey) }
-                        SmallButton { visible: modelData.active; text: "Sign out"; danger: true; onClicked: { Session.signOut(); settings.close() } }
+                        Stepper {
+                            visible: Actions.powBits > 0
+                            from: 1; to: 32
+                            value: Math.max(1, Actions.powBits)
+                            onValueModified: Actions.setPowBits(value)
+                            implicitHeight: 26
+                            font.pixelSize: 12
+                            Accessible.name: "Proof of work bits"
+                        }
+                        Text { visible: Actions.powBits > 0; text: "bits · " + Actions.powEstimate(Actions.powBits)
+                            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
-                }
-                SmallButton { text: "Add another account"; onClicked: { settings.close(); settings.addAccountRequested() } }
-                Quiet { text: "Each account signs through its own signer connection, kept in your system keyring." }
-
-                // ---- Safety
-                SectionTitle { text: "Safety" }
-                Quiet { text: "If your old key was compromised: sign in with your new key, then post a claim naming the old one. People who know you can vouch for it, and their followers see a warning on your old profile." }
-                TextField {
-                    id: oldKeyField
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    placeholderText: "Your old (compromised) npub"
-                    placeholderTextColor: Skin.textMuted
-                    color: Skin.text
-                    font.family: Skin.monoFont
-                    font.pixelSize: 13
-                    background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                        border.width: oldKeyField.activeFocus ? 2 : 1; border.color: oldKeyField.activeFocus ? Skin.link : Skin.line }
-                    Accessible.name: "Old npub"
-                }
-                TextField {
-                    id: claimText
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    text: "My old key was compromised. This is my new key. Please check with me before you follow."
-                    color: Skin.text
-                    font.family: Skin.bodyFont
-                    font.pixelSize: 13
-                    background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                        border.width: claimText.activeFocus ? 2 : 1; border.color: claimText.activeFocus ? Skin.link : Skin.line }
-                    Accessible.name: "Claim message"
-                }
-                SmallButton {
-                    text: "Post claim"
-                    enabled: oldKeyField.text.trim().length > 0 && !Actions.busy
-                    onClicked: Actions.claimMigration(oldKeyField.text, claimText.text)
-                }
-
-                // ---- Wallet
-                SectionTitle { text: "Wallet" }
-                Quiet {
-                    text: page.wallet.connected === true
-                          ? "Connected" + (page.wallet.balance !== null && page.wallet.balance !== undefined ? " · balance " + page.wallet.balance + " sats" : "")
-                            + " · " + page.wallet.spentToday + " sats spent today"
-                          : "Connect a wallet with Nostr Wallet Connect (NIP-47) to zap. The connection string is kept only in your system keyring."
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: page.wallet.connected !== true
-                    TextField {
-                        id: nwcField
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 34
-                        placeholderText: "nostr+walletconnect://…"
-                        placeholderTextColor: Skin.textMuted
-                        echoMode: TextInput.Password
-                        color: Skin.text
-                        font.family: Skin.monoFont
-                        font.pixelSize: 12
-                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                            border.width: nwcField.activeFocus ? 2 : 1; border.color: nwcField.activeFocus ? Skin.link : Skin.line }
-                        Accessible.name: "Wallet connection string"
-                        onAccepted: if (text.length > 0) { Actions.connectWallet(text); text = "" }
+                    RowLayout {
+                        spacing: 8
+                        Text { text: "Show ⛏ on notes with at least"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        Stepper {
+                            from: 1; to: 64
+                            value: Math.max(1, Actions.powBadgeMin)
+                            onValueModified: Actions.setPowBadgeMin(value)
+                            implicitHeight: 26
+                            font.pixelSize: 12
+                            Accessible.name: "Proof of work badge threshold, bits"
+                        }
+                        Text { text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
-                    SmallButton { text: "Connect"; enabled: nwcField.text.length > 0 && !Actions.busy
-                        onClicked: { Actions.connectWallet(nwcField.text); nwcField.text = "" } }
+
                 }
-                SmallButton { visible: page.wallet.connected === true; text: "Disconnect wallet"; onClicked: Actions.disconnectWallet() }
-                GridLayout {
-                    columns: 3
-                    columnSpacing: 10
-                    rowSpacing: 6
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "account"
+                    // ---- Sync
+                    SectionTitle { text: "Sync" }
+                    Toggle {
+                        text: "Sync decks and settings between my devices"
+                        checked: Actions.syncSettings
+                        onToggled: Actions.setSyncSettings(checked)
+                    }
+                    Quiet { text: "Saved on your own relays, encrypted so only you can read them (your signer encrypts and decrypts). Each change asks your signer once, a few seconds after you stop changing things." }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "appearance"
+                    // ---- Profiles
+                    SectionTitle { text: "Profiles" }
+                    Quiet { text: "Tabs on profiles, in this order. Optional tabs only appear when the person has that kind of content. About always shows: it has trust and safety information." }
+                    Repeater {
+                        id: tabPrefs
+                        readonly property var tabs: Actions.profileTabsJson.length > 0 ? JSON.parse(Actions.profileTabsJson) : []
+                        function save(list) { Actions.setProfileTabs(JSON.stringify(list.map(t => t.key)), JSON.stringify(list.filter(t => t.hidden).map(t => t.key))) }
+                        function move(i, d) { const l = tabs.slice(); const j = i + d; if (j < 0 || j >= l.length) return; const t = l[i]; l[i] = l[j]; l[j] = t; save(l) }
+                        model: tabs
+                        RowLayout {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Toggle {
+                                Layout.fillWidth: true
+                                text: modelData.label + (modelData.optional ? "  (when they have it)" : "")
+                                checked: !modelData.hidden
+                                enabled: modelData.key !== "about"
+                                onToggled: { const l = tabPrefs.tabs.slice(); l[index] = Object.assign({}, l[index], { hidden: !checked }); tabPrefs.save(l) }
+                            }
+                            IconButton { iconPath: "M18 15l-6-6-6 6"; label: "Move " + modelData.label + " up"; enabled: index > 0; onClicked: tabPrefs.move(index, -1) }
+                            IconButton { iconPath: "M6 9l6 6 6-6"; label: "Move " + modelData.label + " down"; enabled: index < tabPrefs.tabs.length - 1; onClicked: tabPrefs.move(index, 1) }
+                        }
+                    }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "safety"
+                    // ---- Spam
+                    SectionTitle { text: "Spam" }
+                    RowLayout {
+                        spacing: 10
+                        Toggle {
+                            text: "Collapse likely spam replies from strangers"
+                            checked: Actions.spamFilter
+                            onToggled: Actions.setSpamFilter(checked, Actions.spamThreshold)
+                        }
+                        Text { visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        Stepper {
+                            visible: Actions.spamFilter
+                            from: 50; to: 99
+                            value: Actions.spamThreshold > 0 ? Actions.spamThreshold : 90
+                            onValueModified: Actions.setSpamFilter(true, value)
+                            implicitHeight: 26
+                            font.pixelSize: 12
+                            Accessible.name: "Spam score threshold, percent"
+                        }
+                        Text { visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                    }
+                    Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "posting"
+                    // ---- Notifications
+                    SectionTitle { text: "Notifications" }
+                    RowLayout {
+                        spacing: 8
+                        Repeater {
+                            model: [ { label: "From everyone", net: false }, { label: "Only from my network", net: true } ]
+                            SmallButton {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: Actions.networkNotifications === modelData.net
+                                onClicked: Actions.setNetworkNotifications(modelData.net)
+                                background: Rectangle { implicitHeight: 34; implicitWidth: 170; radius: Skin.pill > 0 ? 17 : 0
+                                    color: parent.checked ? Skin.accent : "transparent"
+                                    border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
+                                contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                    font.family: Skin.bodyFont; font.pixelSize: 13
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
+                        }
+                    }
+                    Quiet { text: "\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way." }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "media"
+                    // ---- Media
+                    SectionTitle { text: "Media" }
                     Repeater {
                         model: [
-                            { key: "max", label: "Most per zap" },
-                            { key: "daily", label: "Most per day" },
-                            { key: "confirmAbove", label: "Ask before zapping more than" }
+                            { key: "autoplayGifs", label: "Play GIFs automatically" },
+                            { key: "autoplayVideos", label: "Play videos from people I follow automatically" },
+                            { key: "videoMuted", label: "Start videos muted (changes when you unmute one)" },
+                            { key: "strangerMedia", label: "Load pictures and media from people I don't follow" },
+                            { key: "profileThemes", label: "Show people's profile themes (colors, fonts, backgrounds)" }
                         ]
-                        Text { required property var modelData; required property int index; Layout.row: 0; Layout.column: index; text: modelData.label
-                            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        RowLayout {
+                            required property var modelData
+                            spacing: 8
+                            CheckBox {
+                                id: mediaBox
+                                checked: MediaPrefs[modelData.key]
+                                onToggled: MediaPrefs[modelData.key] = checked
+                                Accessible.name: modelData.label
+                            }
+                            Text {
+                                text: modelData.label
+                                color: Skin.text
+                                font.family: Skin.bodyFont
+                                font.pixelSize: Skin.bodySize
+                                TapHandler { onTapped: { mediaBox.toggle(); MediaPrefs[modelData.key] = mediaBox.checked } }
+                            }
+                        }
                     }
-                    Stepper { id: zapMax; Layout.row: 1; Layout.column: 0; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
-                        value: page.wallet.max || 10000; Accessible.name: "Most sats per zap"
-                        onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
-                    Stepper { id: zapDaily; Layout.row: 1; Layout.column: 1; from: 1; to: 10000000; stepSize: 1000; editable: true; implicitHeight: 28
-                        value: page.wallet.daily || 50000; Accessible.name: "Most sats per day"
-                        onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
-                    Stepper { id: zapConfirm; Layout.row: 1; Layout.column: 2; from: 0; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
-                        value: page.wallet.confirmAbove || 1000; Accessible.name: "Ask before zapping more than this many sats"
-                        onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
-                }
-                Quiet { text: "Zaps over the limits are refused before anything is signed. Zapping an account your network says was compromised always asks first." }
+                    Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically." }
 
-                // ---- Media servers
-                SectionTitle { text: "Media servers (Blossom)" }
-                Quiet { text: "Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload." }
-                Repeater {
-                    model: (JSON.parse(Actions.blossomJson || "{}").servers) || []
-                    RowLayout {
-                        required property string modelData
-                        Layout.fillWidth: true
-                        Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
-                            color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
-                        SmallButton { text: "Remove"; visible: JSON.parse(Actions.blossomJson || "{}").mine === true
-                            onClicked: Actions.editBlossom(modelData, false) }
-                    }
                 }
-                Quiet { visible: JSON.parse(Actions.blossomJson || "{}").mine === false
-                    text: "You haven't chosen servers yet; these defaults are used. Adding one publishes your own list." }
-                RowLayout {
+                ColumnLayout {
                     Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "account"
+                    // ---- Accounts
+                    SectionTitle { text: "Accounts" }
+                    Repeater {
+                        model: settings.accounts
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text { text: (modelData.name || "Unnamed") + (modelData.active ? "  ·  active" : "")
+                                    color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; textFormat: Text.PlainText }
+                                Text { Layout.fillWidth: true; text: modelData.npub; elide: Text.ElideMiddle
+                                    color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 11 }
+                            }
+                            SmallButton { visible: !modelData.active; text: "Switch"; onClicked: Session.switchAccount(modelData.pubkey) }
+                            SmallButton { visible: modelData.active; text: "Sign out"; danger: true; onClicked: { Session.signOut(); settings.close() } }
+                        }
+                    }
+                    SmallButton { text: "Add another account"; onClicked: { settings.close(); settings.addAccountRequested() } }
+                    Quiet { text: "Each account signs through its own signer connection, kept in your system keyring." }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "safety"
+                    // ---- Safety
+                    SectionTitle { text: "Safety" }
+                    Quiet { text: "If your old key was compromised: sign in with your new key, then post a claim naming the old one. People who know you can vouch for it, and their followers see a warning on your old profile." }
                     TextField {
-                        id: blossomField
+                        id: oldKeyField
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 34
-                        placeholderText: "https://…"
+                        Layout.preferredHeight: 38
+                        placeholderText: "Your old (compromised) npub"
                         placeholderTextColor: Skin.textMuted
                         color: Skin.text
                         font.family: Skin.monoFont
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                            border.width: blossomField.activeFocus ? 2 : 1; border.color: blossomField.activeFocus ? Skin.link : Skin.line }
-                        Accessible.name: "Add media server"
-                        onAccepted: if (text.length > 0) { Actions.editBlossom(text, true); text = "" }
+                            border.width: oldKeyField.activeFocus ? 2 : 1; border.color: oldKeyField.activeFocus ? Skin.link : Skin.line }
+                        Accessible.name: "Old npub"
                     }
-                    SmallButton { text: "Add"; enabled: blossomField.text.length > 0
-                        onClicked: { Actions.editBlossom(blossomField.text, true); blossomField.text = "" } }
-                }
+                    TextField {
+                        id: claimText
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        text: "My old key was compromised. This is my new key. Please check with me before you follow."
+                        color: Skin.text
+                        font.family: Skin.bodyFont
+                        font.pixelSize: 13
+                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                            border.width: claimText.activeFocus ? 2 : 1; border.color: claimText.activeFocus ? Skin.link : Skin.line }
+                        Accessible.name: "Claim message"
+                    }
+                    SmallButton {
+                        text: "Post claim"
+                        enabled: oldKeyField.text.trim().length > 0 && !Actions.busy
+                        onClicked: Actions.claimMigration(oldKeyField.text, claimText.text)
+                    }
 
-                // ---- Relays
-                SectionTitle { text: "Relays" }
-                Quiet { text: "Outbox: where your posts go and others read them. Inbox: where others send replies and mentions. These are published as your NIP-65 list; your signer will ask to approve changes. Broadcast and indexer relays have no Nostr list of their own: they're kept with your settings (and synced to your devices when sync is on)." }
-                Repeater {
-                    model: [
-                        { list: "outbox", title: "Public outbox (write)" },
-                        { list: "inbox", title: "Public inbox (read)" },
-                        { list: "dm", title: "DM inbox (kind 10050)" },
-                        { list: "search", title: "Search (NIP-50, kind 10007)" },
-                        { list: "broadcast", title: "Broadcast (every post also goes here)" },
-                        { list: "indexer", title: "Indexers (profile and relay-list lookups)" },
-                        { list: "blocked", title: "Blocked (never connected to; kind 10006)" }
-                    ]
-                    ColumnLayout {
-                        id: relaySection
-                        required property var modelData
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "wallet"
+                    // ---- Wallet
+                    SectionTitle { text: "Wallet" }
+                    Quiet {
+                        text: page.wallet.connected === true
+                              ? "Connected" + (page.wallet.balance !== null && page.wallet.balance !== undefined ? " · balance " + page.wallet.balance + " sats" : "")
+                                + " · " + page.wallet.spentToday + " sats spent today"
+                              : "Connect a wallet with Nostr Wallet Connect (NIP-47) to zap. The connection string is kept only in your system keyring."
+                    }
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 4
-                        readonly property var urls: (JSON.parse(Session.relayConfigJson || "{}")[modelData.list]) || []
-                        Text { text: modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
-                            font.weight: Font.DemiBold; Layout.topMargin: 6 }
-                        Quiet { visible: relaySection.urls.length === 0; text: "None yet." }
-                        Repeater {
-                            model: relaySection.urls
-                            RowLayout {
-                                required property string modelData
-                                Layout.fillWidth: true
-                                Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
-                                    color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
-                                SmallButton { text: "Remove"; onClicked: Session.editRelayList(relaySection.modelData.list, modelData, false) }
-                            }
-                        }
-                        RowLayout {
+                        visible: page.wallet.connected !== true
+                        TextField {
+                            id: nwcField
                             Layout.fillWidth: true
-                            TextField {
-                                id: addField
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 34
-                                placeholderText: "wss://…"
-                                placeholderTextColor: Skin.textMuted
-                                color: Skin.text
-                                font.family: Skin.monoFont
-                                font.pixelSize: 12
-                                background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                                    border.width: addField.activeFocus ? 2 : 1; border.color: addField.activeFocus ? Skin.link : Skin.line }
-                                Accessible.name: "Add relay to " + relaySection.modelData.title
-                                onAccepted: if (text.length > 0) { Session.editRelayList(relaySection.modelData.list, text, true); text = "" }
-                            }
-                            SmallButton { text: "Add"; enabled: addField.text.length > 0
-                                onClicked: { Session.editRelayList(relaySection.modelData.list, addField.text, true); addField.text = "" } }
+                            Layout.preferredHeight: 34
+                            placeholderText: "nostr+walletconnect://…"
+                            placeholderTextColor: Skin.textMuted
+                            echoMode: TextInput.Password
+                            color: Skin.text
+                            font.family: Skin.monoFont
+                            font.pixelSize: 12
+                            background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                border.width: nwcField.activeFocus ? 2 : 1; border.color: nwcField.activeFocus ? Skin.link : Skin.line }
+                            Accessible.name: "Wallet connection string"
+                            onAccepted: if (text.length > 0) { Actions.connectWallet(text); text = "" }
+                        }
+                        SmallButton { text: "Connect"; enabled: nwcField.text.length > 0 && !Actions.busy
+                            onClicked: { Actions.connectWallet(nwcField.text); nwcField.text = "" } }
+                    }
+                    SmallButton { visible: page.wallet.connected === true; text: "Disconnect wallet"; onClicked: Actions.disconnectWallet() }
+                    GridLayout {
+                        columns: 3
+                        columnSpacing: 10
+                        rowSpacing: 6
+                        Repeater {
+                            model: [
+                                { key: "max", label: "Most per zap" },
+                                { key: "daily", label: "Most per day" },
+                                { key: "confirmAbove", label: "Ask before zapping more than" }
+                            ]
+                            Text { required property var modelData; required property int index; Layout.row: 0; Layout.column: index; text: modelData.label
+                                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        }
+                        Stepper { id: zapMax; Layout.row: 1; Layout.column: 0; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                            value: page.wallet.max || 10000; Accessible.name: "Most sats per zap"
+                            onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
+                        Stepper { id: zapDaily; Layout.row: 1; Layout.column: 1; from: 1; to: 10000000; stepSize: 1000; editable: true; implicitHeight: 28
+                            value: page.wallet.daily || 50000; Accessible.name: "Most sats per day"
+                            onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
+                        Stepper { id: zapConfirm; Layout.row: 1; Layout.column: 2; from: 0; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                            value: page.wallet.confirmAbove || 1000; Accessible.name: "Ask before zapping more than this many sats"
+                            onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
+                    }
+                    Quiet { text: "Zaps over the limits are refused before anything is signed. Zapping an account your network says was compromised always asks first." }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "media"
+                    // ---- Media servers
+                    SectionTitle { text: "Media servers (Blossom)" }
+                    Quiet { text: "Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload." }
+                    Repeater {
+                        model: (JSON.parse(Actions.blossomJson || "{}").servers) || []
+                        RowLayout {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
+                                color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                            SmallButton { text: "Remove"; visible: JSON.parse(Actions.blossomJson || "{}").mine === true
+                                onClicked: Actions.editBlossom(modelData, false) }
                         }
                     }
-                }
-                Quiet { visible: Session.message.length > 0; text: Session.message; color: Skin.dangerText }
-                Text { text: "Connected relays"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
-                    font.weight: Font.DemiBold; Layout.topMargin: 10 }
-                Quiet { text: "Everything Nevermore is connected to right now, including relays it reached to read people you follow (outbox)." }
-                Repeater {
-                    model: settings.relays
+                    Quiet { visible: JSON.parse(Actions.blossomJson || "{}").mine === false
+                        text: "You haven't chosen servers yet; these defaults are used. Adding one publishes your own list." }
                     RowLayout {
-                        required property var modelData
                         Layout.fillWidth: true
-                        spacing: 10
-                        Rectangle {
-                            width: 9; height: 9; radius: 4.5
-                            color: modelData.status === "connected" ? Skin.live
-                                 : modelData.status === "connecting" ? Skin.warn : Skin.danger
-                            Accessible.name: modelData.status
+                        TextField {
+                            id: blossomField
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            placeholderText: "https://…"
+                            placeholderTextColor: Skin.textMuted
+                            color: Skin.text
+                            font.family: Skin.monoFont
+                            font.pixelSize: 12
+                            background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                border.width: blossomField.activeFocus ? 2 : 1; border.color: blossomField.activeFocus ? Skin.link : Skin.line }
+                            Accessible.name: "Add media server"
+                            onAccepted: if (text.length > 0) { Actions.editBlossom(text, true); text = "" }
                         }
-                        Text { Layout.fillWidth: true; text: modelData.url; elide: Text.ElideRight; textFormat: Text.PlainText
-                            color: modelData.role === "yours" ? Skin.text : Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
-                        Text { text: modelData.role === "yours" ? modelData.status : modelData.role + " · " + modelData.status
-                            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                        SmallButton { visible: modelData.role === "yours"; text: "Remove"; onClicked: Session.removeRelay(modelData.url) }
+                        SmallButton { text: "Add"; enabled: blossomField.text.length > 0
+                            onClicked: { Actions.editBlossom(blossomField.text, true); blossomField.text = "" } }
+                    }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "relays"
+                    // ---- Relays
+                    SectionTitle { text: "Relays" }
+                    Quiet { text: "Outbox: where your posts go and others read them. Inbox: where others send replies and mentions. These are published as your NIP-65 list; your signer will ask to approve changes. Broadcast and indexer relays have no Nostr list of their own: they're kept with your settings (and synced to your devices when sync is on)." }
+                    Repeater {
+                        model: [
+                            { list: "outbox", title: "Public outbox (write)" },
+                            { list: "inbox", title: "Public inbox (read)" },
+                            { list: "dm", title: "DM inbox (kind 10050)" },
+                            { list: "search", title: "Search (NIP-50, kind 10007)" },
+                            { list: "broadcast", title: "Broadcast (every post also goes here)" },
+                            { list: "indexer", title: "Indexers (profile and relay-list lookups)" },
+                            { list: "blocked", title: "Blocked (never connected to; kind 10006)" }
+                        ]
+                        ColumnLayout {
+                            id: relaySection
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 4
+                            readonly property var urls: (JSON.parse(Session.relayConfigJson || "{}")[modelData.list]) || []
+                            Text { text: modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
+                                font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                            Quiet { visible: relaySection.urls.length === 0; text: "None yet." }
+                            Repeater {
+                                model: relaySection.urls
+                                RowLayout {
+                                    required property string modelData
+                                    Layout.fillWidth: true
+                                    Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
+                                        color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                                    SmallButton { text: "Remove"; onClicked: Session.editRelayList(relaySection.modelData.list, modelData, false) }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                TextField {
+                                    id: addField
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    placeholderText: "wss://…"
+                                    placeholderTextColor: Skin.textMuted
+                                    color: Skin.text
+                                    font.family: Skin.monoFont
+                                    font.pixelSize: 12
+                                    background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                        border.width: addField.activeFocus ? 2 : 1; border.color: addField.activeFocus ? Skin.link : Skin.line }
+                                    Accessible.name: "Add relay to " + relaySection.modelData.title
+                                    onAccepted: if (text.length > 0) { Session.editRelayList(relaySection.modelData.list, text, true); text = "" }
+                                }
+                                SmallButton { text: "Add"; enabled: addField.text.length > 0
+                                    onClicked: { Session.editRelayList(relaySection.modelData.list, addField.text, true); addField.text = "" } }
+                            }
+                        }
+                    }
+                    Quiet { visible: Session.message.length > 0; text: Session.message; color: Skin.dangerText }
+                    Text { text: "Connected relays"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
+                        font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Quiet { text: "Everything Nevermore is connected to right now, including relays it reached to read people you follow (outbox)." }
+                    Repeater {
+                        model: settings.relays
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Rectangle {
+                                width: 9; height: 9; radius: 4.5
+                                color: modelData.status === "connected" ? Skin.live
+                                     : modelData.status === "connecting" ? Skin.warn : Skin.danger
+                                Accessible.name: modelData.status
+                            }
+                            Text { Layout.fillWidth: true; text: modelData.url; elide: Text.ElideRight; textFormat: Text.PlainText
+                                color: modelData.role === "yours" ? Skin.text : Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
+                            Text { text: modelData.role === "yours" ? modelData.status : modelData.role + " · " + modelData.status
+                                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                            SmallButton { visible: modelData.role === "yours"; text: "Remove"; onClicked: Session.removeRelay(modelData.url) }
+                        }
                     }
                 }
                 Item { Layout.preferredHeight: 16 }
             }
+        }
         }
     }
 }

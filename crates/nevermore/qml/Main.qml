@@ -24,7 +24,7 @@ Window {
         function onChanged() {
             if (Session.state === "signedIn" && Session.npub !== root.lastNpub) root.addingAccount = false
             if (Session.state === "signedIn") root.lastNpub = Session.npub
-            if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
+            if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open() }
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
