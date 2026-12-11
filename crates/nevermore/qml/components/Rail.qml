@@ -6,6 +6,8 @@ import app.nevermore
 Rectangle {
     id: rail
     property string current: "decks"
+    /// Conversations with unread messages.
+    property int unread: 0
     signal navigate(string target)
 
     implicitWidth: Skin.chrome === "floatingRail" ? 60 : 64
@@ -44,10 +46,29 @@ Rectangle {
             IconButton {
                 required property var modelData
                 Layout.alignment: Qt.AlignHCenter
+                id: railButton
                 iconPath: modelData.icon
-                label: modelData.label
+                readonly property int count: modelData.key === "messages" ? rail.unread : 0
+                label: modelData.label + (count > 0 ? " (" + count + " unread)" : "")
                 selected: rail.current === modelData.key
                 onClicked: rail.navigate(modelData.key)
+                Rectangle {
+                    visible: railButton.count > 0
+                    anchors { right: parent.right; top: parent.top; rightMargin: 2; topMargin: 2 }
+                    width: Math.max(16, badgeText.implicitWidth + 8)
+                    height: 16
+                    radius: 8
+                    color: Skin.accent
+                    Text {
+                        id: badgeText
+                        anchors.centerIn: parent
+                        text: railButton.count > 9 ? "9+" : railButton.count
+                        color: Skin.onAccent
+                        font.family: Skin.bodyFont
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
+                }
             }
         }
         Item { Layout.fillHeight: true }

@@ -77,6 +77,20 @@ async fn messages_round_trip() {
     let convs = core.conversations().await;
     assert_eq!(core.messages(&convs[0].id, 50).await.len(), 2, "your copy is kept");
     assert!(!convs[0].request, "answered conversations aren't requests");
+    assert!(!convs[0].unread, "requests and your own last message aren't unread");
+
+    // They answer: unread until you look.
+    let again = EventBuilder::new(Kind::PrivateDirectMessage, "thanks!")
+        .tag(Tag::public_key(me.public_key()))
+        .custom_created_at(Timestamp::now() + 5)
+        .finalize_unsigned(stranger.public_key());
+    theirs.send_event(&GiftWrapBuilder::new(me.public_key(), again).finalize(&stranger).unwrap()).await.unwrap();
+    assert_eq!(core.sync_messages().await, 1);
+    let convs = core.conversations().await;
+    assert!(convs[0].unread);
+    assert!(core.messages_in_use().await, "Messages was used: it syncs at startup from now on");
+    core.mark_conversation_read(&convs[0].id, convs[0].last_at).await;
+    assert!(!core.conversations().await[0].unread);
 
     // The stranger opens the answer with rust-nostr.
     let mine = theirs
@@ -93,7 +107,7 @@ async fn messages_round_trip() {
         }
         v
     };
-    assert_eq!(opened.len(), 1);
+    assert_eq!(opened.len(), 1, "only your answer is to them");
     assert_eq!(opened[0].sender, me.public_key());
     assert_eq!(opened[0].rumor.content, "hi back");
     // Wraps don't reveal the sender.

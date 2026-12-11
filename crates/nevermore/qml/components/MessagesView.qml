@@ -93,7 +93,7 @@ Item {
                 HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: view.openConversation(row.modelData.id) }
                 Accessible.role: Accessible.Button
-                Accessible.name: modelData.title + ": " + modelData.last_text
+                Accessible.name: modelData.title + (modelData.unread ? " (unread)" : "") + ": " + modelData.last_text
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 14
@@ -115,11 +115,16 @@ Item {
                             Layout.fillWidth: true
                             Text { Layout.fillWidth: true; text: row.modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
                                 color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; font.weight: Font.DemiBold }
-                            Text { text: view.ago(row.modelData.last_at); color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                            Text { text: view.ago(row.modelData.last_at); color: row.modelData.unread ? Skin.accent : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                         }
-                        Text { Layout.fillWidth: true; text: (row.modelData.last_mine ? "You: " : "") + row.modelData.last_text
-                            textFormat: Text.PlainText; elide: Text.ElideRight; maximumLineCount: 1
-                            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 2 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text { Layout.fillWidth: true; text: (row.modelData.last_mine ? "You: " : "") + row.modelData.last_text
+                                textFormat: Text.PlainText; elide: Text.ElideRight; maximumLineCount: 1
+                                color: row.modelData.unread ? Skin.text : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 2 }
+                            Rectangle { visible: row.modelData.unread === true; width: 8; height: 8; radius: 4; color: Skin.accent }
+                        }
                     }
                 }
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Skin.line; opacity: 0.6 }

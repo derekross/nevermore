@@ -121,6 +121,7 @@ Window {
 
             Rail {
                 Layout.fillHeight: true
+                unread: inbox.unreadCount
                 visible: Skin.chrome !== "workspaceBar"
                 onNavigate: (target) => {
                     if (target === "compose") composer.compose()
@@ -292,6 +293,18 @@ Window {
     SearchBox { id: searchBox; onOpenSpec: (spec) => detail.open(spec) }
     ReportDialog { id: reportDialog }
     ZapDialog { id: zapDialog }
+    // Counts unread conversations for the rail, and keeps messages coming in
+    // the background once you've used Messages on this account.
+    Messages { id: inbox; property string startedFor: "" }
+    Connections {
+        target: Session
+        function onChanged() {
+            if (Session.state === "signedIn" && inbox.startedFor !== Session.npub) {
+                inbox.startedFor = Session.npub
+                inbox.start()
+            }
+        }
+    }
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
     function openZap(pubkey, eventId, name) { zapDialog.openFor(pubkey, eventId, name) }

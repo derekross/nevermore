@@ -86,6 +86,9 @@ pub struct Conversation {
     pub count: u32,
     /// From someone outside your network whom you haven't answered.
     pub request: bool,
+    /// Their last message is newer than when you last looked (not for
+    /// requests: those never count as unread).
+    pub unread: bool,
 }
 
 /// Why a wrap couldn't be opened.
@@ -233,6 +236,26 @@ impl Core {
         added
     }
 
+    /// You've looked at a conversation up to `at`.
+    pub async fn mark_conversation_read(&self, conversation: &str, at: u64) {
+        let Some(me) = self.account().await else { return };
+        let scope = format!("dmread:{}", me.to_hex());
+        let before = self.store.get_value(&scope, conversation).await.ok().flatten().and_then(|v| v.parse().ok());
+        if before.is_none_or(|b: u64| at > b) {
+            let _ = self.store.set_value(&scope, conversation, &at.to_string()).await;
+            // Badges elsewhere refresh.
+            let _ = self.events.send(crate::CoreEvent::Messages { opened: 0, total: 0 });
+        }
+    }
+
+    /// Whether Messages was ever opened for this account (only then does
+    /// Nevermore fetch and open messages by itself at startup: opening asks
+    /// your signer to decrypt).
+    pub async fn messages_in_use(&self) -> bool {
+        let Some(me) = self.account().await else { return false };
+        self.store.get_value(&format!("dm:{}", me.to_hex()), "fetched").await.ok().flatten().is_some()
+    }
+
     /// Your conversations, most recent first.
     pub async fn conversations(self: &Arc<Self>) -> Vec<Conversation> {
         let Some(me) = self.account().await else { return Vec::new() };
@@ -247,6 +270,14 @@ impl Core {
             (t.ready, scores)
         };
         let safelist = self.trust.read().await.safelist.clone();
+        let read: std::collections::HashMap<String, u64> = self
+            .store
+            .values(&format!("dmread:{}", me.to_hex()))
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| v.parse().ok().map(|v| (k, v)))
+            .collect();
         rows.into_iter()
             .map(|r| {
                 let last = UnsignedEvent::from_json(&r.last_json).ok();
@@ -265,14 +296,17 @@ impl Core {
                             )
                         )
                 });
+                let request = graph_ready && r.sent_by_me == 0 && !known;
+                let last_mine = last.as_ref().is_some_and(|l| l.pubkey == me);
                 Conversation {
                     id: r.conversation.clone(),
                     people,
                     last_text: last.as_ref().map(preview).unwrap_or_default(),
                     last_at: r.last_at,
-                    last_mine: last.as_ref().is_some_and(|l| l.pubkey == me),
+                    last_mine,
                     count: r.count,
-                    request: graph_ready && r.sent_by_me == 0 && !known,
+                    request,
+                    unread: !request && !last_mine && r.last_at > read.get(&r.conversation).copied().unwrap_or(0),
                 }
             })
             .collect()

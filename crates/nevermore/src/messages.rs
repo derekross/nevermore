@@ -27,6 +27,8 @@ pub mod qobject {
         #[qproperty(bool, sending, READ, NOTIFY = changed)]
         #[qproperty(QString, error, READ, NOTIFY = changed)]
         #[qproperty(i32, request_count, cxx_name = "requestCount", READ, NOTIFY = changed)]
+        /// Conversations with something you haven't seen (requests don't count).
+        #[qproperty(i32, unread_count, cxx_name = "unreadCount", READ, NOTIFY = changed)]
         type Messages = super::MessagesRust;
 
         #[qsignal]
@@ -36,6 +38,10 @@ pub mod qobject {
         /// Fetch and open new messages.
         #[qinvokable]
         fn sync(self: Pin<&mut Messages>);
+        /// At startup: sync only if Messages was used before on this account
+        /// (opening messages asks your signer), else just count.
+        #[qinvokable]
+        fn start(self: Pin<&mut Messages>);
         /// Show a conversation (its id: the people in it).
         #[qinvokable]
         fn open(self: Pin<&mut Messages>, conversation: &QString);
@@ -69,6 +75,7 @@ pub struct MessagesRust {
     sending: bool,
     error: QString,
     request_count: i32,
+    unread_count: i32,
     /// Re-renders left while profiles are still arriving.
     retries: u8,
 }
@@ -138,7 +145,14 @@ impl qobject::Messages {
         let current = self.current.to_string();
         let qt = self.qt_thread();
         app::spawn(async move {
-            let convs = core.conversations().await;
+            let mut convs = core.conversations().await;
+            // Looking at a conversation reads it.
+            if let Some(c) = convs.iter_mut().find(|c| c.id == current) {
+                if c.unread {
+                    core.mark_conversation_read(&c.id, c.last_at).await;
+                }
+                c.unread = false;
+            }
             let mut people: Vec<PublicKey> =
                 convs.iter().flat_map(|c| c.people.iter().filter_map(|h| PublicKey::from_hex(h).ok())).collect();
             let current_people = nm_core::dms::conversation_people(&current);
@@ -165,10 +179,12 @@ impl qobject::Messages {
                         "last_mine": c.last_mine,
                         "count": c.count,
                         "request": c.request,
+                        "unread": c.unread,
                     })
                 })
                 .collect();
             let requests = convs.iter().filter(|c| c.request).count() as i32;
+            let unread = convs.iter().filter(|c| c.unread).count() as i32;
             let missing = people.iter().any(|p| who.get(p).is_none_or(|w| w.0.is_empty()));
             let (messages, title, request) = if current.is_empty() {
                 (Vec::new(), String::new(), false)
@@ -220,6 +236,7 @@ impl qobject::Messages {
                     r.conversations_json = QString::from(serde_json::to_string(&list).unwrap_or_default().as_str());
                     r.messages_json = QString::from(serde_json::to_string(&messages).unwrap_or_default().as_str());
                     r.request_count = requests;
+                    r.unread_count = unread;
                     if !title.is_empty() {
                         r.title = QString::from(title.as_str());
                     }
@@ -256,6 +273,15 @@ impl qobject::Messages {
                 this.as_mut().changed();
                 this.reload();
             });
+        });
+    }
+
+    pub fn start(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let in_use = core.messages_in_use().await;
+            let _ = qt.queue(move |this| if in_use { this.sync() } else { this.reload() });
         });
     }
 
