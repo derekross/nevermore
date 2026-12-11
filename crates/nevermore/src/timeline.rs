@@ -126,6 +126,8 @@ const ROLE_VIDEOS: i32 = 0x010f;
 const ROLE_POW: i32 = 0x0110;
 const ROLE_SHAPE: i32 = 0x0111;
 const ROLE_LINK: i32 = 0x0112;
+/// The note a like, zap or reply is about: {id, author, pubkey, text}, or "".
+const ROLE_CONTEXT: i32 = 0x0113;
 
 pub struct TimelineRust {
     loading: bool,
@@ -266,6 +268,13 @@ impl qobject::Timeline {
                         hit = true;
                     }
                 }
+                if let Some(c) = row.context.as_mut()
+                    && c.found.is_none()
+                    && let Some(v) = found.get(&c.id)
+                {
+                    c.found = Some(v.clone());
+                    hit = true;
+                }
                 if hit {
                     touched.push(i as i32);
                 }
@@ -273,6 +282,7 @@ impl qobject::Timeline {
         }
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_QUOTES);
+        roles.append(ROLE_CONTEXT);
         roles.append(ROLE_REPLY_TO);
         roles.append(ROLE_AVATAR);
         roles.append(ROLE_REPOSTED_BY);
@@ -322,6 +332,7 @@ impl qobject::Timeline {
                     || r.reposted_by.is_some_and(|pk| who.contains_key(&pk))
                     || r.content.as_ref().is_some_and(|c| c.mentions.iter().any(|m| names.contains_key(m)))
                     || r.quoted.iter().any(|(_, q)| q.as_ref().is_some_and(|(pk, _)| names.contains_key(pk)))
+                    || r.context.as_ref().is_some_and(|c| c.found.is_some())
                     || r.reply_to.is_some_and(|pk| names.contains_key(&pk))
             })
             .map(|(i, _)| i as i32)
@@ -331,6 +342,7 @@ impl qobject::Timeline {
         roles.append(ROLE_AUTHOR);
         roles.append(ROLE_HTML);
         roles.append(ROLE_QUOTES);
+        roles.append(ROLE_CONTEXT);
         roles.append(ROLE_REPLY_TO);
         roles.append(ROLE_AVATAR);
         roles.append(ROLE_REPOSTED_BY);
@@ -547,6 +559,21 @@ impl qobject::Timeline {
                 Some(pk) => s(&self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk))),
                 None => s(""),
             },
+            ROLE_CONTEXT => match &r.context {
+                Some(c) => {
+                    let v = match &c.found {
+                        Some((pk, text)) => serde_json::json!({
+                            "id": c.id.to_hex(),
+                            "author": self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk)),
+                            "pubkey": pk.to_hex(),
+                            "text": crate::content::to_plain(text, |k| self.names.get(k).cloned(), 280),
+                        }),
+                        None => serde_json::json!({ "id": c.id.to_hex(), "author": "", "pubkey": "", "text": "" }),
+                    };
+                    s(&v.to_string())
+                }
+                None => s(""),
+            },
             ROLE_QUOTES => {
                 let list: Vec<serde_json::Value> = r
                     .quoted
@@ -556,7 +583,7 @@ impl qobject::Timeline {
                             "id": id.to_hex(),
                             "author": self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk)),
                             "pubkey": pk.to_hex(),
-                            "text": text,
+                            "text": crate::content::to_plain(text, |k| self.names.get(k).cloned(), 280),
                         }),
                         None => serde_json::json!({ "id": id.to_hex(), "author": "", "pubkey": "", "text": "" }),
                     })
@@ -584,6 +611,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_AVATAR, QByteArray::from("avatar"));
         roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
         roles.insert(ROLE_LINK, QByteArray::from("link"));
+        roles.insert(ROLE_CONTEXT, QByteArray::from("context"));
         roles.insert(ROLE_POW, QByteArray::from("pow"));
         roles.insert(ROLE_SHAPE, QByteArray::from("shape"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));
@@ -651,6 +679,8 @@ fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread
         .filter_map(|r| r.subject)
         .collect();
     wanted.extend(originals.iter().map(|id| (*id, Vec::new())));
+    // What likes, zaps and replies are about.
+    wanted.extend(rows.iter().filter_map(|r| r.context.as_ref()).map(|c| (c.id, c.relays.clone())));
     if wanted.is_empty() {
         return;
     }
@@ -659,7 +689,11 @@ fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread
         let ids: Vec<EventId> = wanted.iter().map(|(id, _)| *id).collect();
         let hints: Vec<RelayUrl> = wanted.iter().flat_map(|(_, h)| h.iter().cloned()).collect();
         let events = core.fetch_by_ids(&ids, &hints).await;
-        let authors: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
+        // Authors, and people mentioned in those notes (shown as @name).
+        let mut authors: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
+        authors.extend(events.iter().flat_map(|e| e.tags.public_keys()).take(200));
+        authors.sort();
+        authors.dedup();
         core.fetch_missing_profiles(authors.clone());
         let names = names_for(&core.profiles(&authors).await);
         let found: HashMap<EventId, (PublicKey, String)> =

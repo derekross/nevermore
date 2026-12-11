@@ -28,6 +28,7 @@ const QML: &[&str] = &[
     "qml/components/PopItem.qml",
     "qml/components/PopSeparator.qml",
     "qml/components/GifPicker.qml",
+    "qml/components/ContextNote.qml",
     "qml/components/ProfileEditor.qml",
     "qml/components/ProfileHeader.qml",
     "qml/components/QuoteCard.qml",

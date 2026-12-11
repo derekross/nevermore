@@ -16,6 +16,10 @@ Item {
     property var images: []
     property bool autoload: false
     property string quotes: "[]"
+    /// The note a like, zap or reply is about (JSON, "" for none).
+    property string context: ""
+    /// Hidden in threads, where the conversation is already on screen.
+    property bool showContext: true
     property string replyTo: ""
     property string avatar: ""
     property string repostedBy: ""
@@ -164,6 +168,14 @@ Item {
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 1
             elide: Text.ElideRight
+        }
+        // What this like, zap or reply is about, above it (conversation order).
+        ContextNote {
+            visible: card.showContext && card.context.length > 0 && !card.collapsed
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            note: card.context.length > 0 ? JSON.parse(card.context) : ({})
+            onOpen: (spec) => card.linkActivated(spec)
         }
         Text {
             Layout.fillWidth: true

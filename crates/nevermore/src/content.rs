@@ -280,9 +280,50 @@ pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show
     out
 }
 
+/// One-line plain text for previews: mentions as @name, links as their short
+/// label, images and quotes dropped.
+pub fn to_plain(text: &str, name: impl Fn(&PublicKey) -> Option<String>, max: usize) -> String {
+    let c = parse_with_emoji(text, &Default::default());
+    let mut out = String::new();
+    for seg in &c.segs {
+        match seg {
+            Seg::Text(t) => out.push_str(t),
+            Seg::Break => out.push(' '),
+            Seg::Mention(pk) => {
+                out.push('@');
+                out.push_str(&name(pk).unwrap_or_else(|| crate::rows::short_npub(pk)));
+            }
+            Seg::Reference(_, label) => out.push_str(label),
+            Seg::Quote(_) => {}
+            Seg::Link(url) => out.push_str(&link_label(url)),
+            Seg::Hashtag(h) => {
+                out.push('#');
+                out.push_str(h);
+            }
+            Seg::Emoji { code, .. } => out.push_str(&format!(":{code}:")),
+        }
+    }
+    let joined = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() > max {
+        let mut s: String = joined.chars().take(max).collect();
+        s.push('…');
+        s
+    } else {
+        joined
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_previews_name_mentions() {
+        let k = Keys::generate().public_key();
+        let text = format!("hi nostr:{} see https://example.com/x.jpg #tag", k.to_bech32().unwrap());
+        let plain = to_plain(&text, |_| Some("Mara".into()), 280);
+        assert_eq!(plain, "hi @Mara see #tag");
+    }
 
     #[test]
     fn escapes_untrusted_markup() {

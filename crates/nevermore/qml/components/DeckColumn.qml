@@ -140,6 +140,8 @@ FocusScope {
                 repostedBy: model.repostedBy
                 videos: model.videos
                 link: model.link
+                context: model.context
+                showContext: column.focusId.length === 0
                 focused: column.focusId.length > 0 && index === column.focusIndex
                 threadAbove: column.focusIndex > 0 && index > 0 && index <= column.focusIndex
                 threadBelow: column.focusIndex > 0 && index < column.focusIndex

@@ -30,6 +30,37 @@ pub struct Row {
     pub subject: Option<EventId>,
     /// NIP-13 proof of work of the shown note, in committed bits.
     pub pow: u8,
+    /// The note this row is about, shown under it: what a like or zap was
+    /// for, or what a reply answers. Filled in when it's found.
+    pub context: Option<Context>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Context {
+    pub id: EventId,
+    /// Where to look for it (the tag's relay hint).
+    pub relays: Vec<RelayUrl>,
+    /// (author, preview text) once found.
+    pub found: Option<(PublicKey, String)>,
+}
+
+/// What a like, zap or reply is about.
+pub fn context_of(event: &Event) -> Option<Context> {
+    match event.kind {
+        Kind::Reaction | Kind::ZapReceipt => {
+            // NIP-25 / NIP-57: the last e tag is the target.
+            let tag = event.tags.iter().filter(|t| t.kind() == "e").last()?;
+            let s = tag.as_slice();
+            let id = EventId::from_hex(s.get(1)?).ok()?;
+            let relays = s.get(2).and_then(|r| RelayUrl::parse(r).ok()).into_iter().collect();
+            Some(Context { id, relays, found: None })
+        }
+        Kind::TextNote | Kind::Comment if nm_core::is_reply(event) => {
+            let parent = nm_core::reply_parent(event)?;
+            Some(Context { id: parent.id, relays: parent.relay.into_iter().collect(), found: None })
+        }
+        _ => None,
+    }
 }
 
 impl Row {
@@ -75,6 +106,7 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             reposted_by: None,
             subject: None,
             pow: 0,
+            context: None,
         },
     };
     r.subject = original.map(|o| o.id).or_else(|| reposted_id(repost));
@@ -87,9 +119,14 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
     r
 }
 
-/// A short plain-text preview of a quoted note.
+/// A quoted (or context) note: its author and raw text, capped. Rendered to
+/// plain text with live names when shown (`content::to_plain`).
 pub fn quote_preview(e: &Event) -> (PublicKey, String) {
-    (e.pubkey, preview(&e.content, 280))
+    let text = match e.kind {
+        Kind::LongFormTextNote => tag_value(e, "title").unwrap_or_else(|| "Untitled article".into()),
+        _ => e.content.chars().take(2000).collect(),
+    };
+    (e.pubkey, text)
 }
 
 /// Short, readable fallback for someone without a profile name.
@@ -213,6 +250,7 @@ pub fn row(event: &Event) -> Row {
             None
         },
         pow: nm_core::pow::pow_of(event),
+        context: context_of(event),
     }
 }
 
@@ -310,6 +348,27 @@ mod tests {
             .finalize(&fan)
             .unwrap();
         assert_eq!(row(&like).target(), note.id);
+        assert_eq!(row(&like).context.map(|c| c.id), Some(note.id), "shows what was liked");
+    }
+
+    #[test]
+    fn replies_show_what_they_answer_and_notes_dont() {
+        let (a, b) = (Keys::generate(), Keys::generate());
+        let root = ev(&a, Kind::TextNote, "root", vec![]);
+        let mid = ev(&b, Kind::TextNote, "mid", vec![]);
+        let reply = ev(
+            &a,
+            Kind::TextNote,
+            "leaf",
+            vec![
+                Tag::parse(["e", &root.id.to_hex(), "", "root"]).unwrap(),
+                Tag::parse(["e", &mid.id.to_hex(), "wss://relay.example", "reply"]).unwrap(),
+            ],
+        );
+        let c = row(&reply).context.expect("a reply has context");
+        assert_eq!(c.id, mid.id, "the note it answers, not the root");
+        assert_eq!(c.relays.len(), 1);
+        assert!(row(&root).context.is_none());
     }
 
     #[test]
@@ -353,6 +412,7 @@ mod tests {
         // Without it the row waits for the original.
         let waiting = repost_row(&forged, None);
         assert_eq!(waiting.subject, Some(original.id));
+        assert!(waiting.context.is_none(), "a repost is not about another note");
         assert!(waiting.content.is_none());
     }
 

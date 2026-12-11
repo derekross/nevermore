@@ -15,6 +15,8 @@ pub mod qobject {
         // "starting" | "unavailable" | "signedOut" | "connecting" | "signedIn"
         #[qproperty(QString, state, READ, NOTIFY = changed)]
         #[qproperty(QString, npub, READ, NOTIFY = changed)]
+        /// The signed-in account's public key in hex ("" when signed out).
+        #[qproperty(QString, hex, READ, NOTIFY = changed)]
         #[qproperty(QString, message, READ, NOTIFY = changed)]
         #[qproperty(QString, connect_link, cxx_name = "connectLink", READ, NOTIFY = changed)]
         /// The connect link as a QR code: an SVG path on a `connectQrSize` grid.
@@ -90,6 +92,7 @@ use crate::app;
 pub struct SessionRust {
     state: QString,
     npub: QString,
+    hex: QString,
     message: QString,
     connect_link: QString,
     connect_qr: QString,
@@ -105,6 +108,7 @@ impl Default for SessionRust {
         Self {
             state: QString::from("starting"),
             npub: QString::default(),
+            hex: QString::default(),
             message: QString::default(),
             connect_link: QString::default(),
             connect_qr: QString::default(),
@@ -133,6 +137,8 @@ impl qobject::Session {
     }
 
     fn set_account(mut self: Pin<&mut Self>, account: Option<PublicKey>) {
+        let hex = account.map(|a| a.to_hex()).unwrap_or_default();
+        self.as_mut().rust_mut().hex = QString::from(hex.as_str());
         let npub = account.and_then(|a| a.to_bech32().ok()).unwrap_or_default();
         self.as_mut().rust_mut().npub = QString::from(npub.as_str());
         match account {
