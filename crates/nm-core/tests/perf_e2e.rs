@@ -51,7 +51,8 @@ async fn ten_thousand_note_column() {
         .collect();
     for chunk in notes.chunks(500) {
         let mut sends = tokio::task::JoinSet::new();
-        for e in chunk.to_vec() {
+        for e in chunk {
+            let e = e.clone();
             let c = seeder.clone();
             sends.spawn(async move { c.send_event(&e).await.map(|_| ()) });
         }
