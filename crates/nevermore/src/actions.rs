@@ -34,6 +34,10 @@ pub mod qobject {
         #[qproperty(f64, hash_rate, cxx_name = "hashRate", READ, NOTIFY = prefs_changed)]
         /// People matching the last searchPeople(): [{pubkey, name, nip05}].
         #[qproperty(QString, people_json, cxx_name = "peopleJson", READ, NOTIFY = prefs_changed)]
+        /// People to mention for the last suggestMentions():
+        /// {query, items: [{pubkey, name, nip05, picture, uri, follow}]}.
+        #[qproperty(QString, mentions_json, cxx_name = "mentionsJson", READ, NOTIFY = mentions_changed)]
+        #[qproperty(bool, mention_relay_search, cxx_name = "mentionRelaySearch", READ, NOTIFY = prefs_changed)]
         /// Files attached to the note being written: [{url, mime, size}].
         #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
         /// Safety screen: {safelist: [{pubkey, name}], filtered: [{pubkey, name, reason, count}]}
@@ -59,6 +63,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "prefsChanged"]
         fn prefs_changed(self: Pin<&mut Actions>);
+        #[qsignal]
+        #[cxx_name = "mentionsChanged"]
+        fn mentions_changed(self: Pin<&mut Actions>);
         /// A post finished (successfully or not); `ok` says which.
         #[qsignal]
         fn finished(self: Pin<&mut Actions>, ok: bool);
@@ -208,6 +215,14 @@ pub mod qobject {
         #[qinvokable]
         fn unreact(self: Pin<&mut Actions>, reaction_id: &QString);
         /// Save your reactions (a JSON array of up to six emoji).
+        /// People to suggest while typing `@query`: local first, then (if
+        /// allowed in Settings) search relays. Answers in mentionsJson.
+        #[qinvokable]
+        #[cxx_name = "suggestMentions"]
+        fn suggest_mentions(self: Pin<&mut Actions>, query: &QString);
+        #[qinvokable]
+        #[cxx_name = "setMentionRelaySearch"]
+        fn set_mention_relay_search(self: Pin<&mut Actions>, on: bool);
         #[qinvokable]
         #[cxx_name = "setReactions"]
         fn set_reactions(self: Pin<&mut Actions>, json: &QString);
@@ -272,6 +287,8 @@ pub struct ActionsRust {
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
+    mentions_json: QString,
+    mention_relay_search: bool,
     wallet_json: QString,
     attachments_json: QString,
     gifs_json: QString,
@@ -332,6 +349,7 @@ impl qobject::Actions {
         {
             let mut r = self.as_mut().rust_mut();
             r.client_tag = prefs.client_tag;
+            r.mention_relay_search = prefs.mention_relay_search;
             r.reactions_json = QString::from(&serde_json::to_string(&prefs.reactions).unwrap_or_default());
             r.pow_bits = prefs.pow_bits as i32;
             r.network_notifications = prefs.notifications_network_only;
@@ -463,6 +481,50 @@ impl qobject::Actions {
     pub fn unreact(self: Pin<&mut Self>, reaction_id: &QString) {
         let Ok(id) = EventId::from_hex(&reaction_id.to_string()) else { return };
         self.run("Took back your reaction", false, move |core, _| async move { core.unreact(&id).await });
+    }
+
+    pub fn suggest_mentions(self: Pin<&mut Self>, query: &QString) {
+        let query = query.to_string();
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        let remote = self.mention_relay_search;
+        app::spawn(async move {
+            let send = |items: Vec<nm_core::MentionCandidate>| {
+                let list: Vec<serde_json::Value> = items
+                    .iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "pubkey": c.pubkey.to_hex(), "name": c.name, "nip05": c.nip05,
+                            "picture": c.picture, "uri": c.uri, "follow": c.follow,
+                        })
+                    })
+                    .collect();
+                let json = serde_json::json!({ "query": query, "items": list }).to_string();
+                let _ = qt.queue(move |mut this| {
+                    this.as_mut().rust_mut().mentions_json = QString::from(json.as_str());
+                    this.mentions_changed();
+                });
+            };
+            // What's stored answers at once; relays only if that's thin.
+            let local = core.mention_candidates(&query, 6, false).await;
+            let thin = local.len() < 4;
+            send(local);
+            if remote && thin && query.trim().chars().count() >= 2 {
+                send(core.mention_candidates(&query, 6, true).await);
+            }
+        });
+    }
+
+    pub fn set_mention_relay_search(self: Pin<&mut Self>, on: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.mention_relay_search = on;
+            let _ = core.set_prefs(prefs).await;
+            let prefs = core.prefs().await;
+            let _ = qt.queue(move |this| this.apply_prefs(&prefs));
+        });
     }
 
     pub fn set_reactions(self: Pin<&mut Self>, json: &QString) {

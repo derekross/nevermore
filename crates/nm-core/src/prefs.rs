@@ -14,6 +14,9 @@ const FILE: &str = "prefs.json";
 pub struct Prefs {
     /// Add `["client", "Nevermore"]` to public posts.
     pub client_tag: bool,
+    /// While typing `@name`, also ask search relays when nothing you have
+    /// stored matches (sends what you typed to them).
+    pub mention_relay_search: bool,
     /// Proof of work for my posts, in leading zero bits. 0 = off.
     pub pow_bits: u8,
     /// Which kinds get proof of work by default (notes and comments).
@@ -73,6 +76,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             client_tag: true,
+            mention_relay_search: true,
             pow_bits: 0,
             pow_kinds: vec![1, 1111],
             notifications_network_only: false,

@@ -56,7 +56,8 @@ impl Core {
         let account = signer.account();
         let prefs = self.prefs.read().await.clone();
 
-        let mut unsigned = add_client_tag(builder.finalize_unsigned(account), prefs.client_tag);
+        let mut unsigned =
+            crate::add_mention_tags(add_client_tag(builder.finalize_unsigned(account), prefs.client_tag));
         let bits = match pow_choice {
             PowChoice::Off => 0,
             PowChoice::Bits(b) => b.min(32),

@@ -30,7 +30,7 @@ Popup {
 
     Connections {
         target: Actions
-        function onFinished(ok) { if (ok) { editor.text = ""; composer.close() } }
+        function onFinished(ok) { if (ok) { editor.text = ""; mentions.reset(); composer.close() } }
     }
 
     background: Rectangle {
@@ -92,11 +92,14 @@ Popup {
                 background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
                     border.width: editor.activeFocus ? 2 : 1; border.color: editor.activeFocus ? Skin.link : Skin.line }
                 Accessible.name: composer.replyTo ? "Reply" : "Note"
+                Keys.onShortcutOverride: (e) => mentions.override(e)
                 Keys.onPressed: (e) => {
+                    if (mentions.key(e)) return
                     if ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) {
                         composer.send(); e.accepted = true
                     }
                 }
+                MentionPopup { id: mentions; editor: editor }
             }
         }
 
@@ -284,13 +287,21 @@ Popup {
     }
 
     // Test hook: send `text` with `bits` of proof of work.
+    // Test hook: type `text` (e.g. "gm @ma") to see suggestions.
+    function testType(text) { typeLater.text = text; typeLater.start() }
+    Timer { id: typeLater; property string text; interval: 6000
+        onTriggered: { editor.forceActiveFocus(); editor.insert(editor.cursorPosition, text) } }
+    function testMentionPost(rest) { mentionPost.rest = rest; mentionPost.start() }
+    Timer { id: mentionPost; property string rest; interval: 10000
+        onTriggered: { mentions.accept(0); editor.insert(editor.cursorPosition, rest); composer.send() } }
     function testSend(text, bits) { editor.text = text; pow = bits; send() }
     // Test hook (--voice, ephemeral only): record for `ms`, then post.
     function testVoice(ms) { voiceRecorder.active = true; voiceStop.interval = ms; voiceStop.start() }
     Timer { id: voiceStop; onTriggered: if (voiceRecorder.item) voiceRecorder.item.finish() }
     function send() {
         if (!sendButton.enabled) return
-        if (replyTo) Actions.reply(replyTo.id, editor.text, pow)
-        else Actions.post(editor.text, pow)
+        const text = mentions.expand(editor.text)
+        if (replyTo) Actions.reply(replyTo.id, text, pow)
+        else Actions.post(text, pow)
     }
 }

@@ -204,7 +204,7 @@ Popup {
                     Layout.fillHeight: true
                     TextArea {
                         id: bodyArea
-                        placeholderText: "Write in Markdown…\n\n## Headings, **bold**, *italic*, [links](https://…), ![images](https://…), > quotes, `code`\nMention people with nostr:npub…"
+                        placeholderText: "Write in Markdown…\n\n## Headings, **bold**, *italic*, [links](https://…), ![images](https://…), > quotes, `code`\nType @ to mention someone"
                         placeholderTextColor: Skin.textMuted
                         color: Skin.text
                         font.family: Skin.monoFont
@@ -216,6 +216,9 @@ Popup {
                         background: Rectangle { color: Skin.inset; radius: Skin.pill > 0 ? 12 : 2
                             border.width: bodyArea.activeFocus ? 2 : 1; border.color: bodyArea.activeFocus ? Skin.link : Skin.line }
                         Accessible.name: "Article body (Markdown)"
+                        Keys.onShortcutOverride: (e) => bodyMentions.override(e)
+                        Keys.onPressed: (e) => bodyMentions.key(e)
+                        MentionPopup { id: bodyMentions; editor: bodyArea; literal: true }
                     }
                 }
                 Text {

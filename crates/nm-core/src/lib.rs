@@ -23,6 +23,7 @@ pub mod links;
 mod lists;
 pub mod live;
 pub mod mcp;
+pub mod mentions;
 pub mod migration;
 pub mod nests;
 pub mod nip85;
@@ -64,6 +65,7 @@ pub use feeds::{
 };
 pub use feedspec::FeedSpec;
 pub use lists::{MuteItem, Mutes, ReportKind};
+pub use mentions::{MentionCandidate, add_mention_tags};
 pub use nm_trust;
 pub use nostr_sdk;
 pub use prefs::{DEFAULT_REACTIONS, Prefs, valid_reaction};

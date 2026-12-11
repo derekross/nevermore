@@ -218,6 +218,12 @@ Popup {
                         }
                     }
                     Quiet { text: "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages." }
+                    Toggle {
+                        text: "Search relays for people to mention"
+                        checked: Actions.mentionRelaySearch
+                        onToggled: Actions.setMentionRelaySearch(checked)
+                    }
+                    Quiet { text: "Typing @name suggests people from what's already on this computer, people you follow first. When nothing here matches, this also asks your search relays, which sends them what you typed." }
                     RowLayout {
                         spacing: 10
                         Toggle {

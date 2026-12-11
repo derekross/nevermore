@@ -28,6 +28,9 @@ Window {
             if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
             if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
+            // Test hooks: type into a new note (mention suggestions); with
+            // --mention-post, pick the first suggestion and post it.
+            if (Session.state === "signedIn" && root.arg("type").length > 0) { composer.compose(); composer.testType(root.arg("type")); if (root.arg("mention-post").length > 0) composer.testMentionPost(root.arg("mention-post")) }
             if (Session.state === "signedIn" && root.arg("voice").length > 0) { composer.compose(); composer.testVoice(parseInt(root.arg("voice"))) }
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
@@ -244,7 +247,7 @@ Window {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
-                text: "j/k move    h/l column    n new    / search    r reply    f like    z zap    b repost    ctrl+k assistant    ctrl+, settings"
+                text: "j/k move    h/l column    n new    / search    r reply    f react    z zap    b repost    ctrl+k assistant    ctrl+, settings"
                 color: Skin.textMuted
                 font.family: Skin.monoFont
                 font.pixelSize: 11
