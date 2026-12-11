@@ -1,0 +1,12 @@
+[package]
+name = "nm-trust"
+description = "Nevermore trust: web-of-trust scores, attestations (compromised and migrated keys), spam heuristics and verdicts. Pure logic, no I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nostr = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+nostr = { workspace = true, features = ["std", "os-rng"] }

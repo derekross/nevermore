@@ -1806,6 +1806,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nm-trust"
+version = "0.1.0"
+dependencies = [
+ "nostr",
+]
+
+[[package]]
 name = "nostr"
 version = "0.45.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
