@@ -40,7 +40,10 @@ pub use accounts::Accounts;
 pub use badges::Badge;
 pub use blossom::{DEFAULT_BLOSSOM_SERVERS, Uploaded, note_with_media};
 pub use client_tag::{CLIENT_NAME, add_client_tag};
-pub use feeds::{Feed, FeedKind, LinkTarget, avatar_shape, display_name, is_reply, reply_parents, resolve_link};
+pub use feeds::{
+    Feed, FeedKind, LinkTarget, ParentRef, avatar_shape, display_name, is_reply, reply_parent, reply_parents,
+    resolve_link,
+};
 pub use feedspec::FeedSpec;
 pub use lists::{MuteItem, Mutes, ReportKind};
 pub use nm_trust;

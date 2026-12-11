@@ -33,6 +33,10 @@ Item {
     signal replyRequested()
     signal linkActivated(string link)
     property bool current: false
+    /// Threads: the opened note, and the line joining it to its ancestors.
+    property bool focused: false
+    property bool threadAbove: false
+    property bool threadBelow: false
 
     readonly property int headerHeight: repostedBy.length > 0 ? 22 : 0
     readonly property bool hasActions: eventId.length > 0 && action === ""
@@ -109,6 +113,25 @@ Item {
         font.pixelSize: Skin.bodySize - 2
     }
 
+    // Thread line between avatars of the conversation leading here.
+    Rectangle {
+        visible: card.threadAbove && !card.collapsed
+        x: 16 + 20 - 1; width: 2; y: 0; height: 16 + card.headerHeight
+        color: Skin.lineActive
+    }
+    Rectangle {
+        visible: card.threadBelow && !card.collapsed
+        x: 16 + 20 - 1; width: 2; y: 16 + card.headerHeight + 40; height: card.height - y
+        color: Skin.lineActive
+    }
+    // The opened note: an accent bar.
+    Rectangle {
+        visible: card.focused && !card.collapsed
+        x: Skin.chrome === "floatingRail" ? 6 : 0; width: 3
+        y: Skin.chrome === "floatingRail" ? 12 : 6; height: card.height - 2 * y
+        radius: 1.5
+        color: Skin.accent
+    }
     Avatar {
         visible: !card.collapsed
         x: 16

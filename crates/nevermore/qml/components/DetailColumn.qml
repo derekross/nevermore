@@ -69,6 +69,7 @@ Item {
 
                 title: detail.titleFor(spec)
                 active: true
+                focusId: spec.startsWith("thread:") ? spec.slice(7) : ""
                 model: timeline
                 banner: isProfile ? profileBanner : null
                 body: !isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody)

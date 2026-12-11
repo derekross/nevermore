@@ -10,6 +10,19 @@ FocusScope {
     property bool active: false
     property alias model: list.model
     property alias currentIndex: list.currentIndex
+    /// Threads: the note that was opened. It's highlighted, the conversation
+    /// before it is joined by a thread line, and it's scrolled into view.
+    property string focusId: ""
+    property int focusIndex: -1
+    function findFocus() {
+        if (focusId.length === 0 || !list.model) return
+        const i = list.model.indexOf(focusId)
+        if (i !== focusIndex) {
+            focusIndex = i
+            if (i >= 0) { list.currentIndex = i; list.positionViewAtIndex(i, ListView.Contain) }
+        }
+    }
+    Connections { target: list; function onCountChanged() { column.findFocus() } }
     // Optional content between the title and the list (e.g. a profile header).
     property Component banner: null
     // Optional buttons in the title bar (e.g. back / close).
@@ -113,6 +126,7 @@ FocusScope {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             delegate: NoteCard {
                 required property var model
+                required property int index
                 author: model.author
                 content: model.content
                 age: model.age
@@ -126,6 +140,9 @@ FocusScope {
                 repostedBy: model.repostedBy
                 videos: model.videos
                 link: model.link
+                focused: column.focusId.length > 0 && index === column.focusIndex
+                threadAbove: column.focusIndex > 0 && index > 0 && index <= column.focusIndex
+                threadBelow: column.focusIndex > 0 && index < column.focusIndex
                 pow: model.pow
                 shape: model.shape
                 // On screen (with a little margin): videos and GIFs play only then.

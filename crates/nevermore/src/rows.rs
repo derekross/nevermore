@@ -206,7 +206,12 @@ pub fn row(event: &Event) -> Row {
         reply_to: reply_target(event),
         quoted,
         reposted_by: None,
-        subject: None,
+        // A like or zap opens the note it's about (NIP-25: the last e tag).
+        subject: if matches!(event.kind, Kind::Reaction | Kind::ZapReceipt) {
+            event.tags.event_ids().last()
+        } else {
+            None
+        },
         pow: nm_core::pow::pow_of(event),
     }
 }
@@ -294,6 +299,17 @@ mod tests {
         let r = row(&receipt);
         assert_eq!(r.author, zapper.public_key());
         assert_eq!(r.action, "zapped 21 sats");
+    }
+
+    #[test]
+    fn likes_open_the_liked_note() {
+        let (author, fan) = (Keys::generate(), Keys::generate());
+        let note = ev(&author, Kind::TextNote, "hi", vec![]);
+        let like = EventBuilder::new(Kind::Reaction, "+")
+            .tags([Tag::event(note.id), Tag::public_key(author.public_key())])
+            .finalize(&fan)
+            .unwrap();
+        assert_eq!(row(&like).target(), note.id);
     }
 
     #[test]

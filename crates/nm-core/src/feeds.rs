@@ -183,6 +183,48 @@ pub fn is_reply(event: &Event) -> bool {
     }
 }
 
+/// Where a reply's parent is: its id, plus the relay hint and author from
+/// the tag when present (used to fetch it from the right relays).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParentRef {
+    pub id: EventId,
+    pub relay: Option<RelayUrl>,
+    pub author: Option<PublicKey>,
+}
+
+/// The event a reply directly answers.
+/// - NIP-22 comment: the lowercase `e` tag (the root `E` only if there's no `e`).
+/// - NIP-10 kind 1: the `e` tag marked `reply`; else the one marked `root`
+///   (a direct reply to the root); else, for legacy positional tags, the last
+///   unmarked `e`. Tags marked `mention` never count.
+pub fn reply_parent(event: &Event) -> Option<ParentRef> {
+    let tags: Vec<&[String]> = event.tags.iter().map(|t| t.as_slice()).collect();
+    let make = |s: &[String], author_at: usize| -> Option<ParentRef> {
+        Some(ParentRef {
+            id: EventId::from_hex(s.get(1)?).ok()?,
+            relay: s.get(2).filter(|r| !r.is_empty()).and_then(|r| RelayUrl::parse(r).ok()),
+            author: s.get(author_at).and_then(|p| PublicKey::from_hex(p).ok()),
+        })
+    };
+    fn named<'a>(tags: &'a [&'a [String]], name: &'static str) -> impl Iterator<Item = &'a &'a [String]> + 'a {
+        tags.iter().filter(move |s| s.first().map(String::as_str) == Some(name))
+    }
+    match event.kind {
+        Kind::Comment => named(&tags, "e").next().or_else(|| named(&tags, "E").next()).and_then(|s| make(s, 3)),
+        Kind::TextNote => {
+            let marked =
+                |m: &str| named(&tags, "e").find(|s| s.get(3).map(String::as_str) == Some(m)).and_then(|s| make(s, 4));
+            marked("reply").or_else(|| marked("root")).or_else(|| {
+                named(&tags, "e")
+                    .filter(|s| matches!(s.get(3).map(String::as_str), None | Some("")))
+                    .last()
+                    .and_then(|s| make(s, 4))
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The parent and root event ids a reply points to (NIP-10 or NIP-22).
 pub fn reply_parents(event: &Event) -> Vec<EventId> {
     let mut out = Vec::new();
@@ -225,6 +267,43 @@ impl Core {
     }
 
     /// Fetch specific events by id (store first, then relays incl. hints).
+    /// The ancestors of a note, root first (at most 40), fetching each from
+    /// its tag's relay hint and its author's outbox relays as needed.
+    pub async fn thread_ancestors(self: &Arc<Self>, id: EventId) -> Vec<EventId> {
+        let mut chain: Vec<EventId> = Vec::new();
+        let mut cursor = self.fetch_by_ids(&[id], &[]).await.into_iter().next();
+        while let Some(event) = cursor.take() {
+            let Some(parent) = reply_parent(&event) else { break };
+            if parent.id == id || chain.contains(&parent.id) || chain.len() >= 40 {
+                break;
+            }
+            chain.push(parent.id);
+            cursor = self.fetch_parent(&parent).await;
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// One parent event: from the store, else from the tag's relay hint, the
+    /// author's outbox relays (gossip), and the usual relays.
+    async fn fetch_parent(self: &Arc<Self>, parent: &ParentRef) -> Option<Event> {
+        if let Some(e) = self.event(&parent.id).await {
+            return Some(e);
+        }
+        // The tag's relay hint and the relays we know first (quick when the
+        // hint is right), then the author's outbox relays via gossip.
+        let hints: Vec<RelayUrl> = parent.relay.iter().cloned().collect();
+        if let Some(e) = self.fetch_by_ids(&[parent.id], &hints).await.into_iter().find(|e| e.id == parent.id) {
+            return Some(e);
+        }
+        let author = parent.author?;
+        let filter = Filter::new().id(parent.id).author(author);
+        let events = self.client.fetch_events(filter).timeout(Duration::from_secs(6)).await.ok()?;
+        let found = events.into_iter().find(|e| e.id == parent.id)?;
+        self.announce(vec![found.clone()]);
+        Some(found)
+    }
+
     pub async fn fetch_by_ids(self: &Arc<Self>, ids: &[EventId], hints: &[RelayUrl]) -> Vec<Event> {
         let mut found: Vec<Event> = Vec::new();
         let mut missing: Vec<EventId> = Vec::new();
@@ -311,28 +390,17 @@ impl Core {
                 ])]
             }
             FeedKind::Thread(id) => {
-                // The note itself, its ancestors, and replies to any of them.
-                let mut chain: Vec<EventId> = vec![*id];
-                let mut cursor = self.fetch_by_ids(&[*id], &[]).await.into_iter().next();
-                while let Some(event) = cursor.take() {
-                    let parents = reply_parents(&event);
-                    let new: Vec<EventId> = parents.into_iter().filter(|p| !chain.contains(p)).collect();
-                    if new.is_empty() || chain.len() >= 12 {
-                        break;
-                    }
-                    chain.extend(new.iter().copied());
-                    // Follow the reply chain upwards (the last e tag is the direct parent).
-                    cursor = self.fetch_by_ids(&new[new.len() - 1..], &[]).await.into_iter().next();
-                }
-                self.fetch_by_ids(&chain, &[]).await;
+                // The conversation leading to the note (its ancestors, each
+                // fetched from where its tag says it lives), the note, and
+                // the replies to it.
+                let chain = self.thread_ancestors(*id).await;
+                let focus = *id;
                 vec![
-                    Filter::new().ids(chain.iter().copied()),
-                    Filter::new().events(chain.iter().copied()).kinds([Kind::TextNote, Kind::Comment]),
+                    Filter::new().ids(chain.iter().copied().chain([focus])),
+                    Filter::new().event(focus).kinds([Kind::TextNote, Kind::Comment]),
+                    // Opened at the root: the whole conversation under it.
                     Filter::new()
-                        .custom_tags(
-                            SingleLetterTag::from_char('E').expect("E is a valid tag"),
-                            chain.iter().map(|i| i.to_hex()),
-                        )
+                        .custom_tag(SingleLetterTag::from_char('E').expect("E is a valid tag"), focus.to_hex())
                         .kind(Kind::Comment),
                 ]
             }
@@ -636,6 +704,44 @@ mod tests {
         let note = EventId::from_byte_array([0; 32]).to_bech32().unwrap();
         assert!(matches!(resolve_link(&note), Some(LinkTarget::Event { .. })));
         assert_eq!(resolve_link("nostr:garbage"), None);
+    }
+
+    #[test]
+    fn finds_the_direct_parent() {
+        let k = Keys::generate();
+        let id = |n: u8| EventId::from_byte_array([n; 32]).to_hex();
+        let note = |tags: Vec<Vec<String>>| {
+            EventBuilder::new(Kind::TextNote, "x")
+                .tags(tags.into_iter().map(|t| Tag::parse(t).unwrap()))
+                .finalize(&k)
+                .unwrap()
+        };
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Marked: the "reply" tag wins, mentions never count.
+        let marked = note(vec![
+            v(&["e", &id(1), "", "root"]),
+            v(&["e", &id(2), "wss://r.example", "reply", &k.public_key().to_hex()]),
+            v(&["e", &id(3), "", "mention"]),
+        ]);
+        let p = reply_parent(&marked).unwrap();
+        assert_eq!(p.id.to_hex(), id(2));
+        assert_eq!(p.relay.unwrap().to_string(), "wss://r.example");
+        assert_eq!(p.author, Some(k.public_key()));
+        // Only a root: a direct reply to the root.
+        assert_eq!(reply_parent(&note(vec![v(&["e", &id(1), "", "root"])])).unwrap().id.to_hex(), id(1));
+        // Legacy positional: the last unmarked.
+        let legacy = note(vec![v(&["e", &id(1)]), v(&["e", &id(2)]), v(&["e", &id(3), "", "mention"])]);
+        assert_eq!(reply_parent(&legacy).unwrap().id.to_hex(), id(2));
+        // A comment's parent is the lowercase e, whatever the tag order.
+        let comment = EventBuilder::new(Kind::Comment, "x")
+            .tags([
+                Tag::parse(v(&["e", &id(5), "", &k.public_key().to_hex()])).unwrap(),
+                Tag::parse(v(&["E", &id(1)])).unwrap(),
+            ])
+            .finalize(&k)
+            .unwrap();
+        assert_eq!(reply_parent(&comment).unwrap().id.to_hex(), id(5));
+        assert!(reply_parent(&note(vec![v(&["e", &id(3), "", "mention"])])).is_none());
     }
 
     #[test]

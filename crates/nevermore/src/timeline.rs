@@ -39,6 +39,10 @@ pub mod qobject {
         /// Start the feed: "following", "notifications" or "articles".
         #[qinvokable]
         fn open(self: Pin<&mut Timeline>, feed: &QString);
+        /// The row showing this event (hex id), or -1.
+        #[qinvokable]
+        #[cxx_name = "indexOf"]
+        fn index_of(self: &Timeline, id: &QString) -> i32;
 
         #[qinvokable]
         #[cxx_override]
@@ -334,6 +338,11 @@ impl qobject::Timeline {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
         }
+    }
+
+    pub fn index_of(&self, id: &QString) -> i32 {
+        let id = id.to_string();
+        self.rows.iter().position(|r| r.target().to_hex() == id).map(|i| i as i32).unwrap_or(-1)
     }
 
     pub fn open(mut self: Pin<&mut Self>, feed: &QString) {
