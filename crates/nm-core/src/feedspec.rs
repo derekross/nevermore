@@ -325,59 +325,6 @@ pub mod presets {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relative_times() {
-        let now = Timestamp::from(100_000_000);
-        assert_eq!(resolve_time("7d", now), Some(Timestamp::from(100_000_000 - 7 * 86_400)));
-        assert_eq!(resolve_time("2mo", now), Some(Timestamp::from(100_000_000 - 2 * 2_592_000)));
-        assert_eq!(resolve_time("now", now), Some(now));
-        assert_eq!(resolve_time("123", now), Some(Timestamp::from(123)));
-        assert_eq!(resolve_time("5x", now), None);
-    }
-
-    #[test]
-    fn variables_expand_and_empty_means_nothing() {
-        let me = Keys::generate().public_key().to_hex();
-        let spec = presets::notes();
-        let mut vars = HashMap::new();
-        vars.insert("$me".to_string(), vec![me.clone()]);
-        vars.insert("$contacts".to_string(), vec![]);
-        let f = spec.sources[0].to_filter(&vars, Timestamp::now()).unwrap().unwrap();
-        assert_eq!(f.authors.as_ref().unwrap().len(), 1, "$me only");
-        vars.remove("$contacts");
-        assert!(matches!(spec.sources[0].to_filter(&vars, Timestamp::now()), Err(SpecError::UnknownVariable(_))));
-    }
-
-    #[test]
-    fn post_filters() {
-        let k = Keys::generate();
-        let note = |c: &str| EventBuilder::new(Kind::TextNote, c).finalize(&k).unwrap();
-        let reply = EventBuilder::new(Kind::TextNote, "yes")
-            .tag(Tag::parse(["e", &"a".repeat(64), "", "root"]).unwrap())
-            .finalize(&k)
-            .unwrap();
-        let mut spec = presets::notes();
-        assert!(spec.passes(&note("gm")));
-        assert!(!spec.passes(&reply), "replies hidden");
-        spec.filters.replies = Replies::Only;
-        assert!(spec.passes(&reply) && !spec.passes(&note("gm")));
-        spec.filters.replies = Replies::All;
-        spec.filters.media_only = true;
-        assert!(spec.passes(&note("look https://x.example/a.JPG")) && !spec.passes(&note("text")));
-        spec.filters.media_only = false;
-        spec.filters.exclude_words = vec!["Airdrop".into()];
-        assert!(!spec.passes(&note("free AIRDROP")));
-        spec.filters.include_words = vec!["relay".into()];
-        assert!(spec.passes(&note("my relay")) && !spec.passes(&note("gm")));
-        let json = spec.to_json();
-        assert_eq!(FeedSpec::from_json(&json), Some(spec));
-    }
-}
-
 impl crate::Core {
     /// A spec's relay filters with variables resolved, each with the relays
     /// it names (empty = outbox routing). Variables: `$me`, `$contacts`,
@@ -445,5 +392,58 @@ impl crate::Core {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_times() {
+        let now = Timestamp::from(100_000_000);
+        assert_eq!(resolve_time("7d", now), Some(Timestamp::from(100_000_000 - 7 * 86_400)));
+        assert_eq!(resolve_time("2mo", now), Some(Timestamp::from(100_000_000 - 2 * 2_592_000)));
+        assert_eq!(resolve_time("now", now), Some(now));
+        assert_eq!(resolve_time("123", now), Some(Timestamp::from(123)));
+        assert_eq!(resolve_time("5x", now), None);
+    }
+
+    #[test]
+    fn variables_expand_and_empty_means_nothing() {
+        let me = Keys::generate().public_key().to_hex();
+        let spec = presets::notes();
+        let mut vars = HashMap::new();
+        vars.insert("$me".to_string(), vec![me.clone()]);
+        vars.insert("$contacts".to_string(), vec![]);
+        let f = spec.sources[0].to_filter(&vars, Timestamp::now()).unwrap().unwrap();
+        assert_eq!(f.authors.as_ref().unwrap().len(), 1, "$me only");
+        vars.remove("$contacts");
+        assert!(matches!(spec.sources[0].to_filter(&vars, Timestamp::now()), Err(SpecError::UnknownVariable(_))));
+    }
+
+    #[test]
+    fn post_filters() {
+        let k = Keys::generate();
+        let note = |c: &str| EventBuilder::new(Kind::TextNote, c).finalize(&k).unwrap();
+        let reply = EventBuilder::new(Kind::TextNote, "yes")
+            .tag(Tag::parse(["e", &"a".repeat(64), "", "root"]).unwrap())
+            .finalize(&k)
+            .unwrap();
+        let mut spec = presets::notes();
+        assert!(spec.passes(&note("gm")));
+        assert!(!spec.passes(&reply), "replies hidden");
+        spec.filters.replies = Replies::Only;
+        assert!(spec.passes(&reply) && !spec.passes(&note("gm")));
+        spec.filters.replies = Replies::All;
+        spec.filters.media_only = true;
+        assert!(spec.passes(&note("look https://x.example/a.JPG")) && !spec.passes(&note("text")));
+        spec.filters.media_only = false;
+        spec.filters.exclude_words = vec!["Airdrop".into()];
+        assert!(!spec.passes(&note("free AIRDROP")));
+        spec.filters.include_words = vec!["relay".into()];
+        assert!(spec.passes(&note("my relay")) && !spec.passes(&note("gm")));
+        let json = spec.to_json();
+        assert_eq!(FeedSpec::from_json(&json), Some(spec));
     }
 }
