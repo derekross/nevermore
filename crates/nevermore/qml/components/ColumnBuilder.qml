@@ -146,6 +146,8 @@ Popup {
             Layout.preferredHeight: buildBody.implicitHeight + 32
             clip: true
             contentWidth: availableWidth
+            // The form sits 16 px in on every side, so count both margins.
+            contentHeight: buildBody.implicitHeight + 32
 
             ColumnLayout {
                 id: buildBody
@@ -445,17 +447,20 @@ Popup {
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.AlertMessage
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.bottomMargin: 8
-                    Item { Layout.fillWidth: true }
-                    Action { text: "Cancel"; onClicked: builder.close() }
-                    Action {
-                        primary: true
-                        text: builder.editing ? "Save column" : "Add column"
-                        onClicked: { builder.error = ""; Decks.saveForm(builder.columnId, JSON.stringify(builder.form)) }
-                    }
-                }
+            }
+        }
+        // Always in view, below the form however long it gets.
+        Rectangle { visible: builder.tab === 0; Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
+        RowLayout {
+            visible: builder.tab === 0
+            Layout.fillWidth: true
+            Layout.margins: 16
+            Item { Layout.fillWidth: true }
+            Action { text: "Cancel"; onClicked: builder.close() }
+            Action {
+                primary: true
+                text: builder.editing ? "Save column" : "Add column"
+                onClicked: { builder.error = ""; Decks.saveForm(builder.columnId, JSON.stringify(builder.form)) }
             }
         }
 
@@ -550,6 +555,7 @@ Popup {
             }
             RowLayout {
                 Layout.fillWidth: true
+                Layout.topMargin: 6
                 Item { Layout.fillWidth: true }
                 Action { text: "Cancel"; onClicked: builder.close() }
                 Action {
