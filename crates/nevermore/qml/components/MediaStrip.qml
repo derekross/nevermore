@@ -98,7 +98,21 @@ ColumnLayout {
                 background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
                     border.width: reveal.visualFocus ? 2 : 1; border.color: reveal.visualFocus ? Skin.link : Skin.line }
             }
+            // Click a picture to see it large.
+            MouseArea {
+                anchors.fill: parent
+                visible: parent.loaded
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { viewerLoader.active = true; viewerLoader.item.show(tile.url, "Image from " + strip.hostOf(tile.url)) }
+            }
         }
+    }
+    // The large view, made only when it's opened. (Hidden: takes no room.)
+    Loader {
+        id: viewerLoader
+        visible: false
+        active: false
+        sourceComponent: ImageViewer { onClosed: viewerLoader.active = false }
     }
 
     Repeater {

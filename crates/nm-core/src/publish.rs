@@ -165,10 +165,24 @@ impl Core {
         pow: PowChoice,
         job: MiningJob,
     ) -> Result<Published, CoreError> {
+        self.reply_with(parent, text, media, &crate::PostExtras::default(), pow, job).await
+    }
+
+    /// A reply with extras (content warning, custom emoji).
+    pub async fn reply_with(
+        self: &Arc<Self>,
+        parent: &EventId,
+        text: &str,
+        media: &[crate::Uploaded],
+        extras: &crate::PostExtras,
+        pow: PowChoice,
+        job: MiningJob,
+    ) -> Result<Published, CoreError> {
         // Media: URLs appended to the text, NIP-92 imeta tags (as for notes).
-        let (content, media_tags) = crate::note_with_media(text, media);
+        let (content, mut tags) = crate::note_with_media(text, media);
+        tags.extend(extras.tags(&content));
         let builder = self.comment_builder(parent, &content).await?;
-        self.publish(builder.tags(media_tags), pow, job).await
+        self.publish(builder.tags(tags), pow, job).await
     }
 
     /// A NIP-22 comment on `parent`, rooted where its thread is rooted.

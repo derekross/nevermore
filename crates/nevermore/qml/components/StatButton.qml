@@ -16,7 +16,7 @@ AbstractButton {
     property color activeColor: Skin.accent
 
     /// 1234 → "1.2k", 0 → "".
-    function short(n) {
+    function compactCount(n) {
         if (n <= 0) return ""
         if (n < 1000) return String(Math.round(n))
         if (n < 1e6) return (n < 1e4 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") : Math.round(n / 1e3)) + "k"
@@ -59,7 +59,7 @@ AbstractButton {
             Text {
                 visible: text.length > 0
                 textFormat: Text.PlainText
-                text: btn.short(btn.count)
+                text: btn.compactCount(btn.count)
                 color: btn.active ? btn.activeColor : Skin.textMuted
                 font.family: Skin.bodyFont
                 font.pixelSize: Skin.bodySize - 2

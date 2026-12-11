@@ -75,9 +75,17 @@ pub fn nip65_sets(list: &Event) -> (Vec<String>, Vec<String>) {
 
 /// Change one relay's outbox/inbox membership in kind 10002 tags, keeping all
 /// other tags. A relay in both becomes unmarked; in neither, it's removed.
+/// The same relay, however it's written: case in the host, a trailing slash.
+fn same_relay(a: &str, b: &str) -> bool {
+    let norm = |u: &str| {
+        let u = u.trim();
+        RelayUrl::parse(u).map(|r| r.to_string()).unwrap_or_else(|_| u.to_string()).trim_end_matches('/').to_string()
+    };
+    norm(a) == norm(b)
+}
+
 pub fn edit_nip65(tags: &[Tag], url: &str, list: RelayList, add: bool) -> Vec<Tag> {
-    let same =
-        |t: &Tag| t.kind() == "r" && t.content().map(|u| u.trim_end_matches('/')) == Some(url.trim_end_matches('/'));
+    let same = |t: &Tag| t.kind() == "r" && t.content().is_some_and(|u| same_relay(u, url));
     let current = tags.iter().find(|t| same(t)).map(|t| t.as_slice().get(2).cloned().unwrap_or_default());
     let (mut write, mut read) = match current.as_deref() {
         Some("read") => (false, true),
@@ -103,9 +111,7 @@ pub fn edit_nip65(tags: &[Tag], url: &str, list: RelayList, add: bool) -> Vec<Ta
 
 /// Add or remove one `relay` tag (kinds 10050, 10007), keeping the rest.
 pub fn edit_relay_tags(tags: &[Tag], url: &str, add: bool) -> Vec<Tag> {
-    let same = |t: &Tag| {
-        t.kind() == "relay" && t.content().map(|u| u.trim_end_matches('/')) == Some(url.trim_end_matches('/'))
-    };
+    let same = |t: &Tag| t.kind() == "relay" && t.content().is_some_and(|u| same_relay(u, url));
     let mut out: Vec<Tag> = tags.iter().filter(|t| !same(t)).cloned().collect();
     if add {
         out.push(Tag::parse(["relay", url]).expect("valid relay tag"));
@@ -258,6 +264,17 @@ mod tests {
         // Removing from the only side drops it.
         let e = edit_nip65(&t, "wss://b.example", RelayList::Inbox, false);
         assert!(marker(&e, "wss://b.example").is_none());
+        // However it was written (host case, trailing slash), it's found.
+        let mixed = tags(&[("wss://Relay.Example/", None)]);
+        assert!(
+            edit_nip65(&mixed, "wss://relay.example", RelayList::Outbox, false)
+                .iter()
+                .all(|t| t.kind() != "r" || t.as_slice().get(2).map(String::as_str) == Some("read"))
+        );
+        assert!(
+            edit_relay_tags(&[Tag::parse(["relay", "wss://DM.example/"]).unwrap()], "wss://dm.example", false)
+                .is_empty()
+        );
         // New write-only relay.
         let e = edit_nip65(&t, "wss://c.example", RelayList::Outbox, true);
         assert_eq!(marker(&e, "wss://c.example").as_deref(), Some("write"));

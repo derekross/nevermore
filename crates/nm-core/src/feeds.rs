@@ -177,6 +177,21 @@ pub fn resolve_link(link: &str) -> Option<LinkTarget> {
 }
 
 /// NIP-A0 voice notes: a root message and a reply (NIP-22 shaped).
+/// What counts as a notification: things that tag you.
+fn notification_filter(account: PublicKey) -> Filter {
+    Filter::new().pubkey(account).kinds([
+        Kind::TextNote,
+        Kind::Comment,
+        Kind::from(KIND_VOICE_REPLY),
+        Kind::Reaction,
+        Kind::Repost,
+        Kind::GenericRepost,
+        Kind::ZapReceipt,
+        // Someone asks you to vouch for their new key.
+        Kind::from(crate::migration::KIND_ATTESTATION_REQUEST),
+    ])
+}
+
 pub const KIND_VOICE: u16 = 1222;
 pub const KIND_VOICE_REPLY: u16 = 1244;
 
@@ -359,6 +374,26 @@ impl Core {
     }
 
     /// Open a feed: build its filters and start the relay subscription.
+    /// How many notifications arrived after `since` (from the local store:
+    /// instant). Your own events, muted people and anything the column would
+    /// collapse don't count. Stops counting at 100.
+    pub async fn unread_notifications(&self, since: Timestamp) -> usize {
+        let Some(me) = self.account().await else { return 0 };
+        let filter = notification_filter(me).since(since + 1u64).limit(300);
+        let events = self.store.query(filter).await.unwrap_or_default();
+        let policy = FeedKind::Notifications.policy();
+        let mut n = 0;
+        for e in events.iter().filter(|e| e.pubkey != me) {
+            if matches!(self.judge(e, policy, None).await, nm_trust::verdict::Verdict::Show) {
+                n += 1;
+                if n >= 100 {
+                    break;
+                }
+            }
+        }
+        n
+    }
+
     pub async fn open_feed(self: &Arc<Self>, kind: FeedKind) -> Result<Feed, CoreError> {
         let account = self.account().await.ok_or(CoreError::SignedOut)?;
         // Custom columns: sources with variables resolved, and the relays
@@ -387,17 +422,7 @@ impl Core {
                     Kind::from(KIND_VOICE_REPLY),
                 ])]
             }
-            FeedKind::Notifications => vec![Filter::new().pubkey(account).kinds([
-                Kind::TextNote,
-                Kind::Comment,
-                Kind::from(KIND_VOICE_REPLY),
-                Kind::Reaction,
-                Kind::Repost,
-                Kind::GenericRepost,
-                Kind::ZapReceipt,
-                // Someone asks you to vouch for their new key.
-                Kind::from(crate::migration::KIND_ATTESTATION_REQUEST),
-            ])],
+            FeedKind::Notifications => vec![notification_filter(account)],
             FeedKind::Profile(pk) => {
                 // Their profile and relay list, so names and outbox work.
                 let lists = Filter::new().author(*pk).kinds([

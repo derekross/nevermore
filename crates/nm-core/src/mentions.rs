@@ -181,7 +181,7 @@ impl Core {
     }
 
     /// Up to two relays someone writes to (from their stored NIP-65 list).
-    async fn write_relay_hints(&self, pk: &PublicKey) -> Vec<RelayUrl> {
+    pub(crate) async fn write_relay_hints(&self, pk: &PublicKey) -> Vec<RelayUrl> {
         let filter = Filter::new().author(*pk).kind(Kind::RelayList).limit(1);
         let Some(list) = self.store.query(filter).await.ok().and_then(|s| s.into_iter().next()) else {
             return Vec::new();

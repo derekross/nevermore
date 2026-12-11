@@ -1,0 +1,160 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtCore
+import app.nevermore
+
+// Pick an emoji: search by name, recently used, your custom emoji (NIP-30),
+// then everything by group. `picked(text, code, url)`: text is the emoji
+// itself, or ":code:" for a custom one (with its image URL).
+Popup {
+    id: picker
+    signal picked(string text, string code, string url)
+
+    width: 360
+    height: 400
+    padding: 10
+    modal: false
+    focus: true
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    background: Rectangle { color: Skin.surfaceRaised; radius: Skin.radius / 2; border.width: 1; border.color: Skin.lineActive }
+
+    Settings {
+        id: store
+        category: "emoji"
+        property string recent: "[]"
+    }
+    readonly property var recent: { try { return JSON.parse(store.recent) } catch (e) { return [] } }
+    property var groups: []
+    readonly property var custom: {
+        let all
+        try { all = JSON.parse(Actions.customEmojiJson || "[]") } catch (e) { all = [] }
+        const q = search.text.trim().toLowerCase()
+        return q.length > 0 ? all.filter(c => c.code.toLowerCase().indexOf(q) >= 0) : all
+    }
+
+    function refresh() { groups = JSON.parse(Actions.emojiJson(search.text)) }
+    onOpened: { search.text = ""; refresh(); Actions.loadCustomEmoji(); search.forceActiveFocus() }
+
+    function choose(text, code, url) {
+        // Remember it (custom ones as their code and image).
+        const entry = code.length > 0 ? { t: text, c: code, u: url } : { t: text }
+        const list = [entry].concat(recent.filter(r => r.t !== text)).slice(0, 16)
+        store.recent = JSON.stringify(list)
+        picked(text, code, url)
+        close()
+    }
+
+    component Glyph: AbstractButton {
+        id: g
+        property string emoji: ""
+        property string imageUrl: ""
+        property string label: ""
+        width: 38; height: 38
+        hoverEnabled: true
+        Accessible.name: label.length > 0 ? label : emoji
+        ToolTip.visible: hovered && label.length > 0
+        ToolTip.text: label
+        ToolTip.delay: 600
+        background: Rectangle { radius: 8; color: g.hovered || g.visualFocus ? Skin.inset : "transparent"
+            border.width: g.visualFocus ? 2 : 0; border.color: Skin.link }
+        contentItem: Item {
+            Text { anchors.centerIn: parent; visible: g.imageUrl.length === 0; text: g.emoji; textFormat: Text.PlainText; font.pixelSize: 22 }
+            // Your own emoji list: images from it load.
+            Image { anchors.centerIn: parent; visible: g.imageUrl.length > 0; source: visible ? g.imageUrl : ""
+                width: 26; height: 26; fillMode: Image.PreserveAspectFit; asynchronous: true; sourceSize.width: 52 }
+        }
+    }
+    component GroupTitle: Text {
+        textFormat: Text.PlainText
+        color: Skin.textMuted
+        font.family: Skin.bodyFont
+        font.pixelSize: 12
+        font.weight: Font.DemiBold
+        topPadding: 6
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 8
+        TextField {
+            id: search
+            Layout.fillWidth: true
+            placeholderText: "Search emoji"
+            placeholderTextColor: Skin.textMuted
+            color: Skin.text
+            font.family: Skin.bodyFont
+            onTextChanged: picker.refresh()
+            Keys.onReturnPressed: {
+                if (picker.custom.length > 0 && search.text.length > 0) { const c = picker.custom[0]; picker.choose(":" + c.code + ":", c.code, c.url) }
+                else if (picker.groups.length > 0) picker.choose(picker.groups[0].items[0].e, "", "")
+            }
+            background: Rectangle { implicitHeight: 34; color: Skin.inset; radius: Skin.pill > 0 ? 17 : 2
+                border.width: search.activeFocus ? 2 : 1; border.color: search.activeFocus ? Skin.link : Skin.line }
+            Accessible.name: "Search emoji"
+        }
+        Flickable {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentHeight: body.implicitHeight
+            ScrollBar.vertical: ScrollBar {}
+            ColumnLayout {
+                id: body
+                width: parent.width
+                spacing: 2
+                GroupTitle { text: "Recently used"; visible: search.text.length === 0 && picker.recent.length > 0 }
+                Flow {
+                    Layout.fillWidth: true
+                    visible: search.text.length === 0
+                    Repeater {
+                        model: picker.recent
+                        Glyph {
+                            required property var modelData
+                            emoji: modelData.t; imageUrl: modelData.u || ""; label: modelData.c ? ":" + modelData.c + ":" : ""
+                            onClicked: picker.choose(modelData.t, modelData.c || "", modelData.u || "")
+                        }
+                    }
+                }
+                GroupTitle { text: "Your emoji"; visible: picker.custom.length > 0 }
+                Flow {
+                    Layout.fillWidth: true
+                    Repeater {
+                        model: picker.custom
+                        Glyph {
+                            required property var modelData
+                            imageUrl: modelData.url; label: ":" + modelData.code + ":"
+                            onClicked: picker.choose(":" + modelData.code + ":", modelData.code, modelData.url)
+                        }
+                    }
+                }
+                Repeater {
+                    model: picker.groups
+                    ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 2
+                        GroupTitle { text: modelData.group }
+                        Flow {
+                            Layout.fillWidth: true
+                            Repeater {
+                                model: modelData.items
+                                Glyph {
+                                    required property var modelData
+                                    emoji: modelData.e; label: modelData.n
+                                    onClicked: picker.choose(modelData.e, "", "")
+                                }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    visible: picker.groups.length === 0 && picker.custom.length === 0
+                    text: "No emoji match “" + search.text + "”"
+                    color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
+                    topPadding: 20
+                }
+            }
+        }
+    }
+}

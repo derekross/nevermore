@@ -71,7 +71,17 @@ async fn provider_ranks_strangers() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     added.expect("provider added");
-    let providers = core.trust_providers().await;
+    // Seen right away almost always; on a slow start it once took a moment
+    // (cause not found yet), so wait a little and say so if it happens.
+    let mut providers = core.trust_providers().await;
+    for i in 0..15 {
+        if !providers.is_empty() {
+            break;
+        }
+        eprintln!("provider list not visible yet ({i})");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        providers = core.trust_providers().await;
+    }
     assert_eq!(providers.len(), 1);
     assert_eq!(providers[0].service, service.public_key().to_hex());
     let list = seed

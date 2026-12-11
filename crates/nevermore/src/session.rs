@@ -27,6 +27,12 @@ pub mod qobject {
         #[qproperty(QString, relays_json, cxx_name = "relaysJson", READ, NOTIFY = settings_changed)]
         /// Your relay lists (nm_core::RelayConfig) as JSON.
         #[qproperty(QString, relay_config_json, cxx_name = "relayConfigJson", READ, NOTIFY = settings_changed)]
+        /// The relay-list change in progress: "<list>|<url>", or "".
+        #[qproperty(QString, relay_pending, cxx_name = "relayPending", READ, NOTIFY = changed)]
+        /// The last relay-list change that failed: "<list>|<why>", or "".
+        #[qproperty(QString, relay_error, cxx_name = "relayError", READ, NOTIFY = changed)]
+        /// Says a relay-list change worked (shown briefly).
+        #[qproperty(QString, relay_done, cxx_name = "relayDone", READ, NOTIFY = changed)]
         type Session = super::SessionRust;
 
         #[qsignal]
@@ -101,6 +107,9 @@ pub struct SessionRust {
     accounts_json: QString,
     relays_json: QString,
     relay_config_json: QString,
+    relay_pending: QString,
+    relay_error: QString,
+    relay_done: QString,
 }
 
 impl Default for SessionRust {
@@ -117,6 +126,9 @@ impl Default for SessionRust {
             accounts_json: QString::from("[]"),
             relays_json: QString::from("[]"),
             relay_config_json: QString::from("{}"),
+            relay_pending: QString::default(),
+            relay_error: QString::default(),
+            relay_done: QString::default(),
         }
     }
 }
@@ -230,16 +242,41 @@ impl qobject::Session {
         });
     }
 
-    pub fn edit_relay_list(self: Pin<&mut Self>, list: &QString, url: &QString, add: bool) {
-        let Some(list) = nm_core::RelayList::parse(&list.to_string()) else { return };
+    pub fn edit_relay_list(mut self: Pin<&mut Self>, list: &QString, url: &QString, add: bool) {
+        let name = list.to_string();
+        let Some(list) = nm_core::RelayList::parse(&name) else { return };
         let url = url.to_string();
         let Some(core) = app::core() else { return };
+        if !self.relay_pending.is_empty() {
+            return; // one change at a time
+        }
+        let signs = !matches!(list, nm_core::RelayList::Broadcast | nm_core::RelayList::Indexer);
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.relay_pending = QString::from(format!("{name}|{url}").as_str());
+            r.relay_error = QString::default();
+            r.relay_done = QString::default();
+        }
+        self.as_mut().changed();
         let qt = self.qt_thread();
         app::spawn(async move {
             let result = core.edit_relay_list(list, &url, add).await;
             let _ = qt.queue(move |mut this| {
-                let msg = result.err().map(|e| e.to_string()).unwrap_or_default();
-                this.as_mut().rust_mut().message = QString::from(msg.as_str());
+                {
+                    let mut r = this.as_mut().rust_mut();
+                    r.relay_pending = QString::default();
+                    match &result {
+                        Err(e) => r.relay_error = QString::from(format!("{name}|{e}").as_str()),
+                        Ok(Some(p)) if p.accepted_by == 0 => {
+                            r.relay_done = QString::from(
+                                "Saved, but no relay accepted the new list yet. It will be sent again when they're reachable.",
+                            )
+                        }
+                        Ok(_) => {
+                            r.relay_done = QString::from(if signs { "Relay list updated" } else { "Saved" });
+                        }
+                    }
+                }
                 this.as_mut().changed();
                 this.refresh_settings();
             });

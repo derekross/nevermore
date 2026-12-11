@@ -785,6 +785,10 @@ Popup {
                             Layout.fillWidth: true
                             spacing: 4
                             readonly property var urls: (JSON.parse(Session.relayConfigJson || "{}")[modelData.list]) || []
+                            // Changes to these publish a list, so your signer is asked.
+                            readonly property bool signs: ["broadcast", "indexer"].indexOf(modelData.list) < 0
+                            readonly property string error: Session.relayError.startsWith(modelData.list + "|") ? Session.relayError.slice(modelData.list.length + 1) : ""
+                            readonly property bool adding: Session.relayPending.startsWith(modelData.list + "|") && urls.indexOf(Session.relayPending.slice(modelData.list.length + 1)) < 0
                             Text {
                                 textFormat: Text.PlainText; text: modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
                                 font.weight: Font.DemiBold; Layout.topMargin: 6 }
@@ -794,9 +798,13 @@ Popup {
                                 RowLayout {
                                     required property string modelData
                                     Layout.fillWidth: true
+                                    readonly property bool pending: Session.relayPending === relaySection.modelData.list + "|" + modelData
                                     Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
-                                        color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
-                                    SmallButton { text: "Remove"; onClicked: Session.editRelayList(relaySection.modelData.list, modelData, false) }
+                                        color: parent.pending ? Skin.textMuted : Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                                    Quiet { visible: parent.pending; text: relaySection.signs ? "Waiting for your signer…" : "Saving…" }
+                                    SmallButton { text: "Remove"; visible: !parent.pending; enabled: Session.relayPending.length === 0
+                                        onClicked: Session.editRelayList(relaySection.modelData.list, modelData, false)
+                                        Accessible.name: "Remove " + modelData + " from " + relaySection.modelData.title }
                                 }
                             }
                             RowLayout {
@@ -813,13 +821,16 @@ Popup {
                                     background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
                                         border.width: addField.activeFocus ? 2 : 1; border.color: addField.activeFocus ? Skin.link : Skin.line }
                                     Accessible.name: "Add relay to " + relaySection.modelData.title
-                                    onAccepted: if (text.length > 0) { Session.editRelayList(relaySection.modelData.list, text, true); text = "" }
+                                    onAccepted: if (text.length > 0 && Session.relayPending.length === 0) { Session.editRelayList(relaySection.modelData.list, text, true); text = "" }
                                 }
-                                SmallButton { text: "Add"; enabled: addField.text.length > 0
+                                SmallButton { text: "Add"; enabled: addField.text.length > 0 && Session.relayPending.length === 0
                                     onClicked: { Session.editRelayList(relaySection.modelData.list, addField.text, true); addField.text = "" } }
                             }
+                            Quiet { visible: relaySection.adding; text: relaySection.signs ? "Adding… waiting for your signer" : "Saving…" }
+                            Quiet { visible: relaySection.error.length > 0; text: "Couldn't change this list: " + relaySection.error; color: Skin.dangerText }
                         }
                     }
+                    Quiet { visible: Session.relayDone.length > 0; text: Session.relayDone }
                     Quiet { visible: Session.message.length > 0; text: Session.message; color: Skin.dangerText }
                     Text {
                         textFormat: Text.PlainText; text: "Connected relays"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1

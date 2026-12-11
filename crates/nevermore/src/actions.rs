@@ -37,7 +37,11 @@ pub mod qobject {
         /// People to mention for the last suggestMentions():
         /// {query, items: [{pubkey, name, nip05, picture, uri, follow}]}.
         #[qproperty(QString, mentions_json, cxx_name = "mentionsJson", READ, NOTIFY = mentions_changed)]
+        /// How loud the microphone is while recording a voice note, 0–1.
+        #[qproperty(f64, voice_level, cxx_name = "voiceLevel", READ, NOTIFY = voice_level_changed)]
         #[qproperty(bool, mention_relay_search, cxx_name = "mentionRelaySearch", READ, NOTIFY = prefs_changed)]
+        /// Your custom emoji (NIP-30): [{code, url, set}].
+        #[qproperty(QString, custom_emoji_json, cxx_name = "customEmojiJson", READ, NOTIFY = changed)]
         /// Files attached to the note being written: [{url, mime, size}].
         #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
         /// Safety screen: {safelist: [{pubkey, name}], filtered: [{pubkey, name, reason, count}]}
@@ -45,6 +49,10 @@ pub mod qobject {
         /// GIF results: {query, loading, error, gifs: [{url, title, width, height, blurhash}]}
         #[qproperty(QString, gifs_json, cxx_name = "gifsJson", READ, NOTIFY = changed)]
         #[qproperty(bool, uploading, READ, NOTIFY = changed)]
+        /// Notifications since you last looked (capped at 100).
+        #[qproperty(i32, unread_notifications, cxx_name = "unreadNotifications", READ, NOTIFY = changed)]
+        /// While several files upload: "2 of 5".
+        #[qproperty(QString, upload_status, cxx_name = "uploadStatus", READ, NOTIFY = changed)]
         /// Your Blossom servers as JSON: {servers: [...], mine: bool}.
         #[qproperty(QString, blossom_json, cxx_name = "blossomJson", READ, NOTIFY = prefs_changed)]
         /// Wallet state and limits as JSON: {connected, balance, spentToday,
@@ -66,16 +74,54 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "mentionsChanged"]
         fn mentions_changed(self: Pin<&mut Actions>);
+        #[qsignal]
+        #[cxx_name = "voiceLevelChanged"]
+        fn voice_level_changed(self: Pin<&mut Actions>);
+        /// Watch the microphone's level (for the recording meter). Samples
+        /// never leave this computer; only a loudness number reaches the UI.
+        /// Count notifications newer than `since` (unix seconds) into
+        /// unreadNotifications. Reads the local store only.
+        #[qinvokable]
+        #[cxx_name = "checkNotifications"]
+        fn check_notifications(self: Pin<&mut Actions>, since: i64);
+        #[qinvokable]
+        #[cxx_name = "startVoiceLevel"]
+        fn start_voice_level(self: Pin<&mut Actions>);
+        #[qinvokable]
+        #[cxx_name = "stopVoiceLevel"]
+        fn stop_voice_level(self: Pin<&mut Actions>);
         /// A post finished (successfully or not); `ok` says which.
         #[qsignal]
         fn finished(self: Pin<&mut Actions>, ok: bool);
 
         /// Post a note. `pow`: -1 = my default, 0 = off, n = n bits.
+        /// `extras`: JSON {content_warning, emoji: [[code, url]]}.
         #[qinvokable]
-        fn post(self: Pin<&mut Actions>, text: &QString, pow: i32);
+        fn post(self: Pin<&mut Actions>, text: &QString, pow: i32, extras: &QString);
         /// Reply to the event with this hex id.
         #[qinvokable]
-        fn reply(self: Pin<&mut Actions>, parent_id: &QString, text: &QString, pow: i32);
+        fn reply(self: Pin<&mut Actions>, parent_id: &QString, text: &QString, pow: i32, extras: &QString);
+        /// Publish a poll: JSON {question, options, multiple, hours, extras}.
+        #[qinvokable]
+        #[cxx_name = "postPoll"]
+        fn post_poll(self: Pin<&mut Actions>, json: &QString);
+        /// Publish a calendar event: JSON {title, description, all_day,
+        /// start, end, tz, location}.
+        #[qinvokable]
+        #[cxx_name = "postEvent"]
+        fn post_event(self: Pin<&mut Actions>, json: &QString);
+        /// Emoji for the picker matching `query`: [{group, items: [{e, n}]}].
+        #[qinvokable]
+        #[cxx_name = "emojiJson"]
+        fn emoji_json(self: &Actions, query: &QString) -> QString;
+        /// Load your custom emoji into customEmojiJson.
+        #[qinvokable]
+        #[cxx_name = "loadCustomEmoji"]
+        fn load_custom_emoji(self: Pin<&mut Actions>);
+        /// The time zone this computer is set to (IANA name), for events.
+        #[qinvokable]
+        #[cxx_name = "localTimeZone"]
+        fn local_time_zone(self: &Actions) -> QString;
         #[qinvokable]
         fn like(self: Pin<&mut Actions>, event_id: &QString);
         #[qinvokable]
@@ -91,6 +137,8 @@ pub mod qobject {
         fn unmute(self: Pin<&mut Actions>, kind: &QString, value: &QString);
         /// Upload a local file (file:// URL) for the note being written.
         #[qinvokable]
+        /// Attach a file, or several: a file URL or a JSON list of them.
+        /// They upload one at a time (each upload asks your signer).
         fn attach(self: Pin<&mut Actions>, file_url: &QString);
         /// Trending GIFs (empty query) or a search, into gifsJson.
         #[qinvokable]
@@ -288,12 +336,16 @@ pub struct ActionsRust {
     mutes_json: QString,
     people_json: QString,
     mentions_json: QString,
+    voice_level: f64,
+    custom_emoji_json: QString,
     mention_relay_search: bool,
     wallet_json: QString,
     attachments_json: QString,
     gifs_json: QString,
     safety_json: QString,
     uploading: bool,
+    upload_status: QString,
+    unread_notifications: i32,
     blossom_json: QString,
     attachments: Vec<nm_core::Uploaded>,
     job: Option<MiningJob>,
@@ -343,6 +395,10 @@ fn profile_tabs_json(prefs: &nm_core::Prefs) -> String {
         .collect();
     serde_json::to_string(&v).unwrap_or_default()
 }
+
+/// The microphone, open only while a voice note is being recorded.
+static VOICE_LEVEL: std::sync::Mutex<Option<(nm_nests::device::Microphone, tokio::task::AbortHandle)>> =
+    std::sync::Mutex::new(None);
 
 impl qobject::Actions {
     fn apply_prefs(mut self: Pin<&mut Self>, prefs: &nm_core::Prefs) {
@@ -427,37 +483,150 @@ impl qobject::Actions {
         });
     }
 
-    pub fn post(mut self: Pin<&mut Self>, text: &QString, pow: i32) {
+    pub fn post(mut self: Pin<&mut Self>, text: &QString, pow: i32, extras: &QString) {
         let text = text.to_string();
         if text.trim().is_empty() && self.attachments.is_empty() {
             return;
         }
+        let extras: nm_core::PostExtras = serde_json::from_str(&extras.to_string()).unwrap_or_default();
         let choice = pow_choice(pow);
         let media = std::mem::take(&mut self.as_mut().rust_mut().attachments);
         self.as_mut().rust_mut().attachments_json = QString::from("[]");
-        self.run("Posted", pow != 0, move |core, job| async move {
-            if media.is_empty() {
-                core.post_note(&text, choice, job).await
-            } else {
-                core.post_note_with_media(&text, &media, choice, job).await
-            }
-        });
+        self.run(
+            "Posted",
+            pow != 0,
+            move |core, job| async move { core.post(&text, &media, &extras, choice, job).await },
+        );
     }
 
-    pub fn reply(mut self: Pin<&mut Self>, parent_id: &QString, text: &QString, pow: i32) {
+    pub fn reply(mut self: Pin<&mut Self>, parent_id: &QString, text: &QString, pow: i32, extras: &QString) {
         let text = text.to_string();
         let Ok(parent) = EventId::from_hex(&parent_id.to_string()) else { return };
         if text.trim().is_empty() && self.attachments.is_empty() {
             return;
         }
+        let extras: nm_core::PostExtras = serde_json::from_str(&extras.to_string()).unwrap_or_default();
         let choice = pow_choice(pow);
         let media = std::mem::take(&mut self.as_mut().rust_mut().attachments);
         self.as_mut().rust_mut().attachments_json = QString::from("[]");
-        self.run(
-            "Replied",
-            pow != 0,
-            move |core, job| async move { core.reply(&parent, &text, &media, choice, job).await },
-        );
+        self.run("Replied", pow != 0, move |core, job| async move {
+            core.reply_with(&parent, &text, &media, &extras, choice, job).await
+        });
+    }
+
+    pub fn post_poll(self: Pin<&mut Self>, json: &QString) {
+        let draft: nm_core::PollDraft = match serde_json::from_str(&json.to_string()) {
+            Ok(d) => d,
+            Err(_) => return,
+        };
+        self.run("Poll posted", false, move |core, _| async move { core.create_poll(&draft).await });
+    }
+
+    pub fn post_event(self: Pin<&mut Self>, json: &QString) {
+        let draft: nm_core::EventDraft = match serde_json::from_str(&json.to_string()) {
+            Ok(d) => d,
+            Err(_) => return,
+        };
+        self.run("Event posted", false, move |core, _| async move { core.create_calendar_event(&draft).await });
+    }
+
+    pub fn check_notifications(self: Pin<&mut Self>, since: i64) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let n = core.unread_notifications(nm_core::nostr_sdk::prelude::Timestamp::from(since.max(0) as u64)).await
+                as i32;
+            let _ = qt.queue(move |mut this| {
+                if this.unread_notifications != n {
+                    this.as_mut().rust_mut().unread_notifications = n;
+                    this.changed();
+                }
+            });
+        });
+    }
+
+    pub fn start_voice_level(self: Pin<&mut Self>) {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<f32>>(64);
+        let mic = match nm_nests::device::Microphone::open(tx) {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::info!("no level meter: {e}");
+                return;
+            }
+        };
+        let qt = self.qt_thread();
+        let task = app::spawn(async move {
+            // About 20 updates a second: the loudest chunk in each window.
+            let (mut peak, mut last) = (0.0f32, std::time::Instant::now());
+            while let Some(chunk) = rx.recv().await {
+                if chunk.is_empty() {
+                    continue;
+                }
+                let rms = (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt();
+                peak = peak.max(rms);
+                if last.elapsed() >= std::time::Duration::from_millis(50) {
+                    // -55 dB (quiet room) .. -5 dB (loud voice) -> 0..1.
+                    let db = 20.0 * peak.max(1e-6).log10();
+                    let level = ((db + 55.0) / 50.0).clamp(0.0, 1.0) as f64;
+                    let _ = qt.queue(move |mut this| {
+                        this.as_mut().rust_mut().voice_level = level;
+                        this.voice_level_changed();
+                    });
+                    peak = 0.0;
+                    last = std::time::Instant::now();
+                }
+            }
+        });
+        if let Some((_, old)) = VOICE_LEVEL.lock().unwrap_or_else(|p| p.into_inner()).replace((mic, task)) {
+            old.abort();
+        }
+    }
+
+    pub fn stop_voice_level(mut self: Pin<&mut Self>) {
+        // Dropping the microphone closes it.
+        if let Some((mic, task)) = VOICE_LEVEL.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            drop(mic);
+            task.abort();
+        }
+        self.as_mut().rust_mut().voice_level = 0.0;
+        self.voice_level_changed();
+    }
+
+    pub fn emoji_json(&self, query: &QString) -> QString {
+        QString::from(crate::emoji::search(&query.to_string()).to_string().as_str())
+    }
+
+    pub fn load_custom_emoji(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let list: Vec<serde_json::Value> = core
+                .my_custom_emoji()
+                .await
+                .into_iter()
+                .map(|(code, url, set)| serde_json::json!({ "code": code, "url": url, "set": set }))
+                .collect();
+            let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().custom_emoji_json = QString::from(json.as_str());
+                this.changed();
+            });
+        });
+    }
+
+    pub fn local_time_zone(&self) -> QString {
+        // TZ if set, else the zoneinfo /etc/localtime points into.
+        let tz = std::env::var("TZ")
+            .ok()
+            .map(|t| t.trim_start_matches(':').to_string())
+            .filter(|t| t.contains('/'))
+            .or_else(|| {
+                std::fs::read_link("/etc/localtime")
+                    .ok()
+                    .and_then(|p| p.to_string_lossy().split("zoneinfo/").nth(1).map(String::from))
+            })
+            .unwrap_or_default();
+        QString::from(tz.as_str())
     }
 
     /// React with your first reaction (`f`, or a click).
@@ -598,39 +767,66 @@ impl qobject::Actions {
 
     pub fn attach(mut self: Pin<&mut Self>, file_url: &QString) {
         let raw = file_url.to_string();
-        let path = raw.strip_prefix("file://").unwrap_or(&raw).to_string();
-        let path = percent_decode(&path);
+        let urls: Vec<String> =
+            if raw.trim_start().starts_with('[') { serde_json::from_str(&raw).unwrap_or_default() } else { vec![raw] };
+        let paths: Vec<String> = urls
+            .iter()
+            .map(|u| percent_decode(u.strip_prefix("file://").unwrap_or(u)))
+            .filter(|p| !p.is_empty())
+            .collect();
+        if paths.is_empty() || self.uploading {
+            return;
+        }
         let Some(core) = app::core() else { return };
         self.as_mut().rust_mut().uploading = true;
         self.as_mut().changed();
         let qt = self.qt_thread();
+        let total = paths.len();
         app::spawn(async move {
-            let name =
-                std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let result = match tokio::fs::read(&path).await {
-                Ok(bytes) if bytes.len() <= 100 * 1024 * 1024 => {
-                    let (core, name) = (core.clone(), name.clone());
-                    guarded(async move { core.upload(bytes, &name).await }).await.map_err(|e| e.to_string())
+            let (mut done, mut failed): (usize, Vec<String>) = (0, Vec::new());
+            for (i, path) in paths.into_iter().enumerate() {
+                if total > 1 {
+                    let status = format!("{} of {total}", i + 1);
+                    let _ = qt.queue(move |mut this| {
+                        this.as_mut().rust_mut().upload_status = QString::from(status.as_str());
+                        this.changed();
+                    });
                 }
-                Ok(_) => Err("that file is over 100 MB".to_string()),
-                Err(e) => Err(format!("couldn't read the file: {e}")),
-            };
-            let _ = qt.queue(move |mut this| {
-                this.as_mut().rust_mut().uploading = false;
+                let name = std::path::Path::new(&path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let result = match tokio::fs::read(&path).await {
+                    Ok(bytes) if bytes.len() <= 100 * 1024 * 1024 => {
+                        let (core, name) = (core.clone(), name.clone());
+                        guarded(async move { core.upload(bytes, &name).await }).await.map_err(|e| e.to_string())
+                    }
+                    Ok(_) => Err("it's over 100 MB".to_string()),
+                    Err(e) => Err(format!("couldn't read it: {e}")),
+                };
                 match result {
                     Ok(up) => {
-                        let mirrors = up.mirrors.len();
-                        this.as_mut().rust_mut().attachments.push(up);
-                        let msg = if mirrors > 0 {
-                            format!("Uploaded and mirrored to {mirrors} more servers")
-                        } else {
-                            "Uploaded".into()
-                        };
-                        this.as_mut().rust_mut().notice = QString::from(msg.as_str());
+                        done += 1;
+                        let _ = qt.queue(move |mut this| {
+                            this.as_mut().rust_mut().attachments.push(up);
+                            this.attachments_changed();
+                        });
                     }
-                    Err(e) => this.as_mut().rust_mut().notice = QString::from(e.as_str()),
+                    Err(e) => failed.push(format!("{name}: {e}")),
                 }
-                this.attachments_changed();
+            }
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().uploading = false;
+                this.as_mut().rust_mut().upload_status = QString::default();
+                let msg = match (done, failed.len()) {
+                    (_, 0) if total == 1 => "Uploaded".to_string(),
+                    (_, 0) => format!("Uploaded {done} files"),
+                    (0, _) if total == 1 => format!("Couldn't upload {}", failed[0]),
+                    (0, _) => format!("Couldn't upload them ({})", failed.join("; ")),
+                    _ => format!("Uploaded {done} of {total}. Couldn't upload {}", failed.join("; ")),
+                };
+                this.as_mut().rust_mut().notice = QString::from(msg.as_str());
+                this.changed();
             });
         });
     }

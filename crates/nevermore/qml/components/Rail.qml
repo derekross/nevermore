@@ -8,6 +8,8 @@ Rectangle {
     property string current: "decks"
     /// Conversations with unread messages.
     property int unread: 0
+    /// Notifications since you last looked.
+    property int unreadNotifications: 0
     signal navigate(string target)
 
     implicitWidth: Skin.chrome === "floatingRail" ? 60 : 64
@@ -48,8 +50,8 @@ Rectangle {
                 Layout.alignment: Qt.AlignHCenter
                 id: railButton
                 iconPath: modelData.icon
-                readonly property int count: modelData.key === "messages" ? rail.unread : 0
-                label: modelData.label + (count > 0 ? " (" + count + " unread)" : "")
+                readonly property int count: modelData.key === "messages" ? rail.unread : modelData.key === "notifications" ? rail.unreadNotifications : 0
+                label: modelData.label + (count > 0 ? " (" + (count >= 100 ? "99+" : count) + (modelData.key === "messages" ? " unread)" : " new)") : "")
                 selected: rail.current === modelData.key
                 onClicked: rail.navigate(modelData.key)
                 Rectangle {

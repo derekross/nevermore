@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtCore
 import app.nevermore
 
 Window {
@@ -27,7 +28,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "write" && !articleEditor.visible) { articleEditor.startNew(); articleEditor.open() }
             if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
             if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
-            if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
+            if (Session.state === "signedIn" && root.arg("open") === "compose") { composer.compose(); if (root.arg("mode").length > 0) composer.testMode(root.arg("mode")) }
             // Test hooks: type into a new note (mention suggestions); with
             // --mention-post, pick the first suggestion and post it.
             if (Session.state === "signedIn" && root.arg("type").length > 0) { composer.compose(); composer.testType(root.arg("type")); if (root.arg("mention-post").length > 0) composer.testMentionPost(root.arg("mention-post")) }
@@ -49,6 +50,26 @@ Window {
     ListModel { id: deckModel }
     readonly property var columns: deckModel
     readonly property var deckList: Decks.decksJson.length > 0 ? JSON.parse(Decks.decksJson) : []
+    // Notifications: the bell jumps to your Notifications column if the deck
+    // has one, else opens them in the side panel. Either way they're seen.
+    Settings { id: seenStore; category: "notifications"; property real seenAt: 0 }
+    function markNotificationsSeen() { seenStore.seenAt = Math.floor(Date.now() / 1000); Actions.checkNotifications(seenStore.seenAt) }
+    function showNotifications() {
+        let at = -1
+        for (let i = 0; i < deckModel.count; i++) if (deckModel.get(i).key === "notifications") { at = i; break }
+        if (at >= 0) { detail.close(); root.activeColumn = at } else detail.open("notifications")
+        markNotificationsSeen()
+    }
+    // Recount from the local store now and then (cheap), and when signed in.
+    Timer {
+        interval: 20000; repeat: true; triggeredOnStart: true
+        running: Session.state === "signedIn"
+        onTriggered: {
+            // First run ever: start counting from now, not from the beginning.
+            if (seenStore.seenAt === 0) seenStore.seenAt = Math.floor(Date.now() / 1000)
+            Actions.checkNotifications(seenStore.seenAt)
+        }
+    }
     function syncDeck() {
         const deck = root.deckList[Decks.active]
         const want = deck ? deck.columns : []
@@ -127,6 +148,7 @@ Window {
             Rail {
                 Layout.fillHeight: true
                 unread: inbox.unreadCount
+                unreadNotifications: Actions.unreadNotifications
                 visible: Skin.chrome !== "workspaceBar"
                 onNavigate: (target) => {
                     if (target === "compose") composer.compose()
@@ -136,6 +158,7 @@ Window {
                     else if (target === "search") searchBox.open()
                     else if (target === "bookmarks") detail.open("bookmarks")
                     else if (target === "messages") detail.open("messages")
+                    else if (target === "notifications") root.showNotifications()
                     else if (target === "decks") deckMenu.popup()
                 }
             }

@@ -6,6 +6,7 @@ mod article;
 mod assistant;
 mod content;
 mod decks;
+mod emoji;
 #[cfg(test)]
 mod fuzz;
 mod kinds;

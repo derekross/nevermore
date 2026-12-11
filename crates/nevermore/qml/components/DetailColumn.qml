@@ -20,7 +20,7 @@ Item {
         const m = /^profile:([0-9a-f]{64})\/([a-z]+)$/.exec(link)
         if (m) { const t = lastTabs; t[m[1]] = m[2]; lastTabs = t; link = "profile:" + m[1] }
         // Specs from the app itself pass straight through; links get resolved.
-        const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant") || link === "bookmarks" || link === "messages") ? link : Nav.resolve(link)
+        const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant") || link === "bookmarks" || link === "messages" || link === "notifications") ? link : Nav.resolve(link)
         if (spec === "secret") {
             Actions.notify("That link is a secret key. Never share it, and treat that key as compromised.")
             return
@@ -43,6 +43,7 @@ Item {
         if (spec.startsWith("hashtag:")) return "#" + spec.slice(8)
         if (spec.startsWith("search:")) return "Search: " + spec.slice(7)
         if (spec === "bookmarks") return "Bookmarks"
+        if (spec === "notifications") return "Notifications"
         return ""
     }
 

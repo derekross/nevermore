@@ -11,6 +11,13 @@ Item {
     property bool requests: false
 
     Messages { id: messages; Component.onCompleted: sync() }
+    Timer { id: testType; property string q: ""; interval: 6000; onTriggered: who.text = q }
+    // Test mode: --newmsg=<query> opens the picker and searches.
+    Component.onCompleted: {
+        const w = Window.window
+        const q = w && w.arg ? w.arg("newmsg") : ""
+        if (q.length > 0) { picker.open(); testType.q = q; testType.start() }
+    }
     readonly property var all: JSON.parse(messages.conversationsJson || "[]")
     readonly property var shown: all.filter(c => c.request === view.requests)
 
@@ -47,6 +54,19 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
+            Button {
+                id: newButton
+                text: "New message"
+                onClicked: picker.open()
+                Accessible.name: "Write a message to someone new"
+                contentItem: RowLayout {
+                    spacing: 6
+                    Icon { path: Icons.compose; color: Skin.onAccent; size: 16 }
+                    Text { textFormat: Text.PlainText; text: newButton.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                }
+                background: Rectangle { implicitHeight: 32; radius: Skin.pill > 0 ? 16 : 0; color: Skin.accent
+                    border.width: newButton.visualFocus ? 2 : 0; border.color: Skin.link }
+            }
             Text {
                 textFormat: Text.PlainText
                 visible: messages.syncing || messages.progress.length > 0
@@ -132,6 +152,101 @@ Item {
                     }
                 }
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Skin.line; opacity: 0.6 }
+            }
+        }
+    }
+
+    // Start a conversation: find someone (your network first, then search
+    // relays), or paste their npub / nprofile.
+    Popup {
+        id: picker
+        parent: view
+        x: (view.width - width) / 2
+        y: 56
+        width: Math.min(view.width - 24, 380)
+        height: Math.min(view.height - 80, 420)
+        modal: true
+        focus: true
+        padding: 12
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        // Opaque underneath: some skins' raised surface is translucent.
+        background: Rectangle {
+            color: Skin.bg; radius: Skin.radius / 2
+            Rectangle { anchors.fill: parent; color: Skin.surfaceRaised; radius: parent.radius; border.width: 1; border.color: Skin.lineActive }
+        }
+        readonly property var results: {
+            let r
+            try { r = JSON.parse(Actions.mentionsJson || "{}") } catch (e) { r = {} }
+            return r.query === who.text.trim().replace(/^@/, "") ? (r.items || []) : []
+        }
+        function start(hex) { picker.close(); view.openConversation(hex) }
+        function tryPasted() {
+            const spec = Nav.resolve(who.text.trim())
+            if (spec.startsWith("profile:")) { start(spec.slice(8)); return true }
+            if (spec === "secret") { who.text = ""; Actions.notify("That's a secret key. Never share it, and treat that key as compromised."); return true }
+            return false
+        }
+        onOpened: { who.text = ""; who.forceActiveFocus() }
+        Timer { id: lookup; interval: 150; onTriggered: { const q = who.text.trim().replace(/^@/, ""); if (q.length > 0) Actions.suggestMentions(q) } }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text { textFormat: Text.PlainText; text: "New message"; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: Skin.bodySize + 3; font.weight: Skin.titleWeight }
+            TextField {
+                id: who
+                Layout.fillWidth: true
+                placeholderText: "Name, or paste an npub"
+                placeholderTextColor: Skin.textMuted
+                color: Skin.text; font.family: Skin.bodyFont
+                onTextChanged: if (!picker.tryPasted()) lookup.restart()
+                Keys.onReturnPressed: if (!picker.tryPasted() && picker.results.length > 0) picker.start(picker.results[0].pubkey)
+                Keys.onDownPressed: whoList.forceActiveFocus()
+                background: Rectangle { implicitHeight: 36; color: Skin.inset; radius: Skin.pill > 0 ? 18 : 2
+                    border.width: who.activeFocus ? 2 : 1; border.color: who.activeFocus ? Skin.link : Skin.line }
+                Accessible.name: "Who to message"
+            }
+            ListView {
+                id: whoList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: picker.results
+                keyNavigationEnabled: true
+                delegate: ItemDelegate {
+                    id: row
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    highlighted: ListView.isCurrentItem && whoList.activeFocus
+                    onClicked: picker.start(modelData.pubkey)
+                    Keys.onReturnPressed: picker.start(modelData.pubkey)
+                    Accessible.name: "Message " + modelData.name
+                    background: Rectangle { color: row.hovered || row.highlighted ? Skin.inset : "transparent"; radius: Skin.radius / 3 }
+                    contentItem: RowLayout {
+                        spacing: 10
+                        Rectangle {
+                            width: 32; height: 32; radius: 16; color: Skin.inset; clip: true
+                            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (row.modelData.name || "?").charAt(0).toUpperCase(); color: Skin.textMuted; font.family: Skin.bodyFont }
+                            Image { anchors.fill: parent; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 64
+                                source: (row.modelData.follow || MediaPrefs.strangerMedia) ? (row.modelData.picture || "") : "" }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: row.modelData.name; elide: Text.ElideRight; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14 }
+                            Text { Layout.fillWidth: true; visible: text.length > 0; textFormat: Text.PlainText; elide: Text.ElideRight
+                                text: (row.modelData.follow ? "You follow them" : "") + (row.modelData.follow && row.modelData.nip05 ? " · " : "") + (row.modelData.nip05 || "")
+                                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        }
+                    }
+                }
+            }
+            Text {
+                visible: who.text.trim().length > 0 && picker.results.length === 0
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "No one found yet. Keep typing, or paste their npub."
+                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
             }
         }
     }
