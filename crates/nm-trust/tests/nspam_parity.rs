@@ -34,7 +34,7 @@ fn matches_the_reference_implementation() {
         let (_, _, raw_want, fsum_want) = expected.iter().find(|e| e.0 == name).expect("expected row");
         // Same notes the classifier sees (newest 10).
         let mut capped = notes.clone();
-        capped.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        capped.sort_by_key(|n| std::cmp::Reverse(n.created_at));
         capped.truncate(10);
         let f = features_for_test(&capped);
         let fsum: f64 = f.iter().enumerate().map(|(i, v)| *v as f64 * ((i % 97) + 1) as f64).sum();

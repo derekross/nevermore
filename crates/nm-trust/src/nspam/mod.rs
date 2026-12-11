@@ -53,7 +53,7 @@ impl Classifier {
         }
         let mut capped: Vec<NoteInput> = notes.to_vec();
         if capped.len() > 10 {
-            capped.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            capped.sort_by_key(|n| std::cmp::Reverse(n.created_at));
             capped.truncate(10);
         }
         let margin = self.model.raw_margin(&features::extract(&capped));
