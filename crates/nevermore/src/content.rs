@@ -12,8 +12,10 @@ pub enum Seg {
     Text(String),
     Break,
     Mention(PublicKey),
-    /// A reference to an event or address, kept as its bech32 for linking.
+    /// A reference to an address (article etc.), kept as its bech32 for linking.
     Reference(String),
+    /// A quoted note, shown as an embedded card below the text.
+    Quote(EventId),
     Link(Url),
     Hashtag(String),
     /// NIP-30 custom emoji. The image only loads for trusted authors.
@@ -30,6 +32,8 @@ pub struct Content {
     pub images: Vec<String>,
     /// Pubkeys mentioned, so their names can be looked up.
     pub mentions: Vec<PublicKey>,
+    /// Quoted notes, in order, with relay hints from `nevent`s.
+    pub quotes: Vec<(EventId, Vec<RelayUrl>)>,
 }
 
 const IMAGE_EXT: &[&str] = &[".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"];
@@ -118,6 +122,18 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
                     c.mentions.push(p.public_key);
                     c.segs.push(Seg::Mention(p.public_key));
                 }
+                Nip21::EventId(id) => {
+                    if !c.quotes.iter().any(|(q, _)| *q == id) && c.quotes.len() < 4 {
+                        c.quotes.push((id, Vec::new()));
+                    }
+                    c.segs.push(Seg::Quote(id));
+                }
+                Nip21::Event(e) => {
+                    if !c.quotes.iter().any(|(q, _)| *q == e.event_id) && c.quotes.len() < 4 {
+                        c.quotes.push((e.event_id, e.relays.clone()));
+                    }
+                    c.segs.push(Seg::Quote(e.event_id));
+                }
                 other => {
                     let bech = Nip19::from(other).to_bech32().unwrap_or_default();
                     c.segs.push(Seg::Reference(bech));
@@ -192,6 +208,8 @@ pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show
                 let short = if bech.len() > 14 { format!("{}…", &bech[..12]) } else { bech.clone() };
                 out.push_str(&format!("<a href=\"nostr:{}\">{}</a>", escape(bech), escape(&short)));
             }
+            // Shown as a card below the text.
+            Seg::Quote(_) => {}
             Seg::Link(url) => {
                 out.push_str(&format!("<a href=\"{}\">{}</a>", escape(url.as_str()), escape(&link_label(url))));
             }
@@ -280,6 +298,18 @@ mod tests {
         let tags = emoji_tags(&e);
         assert_eq!(tags.len(), 1);
         assert!(tags.contains_key("ok"));
+    }
+
+    #[test]
+    fn note_references_become_quotes() {
+        let id = EventId::from_byte_array([7; 32]);
+        let nevent = Nip19Event::new(id).relays([RelayUrl::parse("wss://relay.example").unwrap()]).to_bech32().unwrap();
+        let c = parse(&format!("so true nostr:{nevent}"));
+        assert_eq!(c.quotes.len(), 1);
+        assert_eq!(c.quotes[0].0, id);
+        assert_eq!(c.quotes[0].1.len(), 1, "relay hint kept");
+        let html = to_styled(&c.segs, |_| None, false);
+        assert!(!html.contains("nevent"), "the reference becomes a card, not text: {html}");
     }
 
     #[test]

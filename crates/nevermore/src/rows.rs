@@ -16,6 +16,13 @@ pub struct Row {
     pub content: Option<crate::content::Content>,
     /// Why this note is collapsed, if it is (spam and trust filters).
     pub hidden: Option<String>,
+    /// Quoted notes, filled in when they're available: (id, author, text).
+    pub quoted: Vec<(EventId, Option<(PublicKey, String)>)>,
+}
+
+/// A short plain-text preview of a quoted note.
+pub fn quote_preview(e: &Event) -> (PublicKey, String) {
+    (e.pubkey, preview(&e.content, 280))
 }
 
 /// Short, readable fallback for someone without a profile name.
@@ -82,7 +89,8 @@ pub fn row(event: &Event) -> Row {
     };
     let content = matches!(event.kind, Kind::TextNote | Kind::Comment)
         .then(|| crate::content::parse_with_emoji(&event.content, &crate::content::emoji_tags(event)));
-    Row { id: event.id, author, created_at: event.created_at, text, action, content, hidden: None }
+    let quoted = content.as_ref().map(|c| c.quotes.iter().map(|(id, _)| (*id, None)).collect()).unwrap_or_default();
+    Row { id: event.id, author, created_at: event.created_at, text, action, content, hidden: None, quoted }
 }
 
 /// "now", "4m", "3h", "2d", then a date.

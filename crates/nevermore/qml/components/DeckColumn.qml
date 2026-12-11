@@ -111,6 +111,7 @@ FocusScope {
                 eventId: model.eventId
                 pubkey: model.pubkey
                 hidden: model.hidden
+                quotes: model.quotes
                 html: model.html
                 images: model.images
                 autoload: model.autoload

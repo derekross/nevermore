@@ -15,6 +15,7 @@ Item {
     property string html: ""
     property var images: []
     property bool autoload: false
+    property string quotes: "[]"
     // Why the note is collapsed ("" = not collapsed), and whether you opened it.
     property string hidden: ""
     property bool revealed: false
@@ -111,6 +112,16 @@ Item {
             lineHeight: 1.15
             onLinkActivated: (link) => card.linkActivated(link)
             HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        }
+        Repeater {
+            model: JSON.parse(card.quotes)
+            QuoteCard {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                note: modelData
+                onOpen: (spec) => card.linkActivated(spec)
+            }
         }
         MediaStrip {
             Layout.fillWidth: true

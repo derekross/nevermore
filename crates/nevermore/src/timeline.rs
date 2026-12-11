@@ -114,6 +114,7 @@ const ROLE_IMAGES: i32 = 0x0107;
 const ROLE_AUTOLOAD: i32 = 0x0108;
 const ROLE_PUBKEY: i32 = 0x0109;
 const ROLE_HIDDEN: i32 = 0x010a;
+const ROLE_QUOTES: i32 = 0x010b;
 
 pub struct TimelineRust {
     loading: bool,
@@ -199,6 +200,37 @@ impl qobject::Timeline {
         }
     }
 
+    /// Quoted notes arrived: fill them into the rows that quote them.
+    fn quotes(mut self: Pin<&mut Self>, found: HashMap<EventId, (PublicKey, String)>) {
+        if found.is_empty() {
+            return;
+        }
+        let mut touched = Vec::new();
+        {
+            let mut r = self.as_mut().rust_mut();
+            for (i, row) in r.rows.iter_mut().enumerate() {
+                let mut hit = false;
+                for (id, q) in row.quoted.iter_mut() {
+                    if q.is_none()
+                        && let Some(v) = found.get(id)
+                    {
+                        *q = Some(v.clone());
+                        hit = true;
+                    }
+                }
+                if hit {
+                    touched.push(i as i32);
+                }
+            }
+        }
+        let mut roles = QVector::<i32>::default();
+        roles.append(ROLE_QUOTES);
+        for i in touched {
+            let idx = self.index(i, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&idx, &idx, &roles);
+        }
+    }
+
     /// Drop rows (e.g. from someone you just muted).
     fn remove_rows(mut self: Pin<&mut Self>, ids: &HashSet<EventId>) {
         if ids.is_empty() {
@@ -229,6 +261,7 @@ impl qobject::Timeline {
             .filter(|(_, r)| {
                 names.contains_key(&r.author)
                     || r.content.as_ref().is_some_and(|c| c.mentions.iter().any(|m| names.contains_key(m)))
+                    || r.quoted.iter().any(|(_, q)| q.as_ref().is_some_and(|(pk, _)| names.contains_key(pk)))
             })
             .map(|(i, _)| i as i32)
             .collect();
@@ -236,6 +269,7 @@ impl qobject::Timeline {
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_AUTHOR);
         roles.append(ROLE_HTML);
+        roles.append(ROLE_QUOTES);
         for i in touched {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -279,6 +313,7 @@ impl qobject::Timeline {
             // Paint from the store right away.
             let page = core.feed_page(&feed, None, 300).await;
             let rows: Vec<Row> = judged_rows(&core, &kind, &page).await;
+            resolve_quotes(&core, &qt, &rows);
             let authors: Vec<PublicKey> = rows
                 .iter()
                 .flat_map(|r| {
@@ -346,6 +381,7 @@ impl qobject::Timeline {
                 let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
                 let matching: Vec<Event> = batch.iter().filter(|e| feed.matches(e)).cloned().collect();
                 let fresh: Vec<Row> = judged_rows(&core, &kind, &matching).await;
+                resolve_quotes(&core, &qt, &fresh);
                 let new_authors: Vec<PublicKey> = fresh
                     .iter()
                     .flat_map(|r| {
@@ -410,6 +446,22 @@ impl qobject::Timeline {
             ROLE_AUTOLOAD => QVariant::from(&self.trusted.contains(&r.author)),
             ROLE_PUBKEY => s(&r.author.to_hex()),
             ROLE_HIDDEN => s(r.hidden.as_deref().unwrap_or("")),
+            ROLE_QUOTES => {
+                let list: Vec<serde_json::Value> = r
+                    .quoted
+                    .iter()
+                    .map(|(id, q)| match q {
+                        Some((pk, text)) => serde_json::json!({
+                            "id": id.to_hex(),
+                            "author": self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk)),
+                            "pubkey": pk.to_hex(),
+                            "text": text,
+                        }),
+                        None => serde_json::json!({ "id": id.to_hex(), "author": "", "pubkey": "", "text": "" }),
+                    })
+                    .collect();
+                s(&serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()))
+            }
             _ => QVariant::default(),
         }
     }
@@ -426,6 +478,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_AUTOLOAD, QByteArray::from("autoload"));
         roles.insert(ROLE_PUBKEY, QByteArray::from("pubkey"));
         roles.insert(ROLE_HIDDEN, QByteArray::from("hidden"));
+        roles.insert(ROLE_QUOTES, QByteArray::from("quotes"));
         roles
     }
 
@@ -461,6 +514,31 @@ async fn judged_rows(core: &nm_core::Core, kind: &FeedKind, events: &[Event]) ->
         }
     }
     out
+}
+
+/// Resolve quoted notes for these rows: from the store now, the rest fetched
+/// in the background (using nevent relay hints) and applied when they land.
+fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread<qobject::Timeline>, rows: &[Row]) {
+    let wanted: Vec<(EventId, Vec<RelayUrl>)> =
+        rows.iter().flat_map(|r| r.content.iter().flat_map(|c| c.quotes.iter().cloned())).collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let (core, qt) = (core.clone(), qt.clone());
+    app::spawn(async move {
+        let ids: Vec<EventId> = wanted.iter().map(|(id, _)| *id).collect();
+        let hints: Vec<RelayUrl> = wanted.iter().flat_map(|(_, h)| h.iter().cloned()).collect();
+        let events = core.fetch_by_ids(&ids, &hints).await;
+        let authors: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
+        core.fetch_missing_profiles(authors.clone());
+        let names = names_for(&core.profiles(&authors).await);
+        let found: HashMap<EventId, (PublicKey, String)> =
+            events.iter().map(|e| (e.id, crate::rows::quote_preview(e))).collect();
+        let _ = qt.queue(move |mut this| {
+            this.as_mut().names(names);
+            this.quotes(found);
+        });
+    });
 }
 
 fn names_for(profiles: &[Event]) -> HashMap<PublicKey, String> {
