@@ -17,6 +17,7 @@ mod qr;
 mod rows;
 mod session;
 mod timeline;
+mod writer;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 

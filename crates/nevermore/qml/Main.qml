@@ -24,6 +24,8 @@ Window {
         function onChanged() {
             if (Session.state === "signedIn" && Session.npub !== root.lastNpub) root.addingAccount = false
             if (Session.state === "signedIn") root.lastNpub = Session.npub
+            if (Session.state === "signedIn" && root.arg("open") === "write" && !articleEditor.visible) { articleEditor.startNew(); articleEditor.open() }
+            if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
             if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open() }
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
@@ -257,6 +259,8 @@ Window {
             const cur = deckModel.count > 0 ? deckModel.get(Math.min(root.activeColumn, deckModel.count - 1)) : null
             const list = [
                 { label: "Write a note", key: "n", run: () => composer.compose() },
+                { label: "Write an article", key: "", run: () => { articleEditor.startNew(); articleEditor.open() } },
+                { label: "Article drafts", key: "", run: () => { articleEditor.showDrafts = true; articleEditor.open() } },
                 { label: "Add a column", key: "a", run: () => columnBuilder.create() },
                 { label: "Import a column", key: "", run: () => columnBuilder.startImport("") },
                 { label: "Search", key: "/", run: () => searchBox.open() },
@@ -332,6 +336,8 @@ Window {
     ConfirmDialog { id: shareConfirm; danger: false }
     ShareDialog { id: shareDialog }
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
+    ArticleEditor { id: articleEditor; onOpenArticle: (spec) => detail.open("article:" + spec) }
+    function editArticle(spec) { articleEditor.editArticle(spec) }
     SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex) }
 
     // Developer flags: --skin=<name> forces a skin for this run (not saved);
@@ -363,7 +369,7 @@ Window {
     Shortcut { sequence: "j"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
     Shortcut { sequence: "k"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
     // Note actions on the selected note.
-    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !searchBox.visible && !columnBuilder.visible
+    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
     Shortcut { sequence: "a"; enabled: root.keysLive; onActivated: columnBuilder.create() }

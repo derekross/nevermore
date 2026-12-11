@@ -180,7 +180,7 @@ ScrollView {
                     { label: "Like", path: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z" },
                     { label: "Zap", path: "M13 2L4 14h7l-1 8 9-12h-7z" },
                     { label: "Copy link", path: "M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1" }
-                ]
+                ].concat(article.pubkey === Session.hex ? [{ label: "Edit", path: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" }] : [])
                 IconButton {
                     required property var modelData
                     implicitWidth: 34
@@ -192,6 +192,7 @@ ScrollView {
                         else if (modelData.label === "Repost") Actions.repost(article.eventId)
                         else if (modelData.label === "Zap") reader.Window.window.openZap(article.pubkey, article.eventId, article.author)
                         else if (modelData.label === "Like") Actions.like(article.eventId)
+                        else if (modelData.label === "Edit") reader.Window.window.editArticle(reader.spec)
                         else { clipboard.text = article.link; clipboard.selectAll(); clipboard.copy(); Actions.notify("Link copied") }
                     }
                 }

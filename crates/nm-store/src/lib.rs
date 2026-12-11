@@ -181,6 +181,26 @@ impl Store {
         .await
     }
 
+    /// Every value in a scope, as (key, value), by key.
+    pub async fn values(&self, scope: &str) -> Result<Vec<(String, String)>, DatabaseError> {
+        let scope = scope.to_string();
+        self.blocking(move |c| {
+            let mut st = c.prepare("SELECT key, value FROM kv WHERE scope = ?1 ORDER BY key").map_err(storage)?;
+            let rows = st.query_map(params![scope], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(storage)
+        })
+        .await
+    }
+
+    /// Forget a value.
+    pub async fn delete_value(&self, scope: &str, key: &str) -> Result<(), DatabaseError> {
+        let (scope, key) = (scope.to_string(), key.to_string());
+        self.blocking(move |c| {
+            c.execute("DELETE FROM kv WHERE scope = ?1 AND key = ?2", params![scope, key]).map(|_| ()).map_err(storage)
+        })
+        .await
+    }
+
     /// Keep a decrypted private message. Returns false if it was already
     /// there (the same message can arrive in more than one wrap).
     pub async fn put_dm(&self, dm: DmRow) -> Result<bool, DatabaseError> {

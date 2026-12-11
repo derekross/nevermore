@@ -18,6 +18,7 @@ fn private_kind(kind: Kind) -> bool {
             | 24133                   // NIP-46 signer
             | 22242 | 27235           // NIP-42 relay auth, NIP-98 HTTP auth
             | 23194 | 23195 | 13194 // NIP-47 wallet
+            | 31234 | 1234 | 10013 // NIP-37 drafts, private relay list
     ) || kind.is_ephemeral()
 }
 

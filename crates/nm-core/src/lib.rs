@@ -27,6 +27,7 @@ mod settings;
 pub mod sync;
 mod themes;
 mod trust;
+pub mod writing;
 pub mod zaps;
 
 use std::path::{Path, PathBuf};
