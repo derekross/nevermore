@@ -288,10 +288,11 @@ impl Core {
 
     /// The "not spam" list and who was collapsed this session, with names.
     pub async fn safety_report(self: &Arc<Self>) -> SafetyReport {
-        let (safe, filtered): (Vec<PublicKey>, Vec<(PublicKey, (String, u32))>) = {
+        type Filtered = Vec<(PublicKey, (String, u32))>;
+        let (safe, filtered): (Vec<PublicKey>, Filtered) = {
             let t = self.trust.read().await;
             let mut f: Vec<_> = t.filtered.iter().map(|(k, v)| (*k, v.clone())).collect();
-            f.sort_by(|a, b| b.1.1.cmp(&a.1.1));
+            f.sort_by_key(|e| std::cmp::Reverse(e.1.1));
             f.truncate(200);
             (t.safelist.iter().copied().collect(), f)
         };
