@@ -96,6 +96,7 @@ fn main() {
             "src/assistant.rs",
             "src/live.rs",
             "src/rsvp.rs",
+            "src/migration.rs",
             "src/widget.rs",
             "src/omarchy_theme.rs",
             "src/profile.rs",

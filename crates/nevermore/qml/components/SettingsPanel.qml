@@ -21,6 +21,8 @@ Popup {
 
     // Which section shows (the list on the left).
     property string tab: "appearance"
+    /// Open the compromised-key steps for an old key.
+    function startMigration(key) { tab = "compromised"; oldKeyField.text = key; migration.load(key) }
     onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety() }
     readonly property var tabs: [
         { key: "appearance", label: "Appearance" },
@@ -29,7 +31,8 @@ Popup {
         { key: "media", label: "Media" },
         { key: "relays", label: "Relays" },
         { key: "wallet", label: "Wallet" },
-        { key: "safety", label: "Safety & spam" }
+        { key: "safety", label: "Safety & spam" },
+        { key: "compromised", label: "Compromised key" }
     ]
     readonly property var safety: Actions.safetyJson.length > 0 ? JSON.parse(Actions.safetyJson) : ({})
     readonly property var accounts: JSON.parse(Session.accountsJson)
@@ -494,39 +497,107 @@ Popup {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12
-                    visible: settings.tab === "safety"
-                    // ---- Safety
-                    SectionTitle { text: "Safety" }
-                    Quiet { text: "If your old key was compromised: sign in with your new key, then post a claim naming the old one. People who know you can vouch for it, and their followers see a warning on your old profile." }
-                    TextField {
-                        id: oldKeyField
+                    visible: settings.tab === "compromised"
+                    // ---- Compromised key
+                    SectionTitle { text: "My key was compromised" }
+                    Quiet { text: "If your old key was compromised: sign in with your new key, then work through these steps. People who know you vouch for the new key, and their followers see a warning on your old profile pointing here." }
+                    Migration { id: migration }
+                    RowLayout {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 38
-                        placeholderText: "Your old (compromised) npub"
-                        placeholderTextColor: Skin.textMuted
-                        color: Skin.text
-                        font.family: Skin.monoFont
-                        font.pixelSize: 13
-                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                            border.width: oldKeyField.activeFocus ? 2 : 1; border.color: oldKeyField.activeFocus ? Skin.link : Skin.line }
-                        Accessible.name: "Old npub"
+                        spacing: 8
+                        TextField {
+                            id: oldKeyField
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 38
+                            placeholderText: "Your old (compromised) npub"
+                            placeholderTextColor: Skin.textMuted
+                            color: Skin.text
+                            font.family: Skin.monoFont
+                            font.pixelSize: 13
+                            background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                border.width: oldKeyField.activeFocus ? 2 : 1; border.color: oldKeyField.activeFocus ? Skin.link : Skin.line }
+                            Accessible.name: "Old npub"
+                            onAccepted: migration.load(text)
+                        }
+                        SmallButton { text: "Look up"; enabled: oldKeyField.text.trim().length > 0 && !migration.busy; onClicked: migration.load(oldKeyField.text) }
                     }
-                    TextField {
-                        id: claimText
+                    Quiet { visible: migration.message.length > 0; text: migration.message; color: Skin.text }
+
+                    // 1. The claim
+                    ColumnLayout {
+                        id: wiz
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 38
-                        text: "My old key was compromised. This is my new key. Please check with me before you follow."
-                        color: Skin.text
-                        font.family: Skin.bodyFont
-                        font.pixelSize: 13
-                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                            border.width: claimText.activeFocus ? 2 : 1; border.color: claimText.activeFocus ? Skin.link : Skin.line }
-                        Accessible.name: "Claim message"
-                    }
-                    SmallButton {
-                        text: "Post claim"
-                        enabled: oldKeyField.text.trim().length > 0 && !Actions.busy
-                        onClicked: Actions.claimMigration(oldKeyField.text, claimText.text)
+                        readonly property var acct: migration.accountJson.length > 0 ? JSON.parse(migration.accountJson) : null
+                        visible: wiz.acct !== null
+                        spacing: 8
+                        Text { text: wiz.acct && wiz.acct.claim ? "1. Claim  ✓ posted" : "1. Say what happened"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+                        Quiet { visible: !(wiz.acct && wiz.acct.claim); text: "A normal note from your new key naming " + (wiz.acct && wiz.acct.name ? wiz.acct.name : "your old key") + ". Everyone can read it; it's what friends vouch for." }
+                        TextArea {
+                            id: claimText
+                            visible: !(wiz.acct && wiz.acct.claim)
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 84
+                            wrapMode: TextEdit.Wrap
+                            text: migration.draft.length > 0 ? migration.draft : "My old key was compromised. This is my new key. Anything my old key posts now isn't me. If you know me, please check with me another way before you trust or vouch for this."
+                            color: Skin.text
+                            font.family: Skin.bodyFont
+                            font.pixelSize: 13
+                            background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                border.width: claimText.activeFocus ? 2 : 1; border.color: claimText.activeFocus ? Skin.link : Skin.line }
+                            Accessible.name: "Claim message"
+                        }
+                        RowLayout {
+                            visible: !(wiz.acct && wiz.acct.claim)
+                            spacing: 8
+                            SmallButton { text: "Post claim"; enabled: !migration.busy; onClicked: migration.postClaim(claimText.text) }
+                            SmallButton { text: "✦ Draft it for me"; enabled: !migration.busy; onClicked: migration.draftClaim(claimText.text)
+                                ToolTip.visible: hovered; ToolTip.text: "Your assistant writes a first draft from what's in the box. You edit and post it." }
+                        }
+
+                        // 2. Ask friends
+                        Text { text: "2. Ask people who know you to vouch"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                        Quiet { text: !wiz.acct || wiz.acct.friends.length === 0 ? "Nobody found who follows your old key back." : "People your old key followed who follow it back. They'll see the request in their notifications and can vouch after checking with you." }
+                        Flow {
+                            id: friendFlow
+                            Layout.fillWidth: true
+                            spacing: 6
+                            property var picked: ({})
+                            Repeater {
+                                model: wiz.acct ? wiz.acct.friends : []
+                                Rectangle {
+                                    required property var modelData
+                                    readonly property bool asked: wiz.acct.asked.indexOf(modelData.pubkey) >= 0
+                                    readonly property bool on: asked || friendFlow.picked[modelData.pubkey] === true
+                                    height: 28; radius: 14
+                                    width: chipText.implicitWidth + 22
+                                    color: on ? Skin.accent : Skin.inset
+                                    border.width: 1; border.color: on ? Skin.accent : Skin.line
+                                    Text { id: chipText; anchors.centerIn: parent; text: (asked ? "✓ " : "") + modelData.name; textFormat: Text.PlainText
+                                        color: parent.on ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                                    TapHandler { enabled: !parent.asked; onTapped: { const p = Object.assign({}, friendFlow.picked); p[modelData.pubkey] = !p[modelData.pubkey]; friendFlow.picked = p } }
+                                    HoverHandler { cursorShape: parent.asked ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                                    Accessible.role: Accessible.CheckBox
+                                    Accessible.name: modelData.name
+                                    Accessible.checked: on
+                                }
+                            }
+                        }
+                        SmallButton {
+                            readonly property var keys: Object.keys(friendFlow.picked).filter(k => friendFlow.picked[k])
+                            text: keys.length > 0 ? "Ask " + keys.length : "Ask"
+                            enabled: !migration.busy && keys.length > 0 && !!(wiz.acct && wiz.acct.claim)
+                            onClicked: { migration.askFriends(JSON.stringify(keys)); friendFlow.picked = ({}) }
+                        }
+
+                        // 3. Profile and follows
+                        Text { text: "3. Bring over your profile and follows"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                        Quiet { text: "Copies only the profile fields your new key doesn't have yet. Follows are added in batches; nobody you already follow is removed." }
+                        RowLayout {
+                            spacing: 8
+                            SmallButton { text: "Copy profile"; enabled: !migration.busy && !!wiz.acct && Object.keys(wiz.acct.profile).length > 0; onClicked: migration.copyProfile() }
+                            SmallButton { text: wiz.acct && wiz.acct.to_follow > 0 ? "Follow " + wiz.acct.to_follow + " people" : "Follows up to date"
+                                enabled: !migration.busy && !!wiz.acct && wiz.acct.to_follow > 0; onClicked: migration.adoptFollows() }
+                        }
                     }
 
                 }

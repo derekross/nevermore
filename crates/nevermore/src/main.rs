@@ -11,6 +11,7 @@ mod links;
 mod live;
 mod markdown;
 mod messages;
+mod migration;
 mod omarchy;
 mod omarchy_theme;
 mod poll;

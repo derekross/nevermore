@@ -423,7 +423,7 @@ impl Core {
 
 impl Core {
     /// Find the claim note behind a migration between `old` and `new`.
-    async fn find_claim(&self, old: &PublicKey, new: &PublicKey) -> Option<attest::Claim> {
+    pub(crate) async fn find_claim(&self, old: &PublicKey, new: &PublicKey) -> Option<attest::Claim> {
         let filter = Filter::new().author(*new).kind(Kind::TextNote).hashtag("key-migration");
         let claims = self.store.query(filter).await.ok()?;
         claims.iter().filter_map(attest::Claim::parse).filter(|c| c.old_key == *old).max_by_key(|c| c.created_at)

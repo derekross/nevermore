@@ -380,6 +380,8 @@ impl Core {
                 Kind::Repost,
                 Kind::GenericRepost,
                 Kind::ZapReceipt,
+                // Someone asks you to vouch for their new key.
+                Kind::from(crate::migration::KIND_ATTESTATION_REQUEST),
             ])],
             FeedKind::Profile(pk) => {
                 // Their profile and relay list, so names and outbox work.

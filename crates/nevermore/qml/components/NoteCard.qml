@@ -63,7 +63,7 @@ Item {
             if (card.eventId.length === 0) return
             // Streams and rooms open their own view.
             const info = card.kindCard.length > 0 ? JSON.parse(card.kindCard) : null
-            if (info && (info.type === "live" || info.type === "room") && info.links && info.links.length > 0) card.linkActivated(info.links[0].url)
+            if (info && (info.type === "live" || info.type === "room" || info.type === "vouch") && info.links && info.links.length > 0) card.linkActivated(info.links[0].url)
             else card.linkActivated((card.kind === 30023 ? "article:" : "thread:") + card.eventId)
         }
     }

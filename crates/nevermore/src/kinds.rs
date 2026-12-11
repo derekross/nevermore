@@ -307,6 +307,18 @@ pub fn card(e: &Event) -> Option<Value> {
             meta.push(format!("{} people", e.tags.public_keys().count()));
             "people"
         }
+        // A request to vouch for someone's new key: opens the old profile,
+        // where the claim and the vouch button are.
+        31872 => {
+            put("title", json!("Asked you to vouch for their new key"));
+            put("summary", json!(cap(&e.content, 400)));
+            if let Some(old) =
+                tag(e, "d").and_then(|d| d.strip_prefix("key-migration:")).and_then(|h| PublicKey::from_hex(h).ok())
+            {
+                links.push(link("Review the claim", format!("profile:{}", old.to_hex())));
+            }
+            "vouch"
+        }
         36767 => {
             put("title", json!(title));
             let swatches: Vec<String> = tags(e, "c")
