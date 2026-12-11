@@ -108,7 +108,7 @@ impl Core {
             .into_iter()
             .filter(|r| r.pubkey == me)
             .max_by_key(|r| r.created_at)
-            .and_then(|r| r.tags.identifier().map(String::from));
+            .and_then(|r| r.tags.identifier());
         let d = earlier.unwrap_or_else(|| {
             let n: u64 = rand::random();
             format!("{n:016x}")
