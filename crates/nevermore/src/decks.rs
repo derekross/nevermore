@@ -58,6 +58,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "addDeck"]
         fn add_deck(self: Pin<&mut Decks>, name: &QString);
+        /// A new deck with these columns: [{feed, title, subtitle}].
+        #[qinvokable]
+        #[cxx_name = "addDashboard"]
+        fn add_dashboard(self: Pin<&mut Decks>, name: &QString, columns_json: &QString);
         #[qinvokable]
         #[cxx_name = "renameDeck"]
         fn rename_deck(self: Pin<&mut Decks>, index: i32, name: &QString);
@@ -218,6 +222,26 @@ impl qobject::Decks {
         }
         self.edit(move |d| {
             d.decks.push(Deck { id: new_id(), name, columns: Vec::new() });
+            d.active = d.decks.len() - 1;
+        });
+    }
+
+    pub fn add_dashboard(self: Pin<&mut Self>, name: &QString, columns_json: &QString) {
+        let name = name.to_string().trim().to_string();
+        let cols: Vec<serde_json::Value> = serde_json::from_str(&columns_json.to_string()).unwrap_or_default();
+        let columns: Vec<Column> = cols
+            .iter()
+            .filter_map(|c| {
+                let s = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                (!s("feed").is_empty()).then(|| Column::builtin(&s("feed"), &s("title"), &s("subtitle")))
+            })
+            .take(12)
+            .collect();
+        if name.is_empty() || columns.is_empty() {
+            return;
+        }
+        self.edit(move |d| {
+            d.decks.push(Deck { id: new_id(), name, columns });
             d.active = d.decks.len() - 1;
         });
     }

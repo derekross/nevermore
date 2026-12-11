@@ -659,10 +659,26 @@ impl Core {
         tokio::spawn(async move {
             let have: HashSet<PublicKey> = core.profiles(&pubkeys).await.iter().map(|e| e.pubkey).collect();
             let missing: Vec<PublicKey> = pubkeys.into_iter().filter(|p| !have.contains(p)).collect();
+            let mut relays = core.bootstrap_relays.clone();
+            relays.extend(core.discovery_relays.iter().cloned());
+            relays.sort();
+            relays.dedup();
             for chunk in missing.chunks(200) {
                 let filter = Filter::new().authors(chunk.iter().copied()).kind(Kind::Metadata);
-                if let Ok(events) = core.client.fetch_events(filter).timeout(Duration::from_secs(8)).await {
-                    core.announce(events.into_iter().collect());
+                // Their own relays (outbox), and at the same time the
+                // bootstrap and discovery relays, for people whose relay
+                // list isn't known (they can't be routed to).
+                let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
+                let (routed, direct) = tokio::join!(
+                    core.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)),
+                    core.client.fetch_events(target).timeout(Duration::from_secs(6)),
+                );
+                let mut events: Vec<Event> = Vec::new();
+                for found in [routed, direct].into_iter().flatten() {
+                    events.extend(found);
+                }
+                if !events.is_empty() {
+                    core.announce(events);
                 }
             }
         });

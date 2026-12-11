@@ -31,6 +31,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
             if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
+            if (Session.state === "signedIn" && root.arg("open") === "dashboard") dashTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
             if (Session.state === "signedIn" && root.arg("open") === "gifs") { composer.compose(); gifTimer.start() }
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
@@ -182,7 +183,13 @@ Window {
                     title: colTitle
                     subtitle: colSubtitle
                     active: index === root.activeColumn
-                    model: Timeline { Component.onCompleted: open(col.key) }
+                    model: Timeline { Component.onCompleted: if (!col.key.startsWith("widget:")) open(col.key) }
+                    // Widgets draw their own body instead of a timeline.
+                    body: col.key.startsWith("widget:") ? widgetBody : null
+                    Component {
+                        id: widgetBody
+                        WidgetView { kind: col.key.slice(7); onLinkActivated: (link) => root.openLink(link) }
+                    }
                     onReplyRequested: (note) => composer.replyToNote(note)
                     onLinkActivated: (link) => root.openLink(link)
                     titleActions: Component {
@@ -263,6 +270,7 @@ Window {
                 { label: "Write an article", key: "", run: () => { articleEditor.startNew(); articleEditor.open() } },
                 { label: "Article drafts", key: "", run: () => { articleEditor.showDrafts = true; articleEditor.open() } },
                 { label: "Add a column", key: "a", run: () => columnBuilder.create() },
+                { label: "New dashboard (a deck of widgets)", key: "", run: () => root.addDashboard("") },
                 { label: "Import a column", key: "", run: () => columnBuilder.startImport("") },
                 { label: "Search", key: "/", run: () => searchBox.open() },
                 { label: "Bookmarks", key: "", run: () => detail.open("bookmarks") },
@@ -286,13 +294,32 @@ Window {
     }
     // Free text in the palette: build a column from it (when an assistant is set up).
     function askAssistant(q) {
-        if (Decks.assistant.length === 0) detail.open("search:" + q)
+        if (/\bdashboard\b/i.test(q)) addDashboard(q)
+        else if (Decks.assistant.length === 0) detail.open("search:" + q)
         else if (/\b(column|feed)\b/i.test(q)) columnBuilder.describe(q)
         else detail.open("assistant:" + q)
+    }
+    /// A deck of widgets: the ones a request mentions, or all of them,
+    /// then your notifications.
+    function addDashboard(q) {
+        const want = {
+            summary: /summar|happened|digest|overnight|catch/i, people: /people|follow|who/i,
+            live: /live|stream|room|nests/i, trending: /trend|popular|hot/i,
+            stats: /stat|week|zap|engagement|numbers/i, readlater: /read|bookmark|article/i
+        }
+        let picked = Widgets.kinds.filter(k => want[k.key].test(q || ""))
+        if (picked.length === 0) picked = Widgets.kinds
+        const cols = picked.map(k => ({ feed: "widget:" + k.key, title: k.title, subtitle: k.subtitle }))
+        cols.push({ feed: "notifications", title: "Notifications", subtitle: "Replies, mentions, zaps" })
+        const name = /morning/i.test(q || "") ? "Morning" : /evening|night/i.test(q || "") ? "Evening" : "Dashboard"
+        Decks.addDashboard(name, JSON.stringify(cols))
+        Actions.notify("Added the “" + name + "” deck")
     }
     SearchBox { id: searchBox; onOpenSpec: (spec) => detail.open(spec) }
     ReportDialog { id: reportDialog }
     ZapDialog { id: zapDialog }
+    // Test hook: decks load first, then the dashboard is added.
+    Timer { id: dashTimer; interval: 2500; onTriggered: root.addDashboard(root.arg("dash") || "") }
     // Counts unread conversations for the rail, and keeps messages coming in
     // the background once you've used Messages on this account.
     Messages { id: inbox; property string startedFor: "" }

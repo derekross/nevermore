@@ -20,6 +20,7 @@ mod rows;
 mod rsvp;
 mod session;
 mod timeline;
+mod widget;
 mod writer;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};

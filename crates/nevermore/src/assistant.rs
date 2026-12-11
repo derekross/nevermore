@@ -206,10 +206,7 @@ impl qobject::Assistant {
                 .unwrap_or_default();
             let question = if history.is_empty() { q } else { format!("Conversation so far:\n{history}\nNow: {q}") };
             let result = match endpoint {
-                Ok(ep) => {
-                    let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-                    core.ask_assistant(&ep, &[exe, "--mcp-bridge".into()], &question).await
-                }
+                Ok(_) => ask(&core, &question).await,
                 Err(e) => Err(nm_core::CoreError::Publish(format!("couldn't start the assistant's tools: {e}"))),
             };
             let _ = qt.queue(move |mut this| {
@@ -250,4 +247,17 @@ impl qobject::Assistant {
         self.as_mut().rust_mut().chat_json = QString::from("[]");
         self.changed();
     }
+}
+
+/// Ask the assistant one question with Nevermore's tools (starting the tool
+/// server the first time).
+pub async fn ask(core: &std::sync::Arc<nm_core::Core>, question: &str) -> Result<String, nm_core::CoreError> {
+    let ep = match ENDPOINT.get() {
+        Some(e) => e.clone(),
+        None => nm_core::mcp::serve(core.clone())
+            .map(|e| ENDPOINT.get_or_init(|| e).clone())
+            .map_err(|e| nm_core::CoreError::Publish(format!("couldn't start the assistant's tools: {e}")))?,
+    };
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    core.ask_assistant(&ep, &[exe, "--mcp-bridge".into()], question).await
 }

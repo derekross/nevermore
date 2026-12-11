@@ -80,7 +80,7 @@ FocusScope {
             Text {
                 width: parent.width - 40
                 visible: text.length > 0
-                text: column.model && column.model.status && column.model.status.length > 0 ? column.model.status : column.subtitle
+                text: column.body === null && column.model && column.model.status && column.model.status.length > 0 ? column.model.status : column.subtitle
                 color: Skin.textMuted
                 font.family: Skin.chrome === "workspaceBar" ? Skin.monoFont : Skin.bodyFont
                 font.pixelSize: Skin.chrome === "workspaceBar" ? 11 : 13

@@ -1,0 +1,291 @@
+//! Widget columns: small views built from what's already known (the store,
+//! your web of trust), not feeds. People to follow, live now, your week,
+//! trending in your network, read later.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use nostr_sdk::prelude::*;
+use serde::Serialize;
+
+use crate::Core;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Suggestion {
+    pub pubkey: String,
+    /// How many people you follow follow them.
+    pub followed_by: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LiveNow {
+    /// `30311:<pubkey>:<d>` (or 30312 for rooms).
+    pub address: String,
+    pub title: String,
+    pub host: String,
+    pub image: String,
+    pub viewers: u32,
+    pub room: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Week {
+    pub replies: u32,
+    pub reactions: u32,
+    pub reposts: u32,
+    pub zaps: u32,
+    pub sats: u64,
+    pub notes: u32,
+    /// Your post with the most reactions, reposts and zaps.
+    pub best: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Trending {
+    /// Hashtags people you follow used, with how many of them used each.
+    pub hashtags: Vec<(String, u32)>,
+    /// Note ids people you follow reacted to or reposted most.
+    pub notes: Vec<(String, u32)>,
+}
+
+fn tag<'a>(e: &'a Event, n: &str) -> Option<&'a str> {
+    e.tags.iter().find(|t| t.kind() == n).and_then(|t| t.content())
+}
+
+impl Core {
+    /// Fetch what a widget counts from relays first (it lands in the
+    /// store), so it doesn't depend on which columns happened to load.
+    async fn warm(&self, filter: Filter) {
+        let _ = self.client.fetch_events(filter).timeout(Duration::from_secs(8)).await;
+    }
+
+    /// People your follows follow (at least two of them), not muted.
+    pub async fn suggest_people(&self, limit: usize) -> Vec<Suggestion> {
+        // Right after start the web of trust is still being built.
+        for _ in 0..40 {
+            if self.trust.read().await.ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let mutes = self.mutes().await;
+        let picks = self.trust.read().await.graph.suggestions(2, limit * 2);
+        picks
+            .into_iter()
+            .filter(|(pk, _)| !mutes.people.contains(pk))
+            .take(limit)
+            .map(|(pk, n)| Suggestion { pubkey: pk.to_hex(), followed_by: n })
+            .collect()
+    }
+
+    /// Streams live now and open rooms, hosted by you or people you follow
+    /// (or their follows).
+    pub async fn live_now(&self) -> Vec<LiveNow> {
+        let Some(me) = self.account().await else { return Vec::new() };
+        let follows = self.follows(&me).await;
+        let filter = Filter::new()
+            .kinds([Kind::from(30311), Kind::from(30312)])
+            .since(Timestamp::now() - Duration::from_secs(12 * 3600))
+            .limit(300);
+        let mut found: Vec<Event> =
+            self.store.query(filter.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
+        let mut relays = self.bootstrap_relays.clone();
+        relays.extend(self.discovery_relays.iter().cloned());
+        let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
+        if let Ok(more) = self.client.fetch_events(target).timeout(Duration::from_secs(6)).await {
+            found.extend(more);
+        }
+        // Newest version of each.
+        let mut latest: HashMap<String, Event> = HashMap::new();
+        for e in found {
+            let a = format!("{}:{}:{}", e.kind.as_u16(), e.pubkey.to_hex(), e.tags.identifier().unwrap_or_default());
+            match latest.get(&a) {
+                Some(old) if old.created_at >= e.created_at => {}
+                _ => {
+                    latest.insert(a, e);
+                }
+            }
+        }
+        let graph = self.trust.read().await;
+        let mut out: Vec<LiveNow> = latest
+            .into_iter()
+            .filter(|(_, e)| matches!(tag(e, "status"), Some("live" | "open")))
+            .filter_map(|(a, e)| {
+                let host = crate::live::host(&e);
+                let near = host == me
+                    || follows.contains(&host)
+                    || matches!(graph.graph.score(&host).hop, nm_trust::wot::Hop::FollowOfFollow);
+                near.then(|| LiveNow {
+                    address: a,
+                    title: tag(&e, "title").unwrap_or("Untitled").chars().take(120).collect(),
+                    host: host.to_hex(),
+                    image: tag(&e, "image")
+                        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+                        .unwrap_or("")
+                        .to_string(),
+                    viewers: tag(&e, "current_participants").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    room: e.kind.as_u16() == 30312,
+                })
+            })
+            .collect();
+        // People you follow first, then by audience.
+        out.sort_by_key(|l| {
+            let pk = PublicKey::from_hex(&l.host).ok();
+            (!pk.is_some_and(|p| follows.contains(&p) || p == me), std::cmp::Reverse(l.viewers))
+        });
+        out.truncate(20);
+        out
+    }
+
+    /// Your last seven days: what you posted and what came back.
+    pub async fn my_week(&self) -> Week {
+        let Some(me) = self.account().await else { return Week::default() };
+        let since = Timestamp::now() - Duration::from_secs(7 * 24 * 3600);
+        let _ = tokio::join!(
+            self.warm(
+                Filter::new()
+                    .author(me)
+                    .kinds([Kind::TextNote, Kind::Comment, Kind::LongFormTextNote])
+                    .since(since)
+                    .limit(500)
+            ),
+            self.warm(
+                Filter::new()
+                    .pubkey(me)
+                    .kinds([
+                        Kind::TextNote,
+                        Kind::Comment,
+                        Kind::Reaction,
+                        Kind::Repost,
+                        Kind::GenericRepost,
+                        Kind::ZapReceipt
+                    ])
+                    .since(since)
+                    .limit(2000)
+            ),
+        );
+        let mine: Vec<Event> = self
+            .store
+            .query(
+                Filter::new()
+                    .author(me)
+                    .kinds([Kind::TextNote, Kind::Comment, Kind::LongFormTextNote])
+                    .since(since)
+                    .limit(1000),
+            )
+            .await
+            .map(|s| s.into_iter().collect())
+            .unwrap_or_default();
+        let back: Vec<Event> = self
+            .store
+            .query(
+                Filter::new()
+                    .pubkey(me)
+                    .kinds([
+                        Kind::TextNote,
+                        Kind::Comment,
+                        Kind::Reaction,
+                        Kind::Repost,
+                        Kind::GenericRepost,
+                        Kind::ZapReceipt,
+                    ])
+                    .since(since)
+                    .limit(5000),
+            )
+            .await
+            .map(|s| s.into_iter().collect())
+            .unwrap_or_default();
+        let mut w = Week { notes: mine.len() as u32, ..Default::default() };
+        let mut score: HashMap<EventId, u32> = HashMap::new();
+        for e in back.iter().filter(|e| e.pubkey != me) {
+            let target = e.tags.event_ids().last();
+            match e.kind {
+                Kind::Reaction => w.reactions += 1,
+                Kind::Repost | Kind::GenericRepost => w.reposts += 1,
+                Kind::ZapReceipt => {
+                    if let Ok(facts) = crate::zaps::check_receipt(e) {
+                        w.zaps += 1;
+                        w.sats += facts.msats / 1000;
+                    }
+                }
+                _ => w.replies += 1,
+            }
+            if let Some(t) = target
+                && mine.iter().any(|m| m.id == t)
+            {
+                *score.entry(t).or_default() += 1;
+            }
+        }
+        w.best = score.into_iter().max_by_key(|(_, n)| *n).map(|(id, _)| id.to_hex());
+        w
+    }
+
+    /// What people you follow are talking about (hashtags) and passing
+    /// around (notes they reacted to or reposted), over the last `hours`.
+    pub async fn trending(&self, hours: u64) -> Trending {
+        let Some(me) = self.account().await else { return Trending { hashtags: vec![], notes: vec![] } };
+        let follows = self.follows(&me).await;
+        let since = Timestamp::now() - Duration::from_secs(hours * 3600);
+        self.warm(
+            Filter::new()
+                .authors(follows.iter().copied().take(1000))
+                .kinds([Kind::TextNote, Kind::Reaction, Kind::Repost, Kind::GenericRepost])
+                .since(since)
+                .limit(3000),
+        )
+        .await;
+        let recent: Vec<Event> = self
+            .store
+            .query(
+                Filter::new()
+                    .authors(follows.iter().copied().take(2000))
+                    .kinds([Kind::TextNote, Kind::Reaction, Kind::Repost, Kind::GenericRepost])
+                    .since(since)
+                    .limit(5000),
+            )
+            .await
+            .map(|s| s.into_iter().collect())
+            .unwrap_or_default();
+        let mutes = self.mutes().await;
+        let mut tags: HashMap<String, std::collections::HashSet<PublicKey>> = HashMap::new();
+        let mut notes: HashMap<EventId, std::collections::HashSet<PublicKey>> = HashMap::new();
+        for e in &recent {
+            if e.kind == Kind::TextNote {
+                for t in e.tags.hashtags() {
+                    let t = t.to_lowercase();
+                    if !mutes.hashtags.contains(&t) {
+                        tags.entry(t).or_default().insert(e.pubkey);
+                    }
+                }
+            } else if let Some(id) = e.tags.event_ids().last()
+                && !mutes.threads.contains(&id)
+            {
+                notes.entry(id).or_default().insert(e.pubkey);
+            }
+        }
+        let mut hashtags: Vec<(String, u32)> =
+            tags.into_iter().map(|(t, who)| (t, who.len() as u32)).filter(|(_, n)| *n >= 2).collect();
+        hashtags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        hashtags.truncate(12);
+        let mut top: Vec<(String, u32)> =
+            notes.into_iter().map(|(id, who)| (id.to_hex(), who.len() as u32)).filter(|(_, n)| *n >= 2).collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        top.truncate(10);
+        Trending { hashtags, notes: top }
+    }
+
+    /// Articles you bookmarked, newest bookmark first (as stored).
+    pub async fn read_later(&self) -> Vec<Event> {
+        let Ok(ids) = self.bookmarks().await else { return Vec::new() };
+        let mut out = Vec::new();
+        for id in ids {
+            if let Some(e) = self.event(&id).await
+                && e.kind == Kind::LongFormTextNote
+            {
+                out.push(e);
+            }
+        }
+        out.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+        out
+    }
+}

@@ -32,6 +32,7 @@ mod settings;
 pub mod sync;
 mod themes;
 mod trust;
+pub mod widgets;
 pub mod writing;
 pub mod zaps;
 

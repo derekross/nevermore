@@ -36,6 +36,7 @@ const QML: &[&str] = &[
     "qml/components/ArticleEditor.qml",
     "qml/components/AssistantView.qml",
     "qml/components/LiveView.qml",
+    "qml/components/WidgetView.qml",
     "qml/components/ProfileEditor.qml",
     "qml/components/ProfileHeader.qml",
     "qml/components/QuoteCard.qml",
@@ -52,7 +53,8 @@ const QML: &[&str] = &[
     "qml/components/ZapDialog.qml",
 ];
 
-const SINGLETONS: &[&str] = &["qml/Skin.qml", "qml/components/Icons.qml", "qml/components/MediaPrefs.qml"];
+const SINGLETONS: &[&str] =
+    &["qml/Skin.qml", "qml/components/Icons.qml", "qml/components/MediaPrefs.qml", "qml/components/Widgets.qml"];
 
 const FONTS: &[&str] = &[
     "IMFellDWPica-Regular.ttf",
@@ -94,6 +96,7 @@ fn main() {
             "src/assistant.rs",
             "src/live.rs",
             "src/rsvp.rs",
+            "src/widget.rs",
             "src/omarchy_theme.rs",
             "src/profile.rs",
             "src/session.rs",

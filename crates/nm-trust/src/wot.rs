@@ -78,6 +78,22 @@ impl Graph {
         }
     }
 
+    /// People you don't follow yet, most followed by your follows first
+    /// (at least `min` of them), leaving out anyone your follows flagged.
+    pub fn suggestions(&self, min: u32, limit: usize) -> Vec<(PublicKey, u32)> {
+        let mut out: Vec<(PublicKey, u32)> = self
+            .followed_by
+            .iter()
+            .filter(|(pk, n)| {
+                **n >= min && Some(**pk) != self.me && !self.follows.contains(*pk) && !self.flagged_by.contains_key(*pk)
+            })
+            .map(|(pk, n)| (*pk, *n))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
+    }
+
     pub fn follows(&self) -> &HashSet<PublicKey> {
         &self.follows
     }

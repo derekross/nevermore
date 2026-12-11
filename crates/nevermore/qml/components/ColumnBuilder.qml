@@ -192,6 +192,21 @@ Popup {
                     }
                 }
 
+                Label { visible: !builder.editing; text: "Or add a widget" }
+                Flow {
+                    visible: !builder.editing
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: Widgets.kinds
+                        Chip {
+                            required property var modelData
+                            text: modelData.title
+                            onClicked: { Decks.addBuiltin("widget:" + modelData.key, modelData.title, modelData.subtitle); builder.close() }
+                        }
+                    }
+                }
+
                 Field {
                     Layout.fillWidth: true
                     placeholderText: "Column name"

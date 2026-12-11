@@ -1,0 +1,204 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import app.nevermore
+
+// One widget column's body.
+ScrollView {
+    id: wv
+    property string kind: ""
+    signal linkActivated(string link)
+    clip: true
+    contentWidth: availableWidth
+
+    Widget { id: widget; Component.onCompleted: load(wv.kind) }
+    readonly property var d: JSON.parse(widget.dataJson || (wv.kind === "stats" || wv.kind === "trending" || wv.kind === "summary" ? "{}" : "[]"))
+
+    function ago(t) {
+        const s = Date.now() / 1000 - t
+        return s < 3600 ? Math.max(1, Math.round(s / 60)) + "m ago" : s < 86400 ? Math.round(s / 3600) + "h ago" : Math.round(s / 86400) + "d ago"
+    }
+
+    component Muted: Text {
+        Layout.fillWidth: true
+        color: Skin.textMuted
+        font.family: Skin.bodyFont
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+    }
+    component Row2: Rectangle {
+        id: r
+        property alias content: inner.data
+        signal tapped()
+        Layout.fillWidth: true
+        implicitHeight: inner.implicitHeight + 16
+        color: hov.hovered ? Skin.surfaceRaised : "transparent"
+        radius: Skin.radius / 3
+        HoverHandler { id: hov; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: r.tapped() }
+        RowLayout { id: inner; x: 8; y: 8; width: parent.width - 16; spacing: 10 }
+    }
+
+    ColumnLayout {
+        width: wv.availableWidth - 24
+        x: 12
+        y: 10
+        spacing: 6
+
+        Muted {
+            visible: widget.busy && widget.dataJson.length === 0
+            text: wv.kind === "summary" ? "Asking the assistant…" : "Loading…"
+        }
+        Muted { visible: widget.error.length > 0; text: widget.error; color: Skin.dangerText }
+
+        // People to follow.
+        Repeater {
+            model: wv.kind === "people" ? wv.d : []
+            Row2 {
+                required property var modelData
+                onTapped: wv.linkActivated("profile:" + modelData.pubkey)
+                content: [
+                    Avatar { size: 36; url: modelData.picture; shape: modelData.shape; name: modelData.name; allowed: MediaPrefs.strangerMedia },
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
+                            color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; font.weight: Font.DemiBold }
+                        Muted { Layout.fillWidth: true; text: "Followed by " + modelData.followed_by + " you follow" }
+                    }
+                ]
+            }
+        }
+        Muted { visible: wv.kind === "people" && !widget.busy && wv.d.length === 0; text: "No suggestions yet. They come from who the people you follow follow." }
+
+        // Live now.
+        Repeater {
+            model: wv.kind === "live" ? wv.d : []
+            Row2 {
+                required property var modelData
+                onTapped: wv.linkActivated("live:" + modelData.address)
+                content: [
+                    Avatar { size: 36; url: modelData.host.picture; shape: modelData.host.shape; name: modelData.host.name; allowed: true },
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text { Layout.fillWidth: true; text: modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
+                            color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; font.weight: Font.DemiBold }
+                        Muted { Layout.fillWidth: true; text: (modelData.room ? "🎙 Room · " : "🔴 Live · ") + modelData.host.name + (modelData.viewers > 0 ? " · " + modelData.viewers + " watching" : "") }
+                    }
+                ]
+            }
+        }
+        Muted { visible: wv.kind === "live" && !widget.busy && wv.d.length === 0; text: "Nobody in your network is live right now." }
+
+        // Your week.
+        GridLayout {
+            visible: wv.kind === "stats" && wv.d.notes !== undefined
+            Layout.fillWidth: true
+            columns: 3
+            rowSpacing: 12
+            columnSpacing: 8
+            Repeater {
+                model: wv.kind === "stats" ? [
+                    { n: wv.d.notes, label: "posts" }, { n: wv.d.replies, label: "replies" }, { n: wv.d.reactions, label: "reactions" },
+                    { n: wv.d.reposts, label: "reposts" }, { n: wv.d.zaps, label: "zaps" }, { n: wv.d.sats, label: "sats" }
+                ] : []
+                ColumnLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Text { text: (modelData.n || 0).toLocaleString(Qt.locale(), "f", 0); color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 24; font.weight: Skin.titleWeight }
+                    Muted { text: modelData.label }
+                }
+            }
+        }
+        Muted { visible: wv.kind === "stats" && !!wv.d.best; Layout.topMargin: 8; text: "Your most popular post this week:" }
+        Row2 {
+            visible: wv.kind === "stats" && !!wv.d.best
+            onTapped: wv.linkActivated("thread:" + wv.d.best.id)
+            content: [ Text { Layout.fillWidth: true; text: wv.d.best ? wv.d.best.text : ""; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 } ]
+        }
+
+        // Trending.
+        Flow {
+            visible: wv.kind === "trending" && (wv.d.hashtags || []).length > 0
+            Layout.fillWidth: true
+            spacing: 6
+            Repeater {
+                model: wv.kind === "trending" ? (wv.d.hashtags || []) : []
+                Chip {
+                    required property var modelData
+                    text: "#" + modelData[0] + "  " + modelData[1]
+                    onClicked: wv.linkActivated("hashtag:" + modelData[0])
+                }
+            }
+        }
+        Repeater {
+            model: wv.kind === "trending" ? (wv.d.notes || []) : []
+            Row2 {
+                required property var modelData
+                onTapped: wv.linkActivated("thread:" + modelData.id)
+                content: [
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Muted { Layout.fillWidth: true; text: modelData.by.name + " · passed around by " + modelData.count + " you follow" }
+                        Text { Layout.fillWidth: true; text: modelData.text; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 4; elide: Text.ElideRight
+                            color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 }
+                    }
+                ]
+            }
+        }
+        Muted { visible: wv.kind === "trending" && !widget.busy && (wv.d.hashtags || []).length === 0 && (wv.d.notes || []).length === 0
+            text: "Nothing stands out yet. Trending fills in as your columns load notes from people you follow." }
+
+        // Read later.
+        Repeater {
+            model: wv.kind === "readlater" ? wv.d : []
+            Row2 {
+                required property var modelData
+                onTapped: wv.linkActivated("article:" + modelData.id)
+                content: [
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text { Layout.fillWidth: true; text: modelData.title; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                            color: Skin.text; font.family: Skin.displayFont; font.pixelSize: Skin.bodySize + 1; font.weight: Skin.titleWeight }
+                        Muted { Layout.fillWidth: true; text: modelData.by.name + " · " + modelData.minutes + " min read" }
+                        Muted { Layout.fillWidth: true; visible: text.length > 0; text: modelData.summary; maximumLineCount: 3; elide: Text.ElideRight }
+                    }
+                ]
+            }
+        }
+        Muted { visible: wv.kind === "readlater" && !widget.busy && wv.d.length === 0; text: "Bookmark an article and it shows up here." }
+
+        // Summary.
+        Text {
+            visible: wv.kind === "summary" && (wv.d.html || "").length > 0
+            Layout.fillWidth: true
+            textFormat: Text.RichText
+            wrapMode: Text.Wrap
+            text: (wv.d.html || "").split("#010203").join(Skin.link.toString())
+            color: Skin.text
+            font.family: Skin.bodyFont
+            font.pixelSize: Skin.bodySize - 1
+            onLinkActivated: (link) => wv.linkActivated(link)
+        }
+        Muted { visible: wv.kind === "summary" && (wv.d.at || 0) > 0; text: "Summarized " + wv.ago(wv.d.at) + " by your assistant." }
+        Muted { visible: wv.kind === "summary" && !widget.busy && !(wv.d.at > 0)
+            text: "Your assistant reads the last 12 hours from people you follow and sums it up. It only reads; it never posts." }
+
+        Button {
+            id: refresh
+            Layout.topMargin: 8
+            text: widget.busy ? "Working…" : wv.kind === "summary" ? (wv.d.at > 0 ? "Summarize again" : "Summarize") : "Refresh"
+            enabled: !widget.busy
+            onClicked: widget.refresh()
+            contentItem: Text { text: refresh.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+            background: Rectangle { color: "transparent"; border.width: refresh.visualFocus ? 2 : 0; border.color: Skin.link }
+        }
+        Item { Layout.preferredHeight: 12 }
+    }
+}
