@@ -155,11 +155,9 @@ fn preview(text: &str, max: usize) -> String {
 }
 
 /// Amount in sats from a zap receipt's bolt11 description, if readable.
+/// Sats actually paid (the invoice), for a receipt that holds together.
 fn zap_sats(event: &Event) -> Option<u64> {
-    let request = tag_value(event, "description")?;
-    let request = Event::from_json(request).ok()?;
-    let msats: u64 = tag_value(&request, "amount")?.parse().ok()?;
-    Some(msats / 1000)
+    nm_core::zaps::check_receipt(event).ok().map(|f| f.msats / 1000)
 }
 
 /// What a kind is, for the row's action line ("" for ordinary posts).
@@ -336,11 +334,36 @@ mod tests {
     #[test]
     fn zap_receipts_credit_the_zapper_and_amount() {
         let (zapper, wallet) = (Keys::generate(), Keys::generate());
-        let request = ev(&zapper, Kind::ZapRequest, "", vec![Tag::parse(["amount", "21000"]).unwrap()]);
-        let receipt = ev(&wallet, Kind::ZapReceipt, "", vec![Tag::parse(["description", &request.as_json()]).unwrap()]);
+        let them = Keys::generate().public_key();
+        let request =
+            ev(&zapper, Kind::ZapRequest, "", vec![Tag::public_key(them), Tag::parse(["amount", "21000"]).unwrap()]);
+        let receipt = ev(
+            &wallet,
+            Kind::ZapReceipt,
+            "",
+            vec![
+                Tag::public_key(them),
+                Tag::parse(["bolt11", "lnbc210n1pxyz"]).unwrap(),
+                Tag::parse(["description", &request.as_json()]).unwrap(),
+            ],
+        );
         let r = row(&receipt);
         assert_eq!(r.author, zapper.public_key());
         assert_eq!(r.action, "zapped 21 sats");
+        // A receipt claiming more than was paid shows no amount.
+        let greedy =
+            ev(&zapper, Kind::ZapRequest, "", vec![Tag::public_key(them), Tag::parse(["amount", "99000000"]).unwrap()]);
+        let fake = ev(
+            &wallet,
+            Kind::ZapReceipt,
+            "",
+            vec![
+                Tag::public_key(them),
+                Tag::parse(["bolt11", "lnbc210n1pxyz"]).unwrap(),
+                Tag::parse(["description", &greedy.as_json()]).unwrap(),
+            ],
+        );
+        assert_eq!(row(&fake).action, "zapped");
     }
 
     #[test]

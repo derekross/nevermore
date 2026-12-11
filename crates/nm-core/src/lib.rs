@@ -25,7 +25,7 @@ mod settings;
 pub mod sync;
 mod themes;
 mod trust;
-mod zaps;
+pub mod zaps;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

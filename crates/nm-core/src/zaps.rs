@@ -311,6 +311,100 @@ impl Core {
     }
 }
 
+/// What a zap receipt claims, after checking it holds together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZapFacts {
+    /// Who zapped (the request's signer).
+    pub zapper: PublicKey,
+    pub recipient: PublicKey,
+    /// Paid, from the invoice (not the request's claim).
+    pub msats: u64,
+    pub event: Option<EventId>,
+}
+
+/// Check a zap receipt (NIP-57 appendix F) without the network: the request
+/// inside is a signed 9734, the invoice's amount matches the amount asked
+/// for, and the receipt is for the same person and note as the request.
+/// Whether the receipt's signer is the recipient's wallet service is
+/// checked by [`Core::verify_zap`].
+pub fn check_receipt(receipt: &Event) -> Result<ZapFacts, &'static str> {
+    let tag =
+        |e: &Event, name: &str| e.tags.iter().find(|t| t.kind() == name).and_then(|t| t.content()).map(str::to_string);
+    if receipt.kind != Kind::ZapReceipt {
+        return Err("not a zap receipt");
+    }
+    let request = tag(receipt, "description").ok_or("no zap request inside")?;
+    let request = Event::from_json(&request).map_err(|_| "the zap request is unreadable")?;
+    if request.kind != Kind::ZapRequest {
+        return Err("the zap request has the wrong kind");
+    }
+    request.verify().map_err(|_| "the zap request's signature is invalid")?;
+    let msats = tag(receipt, "bolt11").as_deref().and_then(bolt11_msats).ok_or("no readable invoice")?;
+    if let Some(asked) = tag(&request, "amount").and_then(|a| a.parse::<u64>().ok())
+        && asked != msats
+    {
+        return Err("the invoice amount doesn't match the request");
+    }
+    let recipient = receipt.tags.public_keys().next().ok_or("no recipient")?;
+    if request.tags.public_keys().next() != Some(recipient) {
+        return Err("the receipt is for someone else than the request");
+    }
+    let event = receipt.tags.event_ids().next();
+    if let Some(id) = event
+        && request.tags.event_ids().next() != Some(id)
+    {
+        return Err("the receipt is for another note than the request");
+    }
+    Ok(ZapFacts { zapper: request.pubkey, recipient, msats, event })
+}
+
+/// Recipients' wallet-service keys (LNURL `nostrPubkey`), looked up once per
+/// session. `None` inside: they have no zap-capable wallet.
+static PROVIDERS: std::sync::LazyLock<tokio::sync::Mutex<std::collections::HashMap<PublicKey, Option<PublicKey>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+impl Core {
+    /// The key that signs zap receipts for this person, from their lightning
+    /// address. `Err` when it couldn't be looked up right now.
+    async fn zap_provider(&self, recipient: &PublicKey) -> Result<Option<PublicKey>, ()> {
+        if let Some(known) = PROVIDERS.lock().await.get(recipient) {
+            return Ok(*known);
+        }
+        let profile = self
+            .store
+            .query(Filter::new().author(*recipient).kind(Kind::Metadata).limit(1))
+            .await
+            .ok()
+            .and_then(|s| s.into_iter().next())
+            .and_then(|e| Metadata::from_json(&e.content).ok())
+            .ok_or(())?;
+        let Some(endpoint) = lnurl_endpoint(profile.lud16.as_deref(), profile.lud06.as_deref()) else {
+            PROVIDERS.lock().await.insert(*recipient, None);
+            return Ok(None);
+        };
+        let http =
+            reqwest::Client::builder().timeout(Duration::from_secs(5)).https_only(true).build().map_err(|_| ())?;
+        let params: PayParams = http.get(endpoint).send().await.map_err(|_| ())?.json().await.map_err(|_| ())?;
+        let key =
+            params.allows_nostr.then_some(params.nostr_pubkey).flatten().and_then(|k| PublicKey::from_hex(&k).ok());
+        PROVIDERS.lock().await.insert(*recipient, key);
+        Ok(key)
+    }
+
+    /// Check a zap receipt fully. `Ok(None)`: consistent, but the wallet
+    /// service couldn't be reached to confirm who signed it. `Err(reason)`:
+    /// not a genuine zap.
+    pub async fn verify_zap(&self, receipt: &Event) -> Result<Option<ZapFacts>, &'static str> {
+        let facts = check_receipt(receipt)?;
+        match self.zap_provider(&facts.recipient).await {
+            Ok(Some(key)) if key == receipt.pubkey => Ok(Some(facts)),
+            Ok(Some(_)) => Err("it wasn't signed by their wallet service"),
+            Ok(None) => Err("they have no zap-capable lightning address"),
+            Err(()) => Ok(None),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +446,38 @@ mod tests {
         let url = Url::parse("https://example.com/lnurlp/derek").unwrap();
         let lud06 = encode_lnurl(&url).unwrap();
         assert_eq!(lnurl_endpoint(None, Some(&lud06)).unwrap(), url);
+    }
+
+    fn receipt(wallet: &Keys, request: &Event, bolt11: &str, recipient: PublicKey) -> Event {
+        EventBuilder::new(Kind::ZapReceipt, "")
+            .tags([
+                Tag::public_key(recipient),
+                Tag::parse(["bolt11", bolt11]).unwrap(),
+                Tag::parse(["description", &request.as_json()]).unwrap(),
+            ])
+            .finalize(wallet)
+            .unwrap()
+    }
+
+    #[test]
+    fn receipts_must_hold_together() {
+        let (zapper, wallet, them) = (Keys::generate(), Keys::generate(), Keys::generate().public_key());
+        // The amount is read from the invoice's prefix: 100n = 10 sats.
+        let invoice = "lnbc100n1pxyz";
+        let paid = bolt11_msats(invoice).unwrap();
+        let request = |amount: u64| {
+            EventBuilder::new(Kind::ZapRequest, "")
+                .tags([Tag::public_key(them), Tag::parse(["amount", &amount.to_string()]).unwrap()])
+                .finalize(&zapper)
+                .unwrap()
+        };
+        let ok = check_receipt(&receipt(&wallet, &request(paid), invoice, them)).unwrap();
+        assert_eq!((ok.zapper, ok.msats), (zapper.public_key(), paid));
+        assert!(check_receipt(&receipt(&wallet, &request(paid * 100), invoice, them)).is_err(), "inflated amount");
+        let other = Keys::generate().public_key();
+        assert!(check_receipt(&receipt(&wallet, &request(paid), invoice, other)).is_err(), "someone else's");
+        let mut forged = request(paid);
+        forged.content = "changed".into();
+        assert!(check_receipt(&receipt(&wallet, &forged, invoice, them)).is_err(), "bad signature");
     }
 }

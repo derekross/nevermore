@@ -666,6 +666,13 @@ async fn judged_rows(core: &nm_core::Core, kind: &FeedKind, events: &[Event]) ->
         if original.is_some() && core.judge(e, policy, None).await == Verdict::Hide {
             continue; // you muted the reposter
         }
+        // Zap receipts: only genuine ones count (signed by the recipient's
+        // wallet service, amount from the paid invoice).
+        if e.kind == Kind::ZapReceipt
+            && let Err(reason) = core.verify_zap(e).await
+        {
+            r.hidden = Some(format!("Unverified zap: {reason}"));
+        }
         out.push(r);
     }
     out
