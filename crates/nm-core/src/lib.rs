@@ -9,6 +9,7 @@ pub mod assistant;
 mod badges;
 mod blossom;
 mod bookmarks;
+pub mod calendar;
 mod client_tag;
 pub mod colform;
 pub mod decks;

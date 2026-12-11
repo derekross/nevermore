@@ -17,6 +17,7 @@ mod poll;
 mod profile;
 mod qr;
 mod rows;
+mod rsvp;
 mod session;
 mod timeline;
 mod writer;

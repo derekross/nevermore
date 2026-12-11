@@ -124,6 +124,13 @@ ColumnLayout {
                     font.pixelSize: Skin.bodySize - 2
                 }
             }
+            // Calendar: going / maybe / can't, with counts.
+            Loader {
+                Layout.fillWidth: true
+                active: kc.type === "calendar" && kc.eventId.length > 0
+                visible: active
+                sourceComponent: rsvpView
+            }
             // Poll: options with results; click to vote.
             Loader {
                 Layout.fillWidth: true
@@ -256,6 +263,41 @@ ColumnLayout {
         background: Rectangle { color: "transparent"; border.width: hlOpen.visualFocus ? 2 : 0; border.color: Skin.link }
     }
 
+    Component {
+        id: rsvpView
+        ColumnLayout {
+            id: rv
+            spacing: 4
+            Rsvp { id: rsvp; Component.onCompleted: load(kc.eventId) }
+            readonly property var c: JSON.parse(rsvp.countsJson || "{}")
+            RowLayout {
+                spacing: 6
+                Repeater {
+                    model: [
+                        { status: "accepted", label: "Going", n: "accepted" },
+                        { status: "tentative", label: "Maybe", n: "tentative" },
+                        { status: "declined", label: "Can't go", n: "declined" }
+                    ]
+                    Button {
+                        id: ans
+                        required property var modelData
+                        readonly property bool mine: rv.c.mine === modelData.status
+                        readonly property int count: rv.c[modelData.n] || 0
+                        text: (mine ? "✓ " : "") + modelData.label + (count > 0 ? "  " + count : "")
+                        enabled: !rsvp.busy
+                        onClicked: rsvp.answer(kc.eventId, modelData.status)
+                        Accessible.name: modelData.label + ", " + count + (mine ? ", your answer" : "")
+                        contentItem: Text { text: ans.text; color: ans.mine ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12
+                            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        background: Rectangle { implicitHeight: 30; implicitWidth: 74; radius: Skin.pill > 0 ? 15 : 2
+                            color: ans.mine ? Skin.accent : "transparent"
+                            border.width: ans.visualFocus ? 2 : 1; border.color: ans.mine ? Skin.accent : Skin.line }
+                    }
+                }
+            }
+            Text { visible: rsvp.error.length > 0; text: rsvp.error; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 12 }
+        }
+    }
     Component {
         id: pollView
         ColumnLayout {

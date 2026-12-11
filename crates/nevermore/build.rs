@@ -93,6 +93,7 @@ fn main() {
             "src/writer.rs",
             "src/assistant.rs",
             "src/live.rs",
+            "src/rsvp.rs",
             "src/omarchy_theme.rs",
             "src/profile.rs",
             "src/session.rs",

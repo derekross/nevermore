@@ -57,3 +57,38 @@ async fn chat_round_trip() {
     assert!(core.send_live_chat(&found, "   ").await.is_err(), "empty messages are refused");
     core.shutdown().await;
 }
+
+/// Answering a calendar event, then changing your mind: one answer counts.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn rsvp_and_change_answer() {
+    let relay = common::start_relay();
+    let (me, host) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&relay.url).await;
+    let meetup = EventBuilder::new(Kind::from(31923), "come along")
+        .tags([
+            Tag::identifier("m1"),
+            Tag::parse(["title", "Meetup"]).unwrap(),
+            Tag::parse(["start", "1900000000"]).unwrap(),
+        ])
+        .finalize(&host)
+        .unwrap();
+    seed.send_event(&meetup).await.unwrap();
+    let dir = std::env::temp_dir().join(format!("nm-rsvp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    common::sign_in(&core, &link).await;
+
+    let first = core.rsvp(&meetup, "tentative").await.unwrap();
+    assert!(first.event.tags.iter().any(|t| t.kind() == "status" && t.content() == Some("tentative")));
+    let r = core.rsvps(&meetup).await;
+    assert_eq!((r.tentative, r.mine.as_deref()), (1, Some("tentative")));
+    let second = core.rsvp(&meetup, "accepted").await.unwrap();
+    assert_eq!(first.event.tags.identifier(), second.event.tags.identifier(), "the same answer, replaced");
+    let r = core.rsvps(&meetup).await;
+    assert_eq!((r.accepted, r.tentative, r.mine.as_deref()), (1, 0, Some("accepted")));
+    assert!(core.rsvp(&meetup, "sure").await.is_err());
+    core.shutdown().await;
+}

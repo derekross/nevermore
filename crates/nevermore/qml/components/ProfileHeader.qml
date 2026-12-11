@@ -80,6 +80,7 @@ Item {
         spacing: 8
 
         RowLayout {
+            id: nameRow
             Layout.fillWidth: true
             spacing: 12
             Avatar {
@@ -113,53 +114,67 @@ Item {
                     font.pixelSize: 11
                 }
             }
-            IconButton {
-                visible: !profile.isMe
-                iconPath: "M5 12h.01M12 12h.01M19 12h.01"
-                label: "More"
-                onClicked: profileMenu.popup()
-                PopMenu {
-                    id: profileMenu
-                    PopItem {
-                        text: profile.muted ? "Unmute" : "Mute"
-                        onTriggered: profile.muted ? Actions.unmute("person", profile.pubkey) : Actions.mute("person", profile.pubkey, true)
+            // The actions sit beside the name when there's room, else
+            // on their own line (so the name isn't cut short).
+            RowLayout {
+                id: actions
+                parent: header.width >= 520 ? nameRow : actionRow
+                Layout.alignment: Qt.AlignRight
+                spacing: 8
+                IconButton {
+                    visible: !profile.isMe
+                    iconPath: "M5 12h.01M12 12h.01M19 12h.01"
+                    label: "More"
+                    onClicked: profileMenu.popup()
+                    PopMenu {
+                        id: profileMenu
+                        PopItem {
+                            text: profile.muted ? "Unmute" : "Mute"
+                            onTriggered: profile.muted ? Actions.unmute("person", profile.pubkey) : Actions.mute("person", profile.pubkey, true)
+                        }
+                        PopItem { danger: true; text: "Report…"; onTriggered: header.Window.window.openReport(profile.pubkey, "", profile.name) }
+                        PopSeparator {}
+                        PopItem { text: "Copy npub"; onTriggered: header.Window.window.copyText(Nav.link("npub", profile.pubkey)) }
                     }
-                    PopItem { danger: true; text: "Report…"; onTriggered: header.Window.window.openReport(profile.pubkey, "", profile.name) }
-                    PopSeparator {}
-                    PopItem { text: "Copy npub"; onTriggered: header.Window.window.copyText(Nav.link("npub", profile.pubkey)) }
+                }
+                Button {
+                    id: editButton
+                    visible: profile.isMe
+                    text: "Edit profile"
+                    onClicked: profileEditor.edit()
+                    contentItem: Text { text: editButton.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 110; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
+                        border.width: editButton.visualFocus ? 2 : 1; border.color: editButton.visualFocus ? Skin.link : Skin.line }
+                }
+                IconButton {
+                    visible: !profile.isMe
+                    iconPath: Icons.messages
+                    label: "Message"
+                    onClicked: header.openLink("dm:" + profile.pubkey)
+                }
+                Button {
+                    id: followButton
+                    visible: !profile.isMe
+                    enabled: !profile.busy
+                    text: profile.busy ? "…" : (profile.followed ? "Following" : "Follow")
+                    onClicked: profile.toggleFollow()
+                    Accessible.name: profile.followed ? "Unfollow" : "Follow"
+                    contentItem: Text { text: followButton.text; color: profile.followed ? Skin.text : Skin.onAccent
+                        font.family: header.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 96; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0
+                        color: profile.followed ? "transparent" : Skin.accent
+                        border.width: followButton.visualFocus ? 2 : (profile.followed ? 1 : 0)
+                        border.color: followButton.visualFocus ? Skin.link : Skin.line }
                 }
             }
-            Button {
-                id: editButton
-                visible: profile.isMe
-                text: "Edit profile"
-                onClicked: profileEditor.edit()
-                contentItem: Text { text: editButton.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
-                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { implicitWidth: 110; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
-                    border.width: editButton.visualFocus ? 2 : 1; border.color: editButton.visualFocus ? Skin.link : Skin.line }
-            }
-            IconButton {
-                visible: !profile.isMe
-                iconPath: Icons.messages
-                label: "Message"
-                onClicked: header.openLink("dm:" + profile.pubkey)
-            }
-            Button {
-                id: followButton
-                visible: !profile.isMe
-                enabled: !profile.busy
-                text: profile.busy ? "…" : (profile.followed ? "Following" : "Follow")
-                onClicked: profile.toggleFollow()
-                Accessible.name: profile.followed ? "Unfollow" : "Follow"
-                contentItem: Text { text: followButton.text; color: profile.followed ? Skin.text : Skin.onAccent
-                    font.family: header.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
-                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { implicitWidth: 96; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0
-                    color: profile.followed ? "transparent" : Skin.accent
-                    border.width: followButton.visualFocus ? 2 : (profile.followed ? 1 : 0)
-                    border.color: followButton.visualFocus ? Skin.link : Skin.line }
-            }
+        }
+        RowLayout {
+            id: actionRow
+            Layout.fillWidth: true
+            visible: header.width < 520
+            Item { Layout.fillWidth: true }
         }
 
         // Attestations: compromised or migrated keys, vouched for by your network.
