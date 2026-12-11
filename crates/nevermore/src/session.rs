@@ -23,6 +23,8 @@ pub mod qobject {
         /// Settings data as JSON arrays (see nm_core::AccountInfo / RelayInfo).
         #[qproperty(QString, accounts_json, cxx_name = "accountsJson", READ, NOTIFY = settings_changed)]
         #[qproperty(QString, relays_json, cxx_name = "relaysJson", READ, NOTIFY = settings_changed)]
+        /// Your relay lists (nm_core::RelayConfig) as JSON.
+        #[qproperty(QString, relay_config_json, cxx_name = "relayConfigJson", READ, NOTIFY = settings_changed)]
         type Session = super::SessionRust;
 
         #[qsignal]
@@ -48,6 +50,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "removeRelay"]
         fn remove_relay(self: Pin<&mut Session>, url: &QString);
+
+        /// Add or remove a relay in a list: "outbox", "inbox", "dm",
+        /// "search", "broadcast", "indexer".
+        #[qinvokable]
+        #[cxx_name = "editRelayList"]
+        fn edit_relay_list(self: Pin<&mut Session>, list: &QString, url: &QString, add: bool);
 
         #[qinvokable]
         #[cxx_name = "signInWithBunker"]
@@ -89,6 +97,7 @@ pub struct SessionRust {
     pending: Option<tokio::task::AbortHandle>,
     accounts_json: QString,
     relays_json: QString,
+    relay_config_json: QString,
 }
 
 impl Default for SessionRust {
@@ -103,6 +112,7 @@ impl Default for SessionRust {
             pending: None,
             accounts_json: QString::from("[]"),
             relays_json: QString::from("[]"),
+            relay_config_json: QString::from("{}"),
         }
     }
 }
@@ -185,11 +195,13 @@ impl qobject::Session {
         app::spawn(async move {
             let accounts = serde_json::to_string(&core.account_list().await).unwrap_or_else(|_| "[]".into());
             let relays = serde_json::to_string(&core.relay_list().await).unwrap_or_else(|_| "[]".into());
+            let config = serde_json::to_string(&core.relay_config().await).unwrap_or_else(|_| "{}".into());
             let _ = qt.queue(move |mut this| {
                 {
                     let mut r = this.as_mut().rust_mut();
                     r.accounts_json = QString::from(accounts.as_str());
                     r.relays_json = QString::from(relays.as_str());
+                    r.relay_config_json = QString::from(config.as_str());
                 }
                 this.settings_changed();
             });
@@ -207,6 +219,22 @@ impl qobject::Session {
                     this.as_mut().rust_mut().message = QString::from(e.to_string().as_str());
                     this.as_mut().changed();
                 }
+                this.refresh_settings();
+            });
+        });
+    }
+
+    pub fn edit_relay_list(self: Pin<&mut Self>, list: &QString, url: &QString, add: bool) {
+        let Some(list) = nm_core::RelayList::parse(&list.to_string()) else { return };
+        let url = url.to_string();
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.edit_relay_list(list, &url, add).await;
+            let _ = qt.queue(move |mut this| {
+                let msg = result.err().map(|e| e.to_string()).unwrap_or_default();
+                this.as_mut().rust_mut().message = QString::from(msg.as_str());
+                this.as_mut().changed();
                 this.refresh_settings();
             });
         });

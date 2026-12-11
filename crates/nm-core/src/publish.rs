@@ -103,6 +103,17 @@ impl Core {
         }
         self.announce(vec![event.clone()]);
 
+        // Broadcast relays get every post too (kept to public events).
+        let broadcast: Vec<RelayUrl> = prefs.broadcast_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect();
+        if !broadcast.is_empty() && !matches!(event.kind.as_u16(), 1059 | 13 | 14 | 15 | 24133 | 22242 | 27235) {
+            let (client, event) = (self.client.clone(), event.clone());
+            tokio::spawn(async move {
+                for r in &broadcast {
+                    let _ = client.add_relay(r.clone()).capabilities(RelayCapabilities::WRITE).await;
+                }
+                let _ = client.send_event_to(broadcast, &event).await;
+            });
+        }
         let accepted_by = match tokio::time::timeout(Duration::from_secs(15), self.client.send_event(&event)).await {
             Ok(Ok(output)) => output.success.len(),
             Ok(Err(e)) => {

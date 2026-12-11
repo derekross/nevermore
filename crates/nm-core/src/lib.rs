@@ -9,6 +9,7 @@ mod lists;
 pub mod pow;
 mod prefs;
 mod publish;
+mod relays;
 mod settings;
 mod trust;
 
@@ -31,6 +32,7 @@ pub use nm_trust;
 pub use nostr_sdk;
 pub use prefs::Prefs;
 pub use publish::{PROFILE_FIELDS, PowChoice, Published};
+pub use relays::{RelayConfig, RelayList};
 pub use settings::{AccountInfo, RelayInfo};
 
 /// Relays used before we know anything about the user, and to find people's
@@ -143,6 +145,10 @@ impl Core {
             .sync_idle_timeout(Duration::from_secs(1));
         // A saved relay list (from Settings) replaces the defaults.
         let mut config = config;
+        let saved_prefs = prefs::Prefs::load(&data_dir);
+        if !saved_prefs.indexer_relays.is_empty() {
+            config.discovery_relays = saved_prefs.indexer_relays.clone();
+        }
         if let Some(saved) = settings::SavedRelays::load(&data_dir)
             && !saved.relays.is_empty()
         {

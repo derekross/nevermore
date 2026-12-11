@@ -263,28 +263,60 @@ Popup {
 
                 // ---- Relays
                 SectionTitle { text: "Relays" }
-                Quiet { text: "Your relays are where Nevermore starts looking. It also connects to the relays people you follow post to (outbox), and adds them below as needed." }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    TextField {
-                        id: relayField
+                Quiet { text: "Outbox: where your posts go and others read them. Inbox: where others send replies and mentions. These are published as your NIP-65 list; your signer will ask to approve changes." }
+                Repeater {
+                    model: [
+                        { list: "outbox", title: "Public outbox (write)" },
+                        { list: "inbox", title: "Public inbox (read)" },
+                        { list: "dm", title: "DM inbox (kind 10050)" },
+                        { list: "search", title: "Search (NIP-50, kind 10007)" },
+                        { list: "broadcast", title: "Broadcast (every post also goes here; this computer only)" },
+                        { list: "indexer", title: "Indexers (profile and relay-list lookups; this computer only)" }
+                    ]
+                    ColumnLayout {
+                        id: relaySection
+                        required property var modelData
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 38
-                        placeholderText: "wss://relay.example.com"
-                        placeholderTextColor: Skin.textMuted
-                        color: Skin.text
-                        font.family: Skin.monoFont
-                        font.pixelSize: 13
-                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                            border.width: relayField.activeFocus ? 2 : 1; border.color: relayField.activeFocus ? Skin.link : Skin.line }
-                        Accessible.name: "Relay address"
-                        onAccepted: if (text.length > 0) { Session.addRelay(text); text = "" }
+                        spacing: 4
+                        readonly property var urls: (JSON.parse(Session.relayConfigJson || "{}")[modelData.list]) || []
+                        Text { text: modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
+                            font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                        Quiet { visible: relaySection.urls.length === 0; text: "None yet." }
+                        Repeater {
+                            model: relaySection.urls
+                            RowLayout {
+                                required property string modelData
+                                Layout.fillWidth: true
+                                Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
+                                    color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                                SmallButton { text: "Remove"; onClicked: Session.editRelayList(relaySection.modelData.list, modelData, false) }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            TextField {
+                                id: addField
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 34
+                                placeholderText: "wss://…"
+                                placeholderTextColor: Skin.textMuted
+                                color: Skin.text
+                                font.family: Skin.monoFont
+                                font.pixelSize: 12
+                                background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                    border.width: addField.activeFocus ? 2 : 1; border.color: addField.activeFocus ? Skin.link : Skin.line }
+                                Accessible.name: "Add relay to " + relaySection.modelData.title
+                                onAccepted: if (text.length > 0) { Session.editRelayList(relaySection.modelData.list, text, true); text = "" }
+                            }
+                            SmallButton { text: "Add"; enabled: addField.text.length > 0
+                                onClicked: { Session.editRelayList(relaySection.modelData.list, addField.text, true); addField.text = "" } }
+                        }
                     }
-                    SmallButton { text: "Add relay"; enabled: relayField.text.length > 0
-                        onClicked: { Session.addRelay(relayField.text); relayField.text = "" } }
                 }
                 Quiet { visible: Session.message.length > 0; text: Session.message; color: Skin.dangerText }
+                Text { text: "Connected relays"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
+                    font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                Quiet { text: "Everything Nevermore is connected to right now, including relays it reached to read people you follow (outbox)." }
                 Repeater {
                     model: settings.relays
                     RowLayout {

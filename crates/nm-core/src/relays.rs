@@ -1,0 +1,260 @@
+//! Your relay configuration:
+//! - NIP-65 (kind 10002): outbox (write) and inbox (read) relays. One `r` tag
+//!   per relay, marked `read`, `write`, or unmarked for both.
+//! - Kind 10050: where people should send you DMs.
+//! - Kind 10007: NIP-50 search relays.
+//! - Broadcast relays (local): every post is also sent there.
+//! - Indexer relays (local): where profiles and relay lists are looked up.
+//!
+//! Lists are edited one entry at a time; every other entry is kept.
+
+use std::sync::Arc;
+
+use nm_store::nostr_database::NostrDatabase;
+use nostr_sdk::prelude::*;
+use serde::Serialize;
+
+use crate::pow::MiningJob;
+use crate::{Core, CoreError, PowChoice, Published};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayList {
+    Outbox,
+    Inbox,
+    Dm,
+    Search,
+    Broadcast,
+    Indexer,
+}
+
+impl RelayList {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "outbox" => Self::Outbox,
+            "inbox" => Self::Inbox,
+            "dm" => Self::Dm,
+            "search" => Self::Search,
+            "broadcast" => Self::Broadcast,
+            "indexer" => Self::Indexer,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RelayConfig {
+    pub outbox: Vec<String>,
+    pub inbox: Vec<String>,
+    pub dm: Vec<String>,
+    pub search: Vec<String>,
+    pub broadcast: Vec<String>,
+    pub indexer: Vec<String>,
+}
+
+/// Read and write relays from a kind 10002 list.
+pub fn nip65_sets(list: &Event) -> (Vec<String>, Vec<String>) {
+    let (mut write, mut read) = (Vec::new(), Vec::new());
+    for t in list.tags.iter().filter(|t| t.kind() == "r") {
+        let s = t.as_slice();
+        let Some(url) = s.get(1) else { continue };
+        match s.get(2).map(String::as_str) {
+            Some("read") => read.push(url.clone()),
+            Some("write") => write.push(url.clone()),
+            _ => {
+                read.push(url.clone());
+                write.push(url.clone());
+            }
+        }
+    }
+    (write, read)
+}
+
+/// Change one relay's outbox/inbox membership in kind 10002 tags, keeping all
+/// other tags. A relay in both becomes unmarked; in neither, it's removed.
+pub fn edit_nip65(tags: &[Tag], url: &str, list: RelayList, add: bool) -> Vec<Tag> {
+    let same =
+        |t: &Tag| t.kind() == "r" && t.content().map(|u| u.trim_end_matches('/')) == Some(url.trim_end_matches('/'));
+    let current = tags.iter().find(|t| same(t)).map(|t| t.as_slice().get(2).cloned().unwrap_or_default());
+    let (mut write, mut read) = match current.as_deref() {
+        Some("read") => (false, true),
+        Some("write") => (true, false),
+        Some(_) => (true, true),
+        None => (false, false),
+    };
+    match list {
+        RelayList::Outbox => write = add,
+        RelayList::Inbox => read = add,
+        _ => {}
+    }
+    let mut out: Vec<Tag> = tags.iter().filter(|t| !same(t)).cloned().collect();
+    let tag = match (write, read) {
+        (true, true) => Some(Tag::parse(["r", url]).expect("valid r tag")),
+        (true, false) => Some(Tag::parse(["r", url, "write"]).expect("valid r tag")),
+        (false, true) => Some(Tag::parse(["r", url, "read"]).expect("valid r tag")),
+        (false, false) => None,
+    };
+    out.extend(tag);
+    out
+}
+
+/// Add or remove one `relay` tag (kinds 10050, 10007), keeping the rest.
+pub fn edit_relay_tags(tags: &[Tag], url: &str, add: bool) -> Vec<Tag> {
+    let same = |t: &Tag| {
+        t.kind() == "relay" && t.content().map(|u| u.trim_end_matches('/')) == Some(url.trim_end_matches('/'))
+    };
+    let mut out: Vec<Tag> = tags.iter().filter(|t| !same(t)).cloned().collect();
+    if add {
+        out.push(Tag::parse(["relay", url]).expect("valid relay tag"));
+    }
+    out
+}
+
+fn relay_tags(e: &Event) -> Vec<String> {
+    e.tags.iter().filter(|t| t.kind() == "relay").filter_map(|t| t.content().map(str::to_string)).collect()
+}
+
+impl Core {
+    async fn my_list(&self, kind: Kind) -> Option<Event> {
+        let me = self.account().await?;
+        self.store.query(Filter::new().author(me).kind(kind).limit(1)).await.ok()?.into_iter().next()
+    }
+
+    pub async fn relay_config(&self) -> RelayConfig {
+        let mut c = RelayConfig::default();
+        if let Some(list) = self.my_list(Kind::RelayList).await {
+            (c.outbox, c.inbox) = nip65_sets(&list);
+        }
+        if let Some(list) = self.my_list(Kind::InboxRelays).await {
+            c.dm = relay_tags(&list);
+        }
+        if let Some(list) = self.my_list(Kind::SearchRelays).await {
+            c.search = relay_tags(&list);
+        }
+        let prefs = self.prefs.read().await;
+        c.broadcast = prefs.broadcast_relays.clone();
+        c.indexer = if prefs.indexer_relays.is_empty() {
+            self.discovery_relays.iter().map(|r| r.to_string()).collect()
+        } else {
+            prefs.indexer_relays.clone()
+        };
+        c
+    }
+
+    /// Add or remove one relay in one of your lists.
+    pub async fn edit_relay_list(
+        self: &Arc<Self>,
+        list: RelayList,
+        url: &str,
+        add: bool,
+    ) -> Result<Option<Published>, CoreError> {
+        let url = RelayUrl::parse(url.trim())
+            .map_err(|_| CoreError::Relays("that isn't a relay address (wss://…)".into()))?;
+        let url = url.to_string();
+        match list {
+            RelayList::Broadcast | RelayList::Indexer => {
+                let mut prefs = self.prefs().await;
+                let v =
+                    if list == RelayList::Broadcast { &mut prefs.broadcast_relays } else { &mut prefs.indexer_relays };
+                if list == RelayList::Indexer && v.is_empty() {
+                    *v = self.discovery_relays.iter().map(|r| r.to_string()).collect();
+                }
+                v.retain(|u| u != &url);
+                if add {
+                    v.push(url.clone());
+                }
+                self.set_prefs(prefs).await?;
+                if add {
+                    let caps = if list == RelayList::Indexer {
+                        RelayCapabilities::DISCOVERY
+                    } else {
+                        RelayCapabilities::WRITE
+                    };
+                    let _ = self.client.add_relay(url.as_str()).capabilities(caps).await;
+                }
+                return Ok(None);
+            }
+            _ => {}
+        }
+        if !*self.lists_loaded.read().await {
+            return Err(CoreError::Publish(
+                "your relay lists haven't loaded yet, so changing them now could erase them. Try again in a moment."
+                    .into(),
+            ));
+        }
+        let kind = match list {
+            RelayList::Outbox | RelayList::Inbox => Kind::RelayList,
+            RelayList::Dm => Kind::InboxRelays,
+            _ => Kind::SearchRelays,
+        };
+        let current = self.my_list(kind).await;
+        let tags: Vec<Tag> = current.as_ref().map(|e| e.tags.iter().cloned().collect()).unwrap_or_default();
+        let new_tags = match list {
+            RelayList::Outbox | RelayList::Inbox => edit_nip65(&tags, &url, list, add),
+            _ => edit_relay_tags(&tags, &url, add),
+        };
+        let content = current.map(|e| e.content).unwrap_or_default();
+        let published =
+            self.publish(EventBuilder::new(kind, content).tags(new_tags), PowChoice::Off, MiningJob::new()).await?;
+        Ok(Some(published))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(spec: &[(&str, Option<&str>)]) -> Vec<Tag> {
+        spec.iter()
+            .map(|(u, m)| match m {
+                Some(m) => Tag::parse(["r", u, m]).unwrap(),
+                None => Tag::parse(["r", u]).unwrap(),
+            })
+            .collect()
+    }
+
+    fn marker(tags: &[Tag], url: &str) -> Option<String> {
+        tags.iter().find(|t| t.content() == Some(url)).map(|t| t.as_slice().get(2).cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn nip65_edits_keep_the_other_side() {
+        let t = tags(&[("wss://a.example", None), ("wss://b.example", Some("read"))]);
+        // Removing a both-ways relay from the outbox leaves it as inbox.
+        let e = edit_nip65(&t, "wss://a.example", RelayList::Outbox, false);
+        assert_eq!(marker(&e, "wss://a.example").as_deref(), Some("read"));
+        assert_eq!(marker(&e, "wss://b.example").as_deref(), Some("read"), "others untouched");
+        // Adding an inbox relay to the outbox makes it both (unmarked).
+        let e = edit_nip65(&t, "wss://b.example", RelayList::Outbox, true);
+        assert_eq!(marker(&e, "wss://b.example").as_deref(), Some(""));
+        // Removing from the only side drops it.
+        let e = edit_nip65(&t, "wss://b.example", RelayList::Inbox, false);
+        assert!(marker(&e, "wss://b.example").is_none());
+        // New write-only relay.
+        let e = edit_nip65(&t, "wss://c.example", RelayList::Outbox, true);
+        assert_eq!(marker(&e, "wss://c.example").as_deref(), Some("write"));
+        assert_eq!(e.len(), 3);
+    }
+
+    #[test]
+    fn reads_nip65_sets() {
+        let me = Keys::generate();
+        let list = EventBuilder::new(Kind::RelayList, "")
+            .tags(tags(&[
+                ("wss://a.example", None),
+                ("wss://b.example", Some("read")),
+                ("wss://c.example", Some("write")),
+            ]))
+            .finalize(&me)
+            .unwrap();
+        let (write, read) = nip65_sets(&list);
+        assert_eq!(write, vec!["wss://a.example", "wss://c.example"]);
+        assert_eq!(read, vec!["wss://a.example", "wss://b.example"]);
+    }
+
+    #[test]
+    fn relay_tag_lists() {
+        let t = vec![Tag::parse(["relay", "wss://dm.example"]).unwrap()];
+        assert_eq!(edit_relay_tags(&t, "wss://dm2.example", true).len(), 2);
+        assert!(edit_relay_tags(&t, "wss://dm.example/", false).is_empty(), "trailing slash ignored");
+    }
+}
