@@ -14,8 +14,10 @@ use crate::{Core, CoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeedKind {
-    /// Notes and reposts from people the account follows.
+    /// New notes, quotes and reposts from people the account follows (no replies).
     Following,
+    /// Replies (kind 1 and kind 1111) written by people the account follows.
+    Conversations,
     /// Replies, mentions, reactions, reposts and zaps aimed at the account.
     Notifications,
     /// Long-form articles from people the account follows.
@@ -32,7 +34,8 @@ impl FeedKind {
     /// Built-in column names, plus `profile:<hex>`, `thread:<hex>`, `hashtag:<tag>`.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
-            "following" => Some(Self::Following),
+            "following" | "notes" => Some(Self::Following),
+            "conversations" => Some(Self::Conversations),
             "notifications" => Some(Self::Notifications),
             "articles" => Some(Self::Articles),
             _ => {
@@ -51,7 +54,7 @@ impl FeedKind {
     pub fn policy(&self) -> nm_trust::verdict::Policy {
         let min_rank = match self {
             // Your follows, or a profile you chose to open: show everything.
-            FeedKind::Following | FeedKind::Articles | FeedKind::Profile(_) => 0,
+            FeedKind::Following | FeedKind::Conversations | FeedKind::Articles | FeedKind::Profile(_) => 0,
             // Strangers replying, mentioning or tagging: collapse below 5/100.
             FeedKind::Notifications | FeedKind::Thread(_) | FeedKind::Hashtag(_) => 5,
         };
@@ -67,7 +70,7 @@ impl FeedKind {
     fn backfill(&self) -> Option<Duration> {
         const DAY: u64 = 24 * 60 * 60;
         match self {
-            FeedKind::Following => Some(Duration::from_secs(2 * DAY)),
+            FeedKind::Following | FeedKind::Conversations => Some(Duration::from_secs(2 * DAY)),
             FeedKind::Notifications | FeedKind::Hashtag(_) => Some(Duration::from_secs(7 * DAY)),
             FeedKind::Articles => Some(Duration::from_secs(30 * DAY)),
             // A profile or thread wants everything relays have (limit applies).
@@ -82,6 +85,8 @@ impl FeedKind {
 pub struct Feed {
     pub kind: FeedKind,
     pub filters: Vec<Filter>,
+    /// Some(false): no replies (Notes). Some(true): only replies (Conversations).
+    pub replies: Option<bool>,
     /// Set once the relay subscription is running (it starts in the background,
     /// because outbox routing first looks up every author's relay list).
     subscription: Arc<std::sync::Mutex<Option<SubscriptionId>>>,
@@ -90,6 +95,7 @@ pub struct Feed {
 impl Feed {
     pub fn matches(&self, event: &Event) -> bool {
         self.filters.iter().any(|f| f.match_event(event, MatchEventOptions::default()))
+            && self.replies.is_none_or(|want| is_reply(event) == want)
     }
 }
 
@@ -123,6 +129,26 @@ pub fn resolve_link(link: &str) -> Option<LinkTarget> {
         Nip19::Event(e) => Some(LinkTarget::Event { id: e.event_id, author: e.author, relays: e.relays }),
         Nip19::Coordinate(c) => Some(LinkTarget::Address(c.coordinate)),
         _ => Some(LinkTarget::SecretKey),
+    }
+}
+
+/// Is this a reply? Kind 1111 always is. A kind 1 is a reply when it has an
+/// `e` tag marked `root` or `reply`, or an unmarked (legacy positional) `e`
+/// tag. `e` tags marked `mention`, and `q` quotes, don't make it a reply.
+pub fn is_reply(event: &Event) -> bool {
+    match event.kind {
+        Kind::Comment => true,
+        Kind::TextNote => event.tags.iter().any(|t| {
+            let s = t.as_slice();
+            s.first().map(String::as_str) == Some("e")
+                && match s.get(3).map(String::as_str) {
+                    Some("root") | Some("reply") => true,
+                    Some("mention") => false,
+                    Some("") | None => true,
+                    Some(_) => false,
+                }
+        }),
+        _ => false,
     }
 }
 
@@ -213,6 +239,11 @@ impl Core {
                 };
                 vec![Filter::new().authors(authors).kinds(kinds)]
             }
+            FeedKind::Conversations => {
+                let mut authors = self.wait_for_follows(&account, Duration::from_secs(8)).await;
+                authors.push(account);
+                vec![Filter::new().authors(authors).kinds([Kind::TextNote, Kind::Comment])]
+            }
             FeedKind::Notifications => vec![Filter::new().pubkey(account).kinds([
                 Kind::TextNote,
                 Kind::Comment,
@@ -266,7 +297,12 @@ impl Core {
             FeedKind::Hashtag(tag) => vec![Filter::new().hashtag(tag).kinds([Kind::TextNote, Kind::Comment])],
         };
 
-        let feed = Feed { kind: kind.clone(), filters: filters.clone(), subscription: Default::default() };
+        let replies = match kind {
+            FeedKind::Following => Some(false),
+            FeedKind::Conversations => Some(true),
+            _ => None,
+        };
+        let feed = Feed { kind: kind.clone(), filters: filters.clone(), replies, subscription: Default::default() };
         let since = kind.backfill().map(|d| Timestamp::now() - d);
         let live: Vec<Filter> = filters
             .into_iter()
@@ -303,13 +339,20 @@ impl Core {
     pub async fn feed_page(&self, feed: &Feed, until: Option<Timestamp>, limit: usize) -> Vec<Event> {
         let mut seen = HashSet::new();
         let mut out: Vec<Event> = Vec::new();
+        // When filtering replies in or out, look further back to fill the page.
+        let fetch = if feed.replies.is_some() { limit * 4 } else { limit };
         for f in &feed.filters {
-            let mut filter = f.clone().limit(limit);
+            let mut filter = f.clone().limit(fetch);
             if let Some(until) = until {
                 filter = filter.until(until);
             }
             match self.store.query(filter).await {
-                Ok(events) => out.extend(events.into_iter().filter(|e| seen.insert(e.id))),
+                Ok(events) => out.extend(
+                    events
+                        .into_iter()
+                        .filter(|e| feed.replies.is_none_or(|want| is_reply(e) == want))
+                        .filter(|e| seen.insert(e.id)),
+                ),
                 Err(e) => tracing::warn!("store query failed: {e}"),
             }
         }
@@ -398,6 +441,24 @@ mod tests {
             .finalize(&k)
             .unwrap();
         assert!(reply_parents(&comment).contains(&root.id));
+    }
+
+    #[test]
+    fn tells_replies_from_notes() {
+        let k = Keys::generate();
+        let root = EventBuilder::new(Kind::TextNote, "root").finalize(&k).unwrap();
+        let note = |tags: Vec<Tag>| EventBuilder::new(Kind::TextNote, "x").tags(tags).finalize(&k).unwrap();
+        assert!(!is_reply(&root));
+        let marked = TextNoteReplyBuilder::new("re", &root).into_event_builder().finalize(&k).unwrap();
+        assert!(is_reply(&marked));
+        assert!(is_reply(&note(vec![Tag::event(root.id)])), "legacy unmarked e tag");
+        assert!(!is_reply(&note(vec![Tag::parse(["e", &root.id.to_hex(), "", "mention"]).unwrap()])));
+        assert!(!is_reply(&note(vec![Tag::parse(["q", &root.id.to_hex()]).unwrap()])), "a quote is a new note");
+        let comment = CommentBuilder::new("c", CommentTarget::event(root.id, root.kind, Some(root.pubkey), None))
+            .into_event_builder()
+            .finalize(&k)
+            .unwrap();
+        assert!(is_reply(&comment));
     }
 
     #[test]

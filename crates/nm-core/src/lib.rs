@@ -25,7 +25,7 @@ use tokio::sync::{RwLock, broadcast};
 
 pub use accounts::Accounts;
 pub use client_tag::{CLIENT_NAME, add_client_tag};
-pub use feeds::{Feed, FeedKind, LinkTarget, display_name, reply_parents, resolve_link};
+pub use feeds::{Feed, FeedKind, LinkTarget, display_name, is_reply, reply_parents, resolve_link};
 pub use lists::{MuteItem, Mutes, ReportKind};
 pub use nm_trust;
 pub use nostr_sdk;

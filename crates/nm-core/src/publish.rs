@@ -130,7 +130,9 @@ impl Core {
         self.publish(EventBuilder::new(Kind::TextNote, text), pow, job).await
     }
 
-    /// Reply to an event: NIP-10 for notes, NIP-22 comments for everything else.
+    /// Reply to an event. Always a NIP-22 comment (kind 1111), also for kind 1
+    /// notes (allowed since NIP-22's 2026 revision); Nevermore still reads
+    /// kind 1 replies from other clients.
     pub async fn reply(
         self: &Arc<Self>,
         parent: &EventId,
@@ -139,36 +141,30 @@ impl Core {
         job: MiningJob,
     ) -> Result<Published, CoreError> {
         let parent = self.event(parent).await.ok_or(CoreError::NotFound)?;
-        let builder = if parent.kind == Kind::TextNote {
-            let root_id = parent.tags.iter().find_map(|t| {
+        let target = |e: &Event| CommentTarget::event(e.id, e.kind, Some(e.pubkey), None);
+        // The thread's root: a comment's root scope, a kind 1 reply's NIP-10
+        // root, or the parent itself.
+        let nip10_root = |e: &Event| {
+            e.tags.iter().find_map(|t| {
                 let s = t.as_slice();
                 (s.first().map(String::as_str) == Some("e") && s.get(3).map(String::as_str) == Some("root"))
                     .then(|| EventId::from_hex(&s[1]).ok())
                     .flatten()
-            });
-            let root = match root_id {
-                Some(id) => self.event(&id).await,
-                None => None,
-            };
-            let mut b = TextNoteReplyBuilder::new(text, &parent);
-            if let Some(root) = &root {
-                b = b.root(root);
-            }
-            b.into_event_builder()
-        } else {
-            let target = |e: &Event| CommentTarget::event(e.id, e.kind, Some(e.pubkey), None);
-            let mut b = CommentBuilder::new(text, target(&parent));
-            // Replying to a comment: keep the original root.
-            if parent.kind == Kind::Comment {
-                if let Some(root) = nip22::extract_root(&parent) {
-                    b = b.root(root);
-                }
-            } else {
-                b = b.root(target(&parent));
-            }
-            b.into_event_builder()
+            })
         };
-        self.publish(builder, pow, job).await
+        let mut builder = CommentBuilder::new(text, target(&parent));
+        if parent.kind == Kind::Comment {
+            if let Some(root) = nip22::extract_root(&parent) {
+                builder = builder.root(root);
+            }
+        } else if let Some(root_id) = (parent.kind == Kind::TextNote).then(|| nip10_root(&parent)).flatten()
+            && let Some(root) = self.event(&root_id).await
+        {
+            builder = builder.root(target(&root));
+        } else {
+            builder = builder.root(target(&parent));
+        }
+        self.publish(builder.into_event_builder(), pow, job).await
     }
 
     /// React to an event ("+" is a like).

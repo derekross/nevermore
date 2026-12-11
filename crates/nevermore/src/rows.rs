@@ -16,6 +16,8 @@ pub struct Row {
     pub content: Option<crate::content::Content>,
     /// Why this note is collapsed, if it is (spam and trust filters).
     pub hidden: Option<String>,
+    /// For replies: whose note this answers (shown as "replying to …").
+    pub reply_to: Option<PublicKey>,
     /// Quoted notes, filled in when they're available: (id, author, text).
     pub quoted: Vec<(EventId, Option<(PublicKey, String)>)>,
 }
@@ -90,7 +92,34 @@ pub fn row(event: &Event) -> Row {
     let content = matches!(event.kind, Kind::TextNote | Kind::Comment)
         .then(|| crate::content::parse_with_emoji(&event.content, &crate::content::emoji_tags(event)));
     let quoted = content.as_ref().map(|c| c.quotes.iter().map(|(id, _)| (*id, None)).collect()).unwrap_or_default();
-    Row { id: event.id, author, created_at: event.created_at, text, action, content, hidden: None, quoted }
+    Row {
+        id: event.id,
+        author,
+        created_at: event.created_at,
+        text,
+        action,
+        content,
+        hidden: None,
+        reply_to: reply_target(event),
+        quoted,
+    }
+}
+
+/// The author being replied to: a comment's lowercase `p` (parent author), or
+/// a kind 1 reply's last `p` tag.
+pub fn reply_target(event: &Event) -> Option<PublicKey> {
+    if !nm_core::is_reply(event) {
+        return None;
+    }
+    let ps = event
+        .tags
+        .iter()
+        .filter(|t| t.kind() == "p")
+        .filter_map(|t| t.content())
+        .filter_map(|h| PublicKey::from_hex(h).ok());
+    let mut ps = ps;
+    let pk = if event.kind == Kind::Comment { ps.next() } else { ps.next_back() };
+    pk.filter(|p| *p != event.pubkey).or(pk)
 }
 
 /// "now", "4m", "3h", "2d", then a date.

@@ -112,6 +112,7 @@ FocusScope {
                 pubkey: model.pubkey
                 hidden: model.hidden
                 quotes: model.quotes
+                replyTo: model.replyTo
                 html: model.html
                 images: model.images
                 autoload: model.autoload

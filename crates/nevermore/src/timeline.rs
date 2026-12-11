@@ -115,6 +115,7 @@ const ROLE_AUTOLOAD: i32 = 0x0108;
 const ROLE_PUBKEY: i32 = 0x0109;
 const ROLE_HIDDEN: i32 = 0x010a;
 const ROLE_QUOTES: i32 = 0x010b;
+const ROLE_REPLY_TO: i32 = 0x010c;
 
 pub struct TimelineRust {
     loading: bool,
@@ -225,6 +226,7 @@ impl qobject::Timeline {
         }
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_QUOTES);
+        roles.append(ROLE_REPLY_TO);
         for i in touched {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -262,6 +264,7 @@ impl qobject::Timeline {
                 names.contains_key(&r.author)
                     || r.content.as_ref().is_some_and(|c| c.mentions.iter().any(|m| names.contains_key(m)))
                     || r.quoted.iter().any(|(_, q)| q.as_ref().is_some_and(|(pk, _)| names.contains_key(pk)))
+                    || r.reply_to.is_some_and(|pk| names.contains_key(&pk))
             })
             .map(|(i, _)| i as i32)
             .collect();
@@ -270,6 +273,7 @@ impl qobject::Timeline {
         roles.append(ROLE_AUTHOR);
         roles.append(ROLE_HTML);
         roles.append(ROLE_QUOTES);
+        roles.append(ROLE_REPLY_TO);
         for i in touched {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -317,7 +321,9 @@ impl qobject::Timeline {
             let authors: Vec<PublicKey> = rows
                 .iter()
                 .flat_map(|r| {
-                    std::iter::once(r.author).chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
+                    std::iter::once(r.author)
+                        .chain(r.reply_to)
+                        .chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
                 })
                 .collect::<HashSet<_>>()
                 .into_iter()
@@ -385,7 +391,9 @@ impl qobject::Timeline {
                 let new_authors: Vec<PublicKey> = fresh
                     .iter()
                     .flat_map(|r| {
-                        std::iter::once(r.author).chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
+                        std::iter::once(r.author)
+                            .chain(r.reply_to)
+                            .chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
                     })
                     .collect::<HashSet<_>>()
                     .into_iter()
@@ -446,6 +454,10 @@ impl qobject::Timeline {
             ROLE_AUTOLOAD => QVariant::from(&self.trusted.contains(&r.author)),
             ROLE_PUBKEY => s(&r.author.to_hex()),
             ROLE_HIDDEN => s(r.hidden.as_deref().unwrap_or("")),
+            ROLE_REPLY_TO => match &r.reply_to {
+                Some(pk) => s(&self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk))),
+                None => s(""),
+            },
             ROLE_QUOTES => {
                 let list: Vec<serde_json::Value> = r
                     .quoted
@@ -479,6 +491,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_PUBKEY, QByteArray::from("pubkey"));
         roles.insert(ROLE_HIDDEN, QByteArray::from("hidden"));
         roles.insert(ROLE_QUOTES, QByteArray::from("quotes"));
+        roles.insert(ROLE_REPLY_TO, QByteArray::from("replyTo"));
         roles
     }
 

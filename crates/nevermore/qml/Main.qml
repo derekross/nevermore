@@ -29,7 +29,8 @@ Window {
         }
     }
     readonly property var columns: [
-        { title: "Following", subtitle: "Notes from people you follow", set: "following" },
+        { title: "Notes", subtitle: "New posts from people you follow", set: "notes" },
+        { title: "Conversations", subtitle: "Replies from people you follow", set: "conversations" },
         { title: "Notifications", subtitle: "Replies, zaps and follows", set: "notifications" },
         { title: "Articles", subtitle: "Long-form from your lists", set: "articles" }
     ]

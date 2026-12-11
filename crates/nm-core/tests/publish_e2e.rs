@@ -49,9 +49,16 @@ async fn publish_note_reply_reaction_repost() {
     assert!(n.tags.iter().any(|t| t.as_slice() == ["client", "Nevermore"]), "client tag");
     assert!(pow_of(&n) >= 10, "proof of work survived signing");
 
+    // Replies are always NIP-22 comments, also to kind 1 notes.
     let r = by_id(reply.event.id);
-    assert_eq!(r.kind, Kind::TextNote);
-    assert!(r.tags.event_ids().any(|id| id == friends_note.id), "reply points at the note");
+    assert_eq!(r.kind, Kind::Comment);
+    let has = |tag: &[&str]| {
+        r.tags.iter().any(|t| t.as_slice().iter().map(String::as_str).take(tag.len()).eq(tag.iter().copied()))
+    };
+    let note_hex = friends_note.id.to_hex();
+    assert!(has(&["E", &note_hex]), "root scope is the note");
+    assert!(has(&["e", &note_hex]), "parent is the note");
+    assert!(has(&["K", "1"]) && has(&["k", "1"]), "kinds of root and parent");
     assert!(r.tags.public_keys().any(|pk| pk == friend.public_key()), "reply tags the author");
 
     assert_eq!(by_id(like.event.id).kind, Kind::Reaction);

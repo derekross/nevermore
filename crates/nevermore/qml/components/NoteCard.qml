@@ -16,6 +16,7 @@ Item {
     property var images: []
     property bool autoload: false
     property string quotes: "[]"
+    property string replyTo: ""
     // Why the note is collapsed ("" = not collapsed), and whether you opened it.
     property string hidden: ""
     property bool revealed: false
@@ -89,7 +90,8 @@ Item {
         Text {
             Layout.fillWidth: true
             textFormat: Text.PlainText
-            text: card.author + (card.action.length > 0 ? " " + card.action : "") + "  ·  " + card.age
+            text: card.author + (card.action.length > 0 ? " " + card.action : "")
+                  + (card.replyTo.length > 0 ? "  ↳ replying to " + card.replyTo : "") + "  ·  " + card.age
             // Author opens their profile.
             TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
             HoverHandler { cursorShape: card.pubkey.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
