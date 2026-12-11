@@ -34,6 +34,8 @@ pub mod qobject {
         #[qproperty(QString, people_json, cxx_name = "peopleJson", READ, NOTIFY = prefs_changed)]
         /// Files attached to the note being written: [{url, mime, size}].
         #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
+        /// GIF results: {query, loading, error, gifs: [{url, title, width, height, blurhash}]}
+        #[qproperty(QString, gifs_json, cxx_name = "gifsJson", READ, NOTIFY = changed)]
         #[qproperty(bool, uploading, READ, NOTIFY = changed)]
         /// Your Blossom servers as JSON: {servers: [...], mine: bool}.
         #[qproperty(QString, blossom_json, cxx_name = "blossomJson", READ, NOTIFY = prefs_changed)]
@@ -79,6 +81,14 @@ pub mod qobject {
         /// Upload a local file (file:// URL) for the note being written.
         #[qinvokable]
         fn attach(self: Pin<&mut Actions>, file_url: &QString);
+        /// Trending GIFs (empty query) or a search, into gifsJson.
+        #[qinvokable]
+        #[cxx_name = "searchGifs"]
+        fn search_gifs(self: Pin<&mut Actions>, query: &QString);
+        /// Attach a GIF picked from the results (linked, not uploaded).
+        #[qinvokable]
+        #[cxx_name = "addGif"]
+        fn add_gif(self: Pin<&mut Actions>, url: &QString);
         #[qinvokable]
         #[cxx_name = "removeAttachment"]
         fn remove_attachment(self: Pin<&mut Actions>, index: i32);
@@ -219,6 +229,7 @@ pub struct ActionsRust {
     people_json: QString,
     wallet_json: QString,
     attachments_json: QString,
+    gifs_json: QString,
     uploading: bool,
     blossom_json: QString,
     attachments: Vec<nm_core::Uploaded>,
@@ -368,14 +379,20 @@ impl qobject::Actions {
         });
     }
 
-    pub fn reply(self: Pin<&mut Self>, parent_id: &QString, text: &QString, pow: i32) {
+    pub fn reply(mut self: Pin<&mut Self>, parent_id: &QString, text: &QString, pow: i32) {
         let text = text.to_string();
         let Ok(parent) = EventId::from_hex(&parent_id.to_string()) else { return };
-        if text.trim().is_empty() {
+        if text.trim().is_empty() && self.attachments.is_empty() {
             return;
         }
         let choice = pow_choice(pow);
-        self.run("Replied", pow != 0, move |core, job| async move { core.reply(&parent, &text, choice, job).await });
+        let media = std::mem::take(&mut self.as_mut().rust_mut().attachments);
+        self.as_mut().rust_mut().attachments_json = QString::from("[]");
+        self.run(
+            "Replied",
+            pow != 0,
+            move |core, job| async move { core.reply(&parent, &text, &media, choice, job).await },
+        );
     }
 
     pub fn like(self: Pin<&mut Self>, event_id: &QString) {
@@ -470,6 +487,40 @@ impl qobject::Actions {
                 this.attachments_changed();
             });
         });
+    }
+
+    pub fn search_gifs(mut self: Pin<&mut Self>, query: &QString) {
+        let query = query.to_string();
+        let loading = serde_json::json!({ "query": query, "loading": true, "gifs": [] }).to_string();
+        self.as_mut().rust_mut().gifs_json = QString::from(&loading);
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = nm_core::gifs::search(&query).await;
+            let json = match result {
+                Ok(gifs) => serde_json::json!({ "query": query, "loading": false, "gifs": gifs }),
+                Err(e) => serde_json::json!({ "query": query, "loading": false, "error": e.to_string(), "gifs": [] }),
+            }
+            .to_string();
+            let _ = qt.queue(move |mut this| {
+                // Only the latest search counts.
+                let current: serde_json::Value = serde_json::from_str(&this.gifs_json.to_string()).unwrap_or_default();
+                if current.get("query").and_then(|q| q.as_str()) != Some(query.as_str()) {
+                    return;
+                }
+                this.as_mut().rust_mut().gifs_json = QString::from(&json);
+                this.changed();
+            });
+        });
+    }
+
+    pub fn add_gif(mut self: Pin<&mut Self>, url: &QString) {
+        let Some(gif) = nm_core::gifs::attachment(&url.to_string()) else { return };
+        if self.attachments.iter().any(|a| a.url == gif.url) || self.attachments.len() >= 8 {
+            return;
+        }
+        self.as_mut().rust_mut().attachments.push(gif);
+        self.attachments_changed();
     }
 
     pub fn remove_attachment(mut self: Pin<&mut Self>, index: i32) {

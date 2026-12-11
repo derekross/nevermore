@@ -160,6 +160,7 @@ impl Core {
         self: &Arc<Self>,
         parent: &EventId,
         text: &str,
+        media: &[crate::Uploaded],
         pow: PowChoice,
         job: MiningJob,
     ) -> Result<Published, CoreError> {
@@ -175,7 +176,9 @@ impl Core {
                     .flatten()
             })
         };
-        let mut builder = CommentBuilder::new(text, target(&parent));
+        // Media: URLs appended to the text, NIP-92 imeta tags (as for notes).
+        let (content, media_tags) = crate::note_with_media(text, media);
+        let mut builder = CommentBuilder::new(&content, target(&parent));
         if parent.kind == Kind::Comment {
             if let Some(root) = nip22::extract_root(&parent) {
                 builder = builder.root(root);
@@ -187,7 +190,7 @@ impl Core {
         } else {
             builder = builder.root(target(&parent));
         }
-        self.publish(builder.into_event_builder(), pow, job).await
+        self.publish(builder.into_event_builder().tags(media_tags), pow, job).await
     }
 
     /// React to an event ("+" is a like).

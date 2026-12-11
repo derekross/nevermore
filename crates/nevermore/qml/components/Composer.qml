@@ -14,6 +14,7 @@ Popup {
 
     function compose() { replyTo = null; pow = -1; open() }
     function replyToNote(note) { replyTo = note; pow = -1; open() }
+    function pickGif() { gifPicker.open() }
 
     parent: Overlay.overlay
     x: Math.round((parent.width - width) / 2)
@@ -103,7 +104,6 @@ Popup {
             Layout.rightMargin: 20
             Layout.fillWidth: true
             spacing: 8
-            visible: !composer.replyTo
             Repeater {
                 model: JSON.parse(Actions.attachmentsJson || "[]")
                 Rectangle {
@@ -114,7 +114,7 @@ Popup {
                     color: Skin.inset
                     border.width: 1; border.color: Skin.line
                     clip: true
-                    Image { anchors.fill: parent; anchors.margins: 1; visible: modelData.mime.startsWith("image/")
+                    AnimatedImage { anchors.fill: parent; anchors.margins: 1; visible: modelData.mime.startsWith("image/")
                         source: visible ? modelData.url : ""; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 200 }
                     Text { anchors.centerIn: parent; visible: !modelData.mime.startsWith("image/"); text: modelData.mime.split("/")[0]
                         color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
@@ -133,7 +133,20 @@ Popup {
                     radius: Skin.pill > 0 ? 16 : 0; color: "transparent"
                     border.width: attachButton.visualFocus ? 2 : 1; border.color: attachButton.visualFocus ? Skin.link : Skin.line }
             }
+            Button {
+                id: gifButton
+                enabled: !Actions.busy
+                text: "GIF"
+                Accessible.name: "Add a GIF"
+                onClicked: gifPicker.open()
+                contentItem: Text { text: gifButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { implicitHeight: 32; implicitWidth: 56
+                    radius: Skin.pill > 0 ? 16 : 0; color: "transparent"
+                    border.width: gifButton.visualFocus ? 2 : 1; border.color: gifButton.visualFocus ? Skin.link : Skin.line }
+            }
         }
+        GifPicker { id: gifPicker }
         FileDialog {
             id: fileDialog
             title: "Attach a file"
@@ -195,7 +208,7 @@ Popup {
             }
             Button {
                 id: sendButton
-                enabled: !Actions.busy && !Actions.uploading && (editor.text.trim().length > 0 || (!composer.replyTo && Actions.attachmentsJson !== "[]" && Actions.attachmentsJson !== ""))
+                enabled: !Actions.busy && !Actions.uploading && (editor.text.trim().length > 0 || (Actions.attachmentsJson !== "[]" && Actions.attachmentsJson !== ""))
                 text: composer.replyTo ? "Reply" : "Post"
                 onClicked: composer.send()
                 contentItem: Text { text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted

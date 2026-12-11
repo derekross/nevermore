@@ -35,7 +35,7 @@ async fn publish_note_reply_reaction_repost() {
 
     let note = core.post_note("hello from nevermore", PowChoice::Bits(10), MiningJob::new()).await.unwrap();
     assert!(note.accepted_by >= 1, "relay accepted the note");
-    let reply = core.reply(&friends_note.id, "nice", PowChoice::Bits(12), MiningJob::new()).await.unwrap();
+    let reply = core.reply(&friends_note.id, "nice", &[], PowChoice::Bits(12), MiningJob::new()).await.unwrap();
     let like = core.react(&friends_note.id, "+").await.unwrap();
     let repost = core.repost(&friends_note.id).await.unwrap();
 

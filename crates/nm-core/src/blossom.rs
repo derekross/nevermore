@@ -46,13 +46,14 @@ pub struct Uploaded {
 impl Uploaded {
     /// NIP-92 `imeta` tag for a note that includes this file.
     pub fn imeta(&self) -> Tag {
-        let mut fields = vec![
-            "imeta".to_string(),
-            format!("url {}", self.url),
-            format!("m {}", self.mime),
-            format!("x {}", self.sha256),
-            format!("size {}", self.size),
-        ];
+        let mut fields = vec!["imeta".to_string(), format!("url {}", self.url), format!("m {}", self.mime)];
+        // A picked GIF isn't ours: no hash or size to vouch for.
+        if !self.sha256.is_empty() {
+            fields.push(format!("x {}", self.sha256));
+        }
+        if self.size > 0 {
+            fields.push(format!("size {}", self.size));
+        }
         for m in &self.mirrors {
             fields.push(format!("fallback {m}"));
         }

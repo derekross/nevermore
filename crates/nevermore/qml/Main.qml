@@ -30,6 +30,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
             if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
             if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
+            if (Session.state === "signedIn" && root.arg("open") === "gifs") { composer.compose(); gifTimer.start() }
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
@@ -290,6 +291,7 @@ Window {
     Composer { id: composer }
     ColumnBuilder { id: columnBuilder }
     PromptDialog { id: prompt }
+    Timer { id: gifTimer; interval: 800; onTriggered: { composer.pickGif(); if (root.arg("query").length > 0) Actions.searchGifs(root.arg("query")) } }
     // Test hook (--open=reply): reply to the first note once the feed has loaded.
     Timer { id: replyTimer; interval: 4000; onTriggered: {
         const n = root.selectedNote(); if (!n) return
