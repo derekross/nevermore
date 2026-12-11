@@ -203,7 +203,8 @@ Popup {
                         { key: "autoplayGifs", label: "Play GIFs automatically" },
                         { key: "autoplayVideos", label: "Play videos from people I follow automatically" },
                         { key: "videoMuted", label: "Start videos muted (changes when you unmute one)" },
-                        { key: "strangerMedia", label: "Load pictures and media from people I don't follow" }
+                        { key: "strangerMedia", label: "Load pictures and media from people I don't follow" },
+                        { key: "profileThemes", label: "Show people's profile themes (colors, fonts, backgrounds)" }
                     ]
                     RowLayout {
                         required property var modelData

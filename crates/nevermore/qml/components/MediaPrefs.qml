@@ -11,6 +11,8 @@ QtObject {
     property alias videoMuted: store.videoMuted
     // Load pictures and media from people you don't follow (tells their servers your IP).
     property alias strangerMedia: store.strangerMedia
+    /// Show people's Ditto profile themes in their profile header.
+    property alias profileThemes: store.profileThemes
     // The one video allowed to play right now (others pause).
     property string playing: ""
 
@@ -20,6 +22,7 @@ QtObject {
         property bool autoplayGifs: true
         property bool autoplayVideos: true
         property bool videoMuted: true
+        property bool profileThemes: true
         property bool strangerMedia: false
     }
 }

@@ -13,6 +13,7 @@ mod prefs;
 mod publish;
 mod relays;
 mod settings;
+mod themes;
 mod trust;
 mod zaps;
 
@@ -30,7 +31,7 @@ use tokio::sync::{RwLock, broadcast};
 pub use accounts::Accounts;
 pub use blossom::{DEFAULT_BLOSSOM_SERVERS, Uploaded, note_with_media};
 pub use client_tag::{CLIENT_NAME, add_client_tag};
-pub use feeds::{Feed, FeedKind, LinkTarget, display_name, is_reply, reply_parents, resolve_link};
+pub use feeds::{Feed, FeedKind, LinkTarget, avatar_shape, display_name, is_reply, reply_parents, resolve_link};
 pub use lists::{MuteItem, Mutes, ReportKind};
 pub use nm_trust;
 pub use nostr_sdk;
@@ -38,6 +39,7 @@ pub use prefs::Prefs;
 pub use publish::{PROFILE_FIELDS, PowChoice, Published};
 pub use relays::{RelayConfig, RelayList};
 pub use settings::{AccountInfo, RelayInfo};
+pub use themes::{KIND_ACTIVE_THEME, ProfileTheme};
 pub use zaps::{WalletInfo, ZapTarget};
 
 /// Relays used before we know anything about the user, and to find people's

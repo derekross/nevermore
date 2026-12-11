@@ -32,6 +32,10 @@ pub mod qobject {
         #[qproperty(QString, name, READ, NOTIFY = changed)]
         #[qproperty(QString, about, READ, NOTIFY = changed)]
         #[qproperty(QString, picture, READ, NOTIFY = changed)]
+        /// Ditto avatar shape (an emoji), or empty for the default.
+        #[qproperty(QString, shape, READ, NOTIFY = changed)]
+        /// Their Ditto profile theme (kind 16767) as JSON, or empty.
+        #[qproperty(QString, theme_json, cxx_name = "themeJson", READ, NOTIFY = changed)]
         #[qproperty(QString, nip05, READ, NOTIFY = changed)]
         #[qproperty(QString, website, READ, NOTIFY = changed)]
         #[qproperty(bool, followed, READ, NOTIFY = changed)]
@@ -133,6 +137,8 @@ pub struct ProfileRust {
     name: QString,
     about: QString,
     picture: QString,
+    shape: QString,
+    theme_json: QString,
     nip05: QString,
     website: QString,
     followed: bool,
@@ -172,6 +178,7 @@ impl qobject::Profile {
                 let about: String = meta.about.unwrap_or_default().chars().take(2000).collect();
                 r.about = QString::from(about.as_str());
                 r.picture = QString::from(web_url(meta.picture).as_str());
+                r.shape = QString::from(nm_core::avatar_shape(&p).unwrap_or_default().as_str());
                 r.website = QString::from(web_url(meta.website).as_str());
                 r.nip05 = QString::from(meta.nip05.unwrap_or_default().chars().take(100).collect::<String>().as_str());
             }
@@ -210,6 +217,8 @@ impl qobject::Profile {
             r.name = QString::default();
             r.about = QString::default();
             r.picture = QString::default();
+            r.shape = QString::default();
+            r.theme_json = QString::default();
         }
         self.as_mut().changed();
         let qt = self.qt_thread();
@@ -223,8 +232,10 @@ impl qobject::Profile {
             let profile = core.profiles(&[pk]).await.into_iter().next();
             let is_me = me == Some(pk);
             let muted = core.mutes().await.people.contains(&pk);
+            let theme = theme_json(core.profile_theme(&pk).await);
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().muted = muted;
+                this.as_mut().rust_mut().theme_json = QString::from(theme.as_str());
             });
             if qt.queue(move |this| this.apply(profile, Some(followed), is_me)).is_err() {
                 return;
@@ -237,6 +248,13 @@ impl qobject::Profile {
             loop {
                 match events.recv().await {
                     Ok(CoreEvent::Stored(batch)) => {
+                        if batch.iter().any(|e| e.pubkey == pk && e.kind.as_u16() == nm_core::KIND_ACTIVE_THEME) {
+                            let theme = theme_json(core.profile_theme(&pk).await);
+                            let _ = qt.queue(move |mut this| {
+                                this.as_mut().rust_mut().theme_json = QString::from(theme.as_str());
+                                this.changed();
+                            });
+                        }
                         let newest = batch
                             .into_iter()
                             .filter(|e| e.kind == Kind::Metadata && e.pubkey == pk)
@@ -458,4 +476,8 @@ async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> At
             if me == Some(old) || me == Some(new) { "self" } else { word(core.my_attestation(&old, &new).await) };
     }
     view
+}
+
+fn theme_json(theme: Option<nm_core::ProfileTheme>) -> String {
+    theme.and_then(|t| serde_json::to_string(&t).ok()).unwrap_or_default()
 }

@@ -120,6 +120,7 @@ const ROLE_AVATAR: i32 = 0x010d;
 const ROLE_REPOSTED_BY: i32 = 0x010e;
 const ROLE_VIDEOS: i32 = 0x010f;
 const ROLE_POW: i32 = 0x0110;
+const ROLE_SHAPE: i32 = 0x0111;
 
 pub struct TimelineRust {
     loading: bool,
@@ -130,6 +131,8 @@ pub struct TimelineRust {
     names: HashMap<PublicKey, String>,
     /// Profile picture URLs (only loaded for trusted authors, see ROLE_AUTOLOAD).
     pictures: HashMap<PublicKey, String>,
+    /// Ditto avatar shapes (an emoji) by author.
+    shapes: HashMap<PublicKey, String>,
     /// Media from these authors loads automatically (follows and yourself).
     trusted: HashSet<PublicKey>,
     /// Threads read oldest first.
@@ -146,6 +149,7 @@ impl Default for TimelineRust {
             ids: HashSet::new(),
             names: HashMap::new(),
             pictures: HashMap::new(),
+            shapes: HashMap::new(),
             trusted: HashSet::new(),
             ascending: false,
         }
@@ -297,10 +301,13 @@ impl qobject::Timeline {
     /// New author names: update affected rows in place.
     fn names(mut self: Pin<&mut Self>, who: HashMap<PublicKey, Who>) {
         let names: HashMap<PublicKey, String> =
-            who.iter().filter_map(|(k, (n, _))| n.clone().map(|n| (*k, n))).collect();
+            who.iter().filter_map(|(k, (n, _, _))| n.clone().map(|n| (*k, n))).collect();
         let pictures: HashMap<PublicKey, String> =
-            who.iter().filter_map(|(k, (_, p))| p.clone().map(|p| (*k, p))).collect();
+            who.iter().filter_map(|(k, (_, p, _))| p.clone().map(|p| (*k, p))).collect();
+        let shapes: HashMap<PublicKey, String> =
+            who.iter().filter_map(|(k, (_, _, s))| s.clone().map(|s| (*k, s))).collect();
         self.as_mut().rust_mut().pictures.extend(pictures);
+        self.as_mut().rust_mut().shapes.extend(shapes);
         let touched: Vec<i32> = self
             .rows
             .iter()
@@ -511,6 +518,7 @@ impl qobject::Timeline {
                 QVariant::from(&list)
             }
             ROLE_POW => QVariant::from(&(r.pow as i32)),
+            ROLE_SHAPE => s(self.shapes.get(&r.author).map(String::as_str).unwrap_or("")),
             ROLE_AVATAR => s(self.pictures.get(&r.author).map(String::as_str).unwrap_or("")),
             ROLE_REPOSTED_BY => match &r.reposted_by {
                 Some(pk) => s(&self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk))),
@@ -557,6 +565,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_AVATAR, QByteArray::from("avatar"));
         roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
         roles.insert(ROLE_POW, QByteArray::from("pow"));
+        roles.insert(ROLE_SHAPE, QByteArray::from("shape"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));
         roles
     }
@@ -645,8 +654,8 @@ fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread
     });
 }
 
-/// Name and picture from a profile.
-type Who = (Option<String>, Option<String>);
+/// Name, picture and avatar shape from a profile.
+type Who = (Option<String>, Option<String>, Option<String>);
 
 fn names_for(profiles: &[Event]) -> HashMap<PublicKey, Who> {
     profiles
@@ -656,8 +665,8 @@ fn names_for(profiles: &[Event]) -> HashMap<PublicKey, Who> {
                 .ok()
                 .and_then(|m| m.picture)
                 .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
-            (p.pubkey, (display_name(p), picture))
+            (p.pubkey, (display_name(p), picture, nm_core::avatar_shape(p)))
         })
-        .filter(|(_, (n, pic))| n.is_some() || pic.is_some())
+        .filter(|(_, (n, pic, shape))| n.is_some() || pic.is_some() || shape.is_some())
         .collect()
 }

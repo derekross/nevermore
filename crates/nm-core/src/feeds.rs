@@ -267,7 +267,12 @@ impl Core {
             ])],
             FeedKind::Profile(pk) => {
                 // Their profile and relay list, so names and outbox work.
-                let lists = Filter::new().author(*pk).kinds([Kind::Metadata, Kind::RelayList]);
+                let lists = Filter::new().author(*pk).kinds([
+                    Kind::Metadata,
+                    Kind::RelayList,
+                    Kind::BlossomServerList,
+                    Kind::Custom(crate::KIND_ACTIVE_THEME),
+                ]);
                 let core = self.clone();
                 tokio::spawn(async move {
                     if let Ok(events) = core.client.fetch_events(lists).timeout(Duration::from_secs(8)).await {
@@ -495,6 +500,15 @@ impl Core {
 }
 
 /// The name to show for a profile event: display_name, then name.
+/// Ditto avatar shape: a single emoji in kind 0's `shape` field (NIP-24
+/// extension). `None` (a circle) when absent or invalid.
+pub fn avatar_shape(profile: &Event) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&profile.content).ok()?;
+    let shape = v.get("shape")?.as_str()?.trim();
+    let valid = !shape.is_empty() && shape.len() <= 20 && !shape.is_ascii() && !shape.chars().any(char::is_whitespace);
+    valid.then(|| shape.to_string())
+}
+
 pub fn display_name(profile: &Event) -> Option<String> {
     let meta = Metadata::from_json(&profile.content).ok()?;
     meta.display_name
@@ -551,6 +565,15 @@ mod tests {
             .finalize(&k)
             .unwrap();
         assert!(is_reply(&comment));
+    }
+
+    #[test]
+    fn avatar_shapes() {
+        let k = Keys::generate();
+        let p = |c: &str| EventBuilder::new(Kind::Metadata, c).finalize(&k).unwrap();
+        assert_eq!(avatar_shape(&p(r#"{"shape":"🔷"}"#)).as_deref(), Some("🔷"));
+        assert_eq!(avatar_shape(&p(r#"{"shape":"square"}"#)), None, "not an emoji");
+        assert_eq!(avatar_shape(&p(r#"{"name":"x"}"#)), None);
     }
 
     #[test]

@@ -283,7 +283,7 @@ mod follow_tests {
 
 /// Profile fields Nevermore edits. Everything else in the profile JSON is kept.
 pub const PROFILE_FIELDS: &[&str] =
-    &["name", "display_name", "about", "picture", "banner", "website", "nip05", "lud16"];
+    &["name", "display_name", "about", "picture", "banner", "website", "nip05", "lud16", "shape"];
 
 /// Merge edited fields into the current profile JSON, keeping unknown fields.
 /// Empty values remove the field.

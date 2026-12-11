@@ -1,39 +1,91 @@
 import QtQuick
+import QtQuick.Effects
 import app.nevermore
 
 // A profile picture, or the name's initial. Pictures load only when allowed
 // (people you follow, or "load media from everyone"); loading tells the
 // picture's server your IP.
-Rectangle {
+//
+// Ditto avatar shapes: when a profile sets an emoji `shape`, the picture is
+// masked by that emoji's silhouette instead of the skin's circle/square.
+Item {
     id: avatar
     property string url: ""
     property string name: ""
+    property string shape: ""
     property bool allowed: false
     property int size: 40
     width: size
     height: size
-    radius: Skin.avatarRound ? size / 2 : Math.max(2, Skin.radius / 6)
-    color: Skin.surfaceRaised
-    clip: true
     Accessible.ignored: true
 
-    Text {
-        anchors.centerIn: parent
-        visible: img.status !== Image.Ready
-        text: (avatar.name || "?").charAt(0).toUpperCase()
-        color: Skin.textMuted
-        font.family: Skin.displayFont
-        font.pixelSize: avatar.size * 0.45
-    }
-    Image {
-        id: img
+    readonly property bool shaped: shape.length > 0
+    // Masks need a GPU renderer; the software renderer gets rounded tiles.
+    readonly property bool canMask: GraphicsInfo.api !== GraphicsInfo.Software
+
+    // What gets masked: picture over a plain tile with the initial.
+    Rectangle {
+        id: content
         anchors.fill: parent
-        source: avatar.allowed && avatar.url.length > 0 ? avatar.url : ""
-        sourceSize.width: avatar.size * 2
-        sourceSize.height: avatar.size * 2
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: true
-        smooth: true
+        visible: !avatar.canMask
+        layer.enabled: avatar.canMask
+        radius: avatar.canMask ? 0 : (Skin.avatarRound || avatar.shaped ? width / 2 : Math.max(2, Skin.radius / 6))
+        clip: !avatar.canMask
+        color: Skin.surfaceRaised
+        Text {
+            anchors.centerIn: parent
+            visible: img.status !== Image.Ready
+            text: (avatar.name || "?").charAt(0).toUpperCase()
+            color: Skin.textMuted
+            font.family: Skin.displayFont
+            font.pixelSize: avatar.size * 0.45
+        }
+        Image {
+            id: img
+            anchors.fill: parent
+            source: avatar.allowed && avatar.url.length > 0 ? avatar.url : ""
+            sourceSize.width: avatar.size * 2
+            sourceSize.height: avatar.size * 2
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+            smooth: true
+        }
+    }
+
+    // The mask: the skin's shape, or the emoji's alpha.
+    Item {
+        id: mask
+        anchors.fill: parent
+        visible: false
+        layer.enabled: avatar.canMask
+        layer.smooth: true
+        Rectangle {
+            anchors.fill: parent
+            visible: !avatar.shaped
+            radius: Skin.avatarRound ? width / 2 : Math.max(2, Skin.radius / 6)
+            color: "white"
+        }
+        Text {
+            anchors.fill: parent
+            visible: avatar.shaped
+            text: avatar.shape
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            fontSizeMode: Text.Fit
+            minimumPixelSize: 4
+            font.pixelSize: avatar.size * 1.1
+            renderType: Text.QtRendering
+        }
+    }
+
+    MultiEffect {
+        anchors.fill: parent
+        visible: avatar.canMask
+        source: content
+        maskEnabled: true
+        maskSource: mask
+        maskThresholdMin: 0.1
+        maskSpreadAtMin: 0.2
     }
 }

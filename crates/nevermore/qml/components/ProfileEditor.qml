@@ -34,7 +34,8 @@ Popup {
         { key: "banner", label: "Banner URL" },
         { key: "website", label: "Website" },
         { key: "nip05", label: "Nostr address (NIP-05)" },
-        { key: "lud16", label: "Lightning address (for zaps)" }
+        { key: "lud16", label: "Lightning address (for zaps)" },
+        { key: "shape", label: "Avatar shape (one emoji, e.g. 🔷; empty for a circle)" }
     ]
 
     contentItem: ColumnLayout {

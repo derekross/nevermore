@@ -117,6 +117,7 @@ FocusScope {
                 repostedBy: model.repostedBy
                 videos: model.videos
                 pow: model.pow
+                shape: model.shape
                 // On screen (with a little margin): videos and GIFs play only then.
                 onScreen: y + height > list.contentY - 50 && y < list.contentY + list.height + 50
                 html: model.html

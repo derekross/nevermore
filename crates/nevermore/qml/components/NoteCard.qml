@@ -20,6 +20,7 @@ Item {
     property string avatar: ""
     property string repostedBy: ""
     property var videos: []
+    property string shape: ""
     /// Proof of work (bits); a badge shows at or above Settings › Posting.
     property int pow: 0
     property bool onScreen: true
@@ -107,6 +108,7 @@ Item {
         y: 16 + card.headerHeight
         size: 40
         url: card.avatar
+        shape: card.shape
         name: card.author
         allowed: card.autoload || MediaPrefs.strangerMedia
         TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
