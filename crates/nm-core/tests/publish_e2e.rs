@@ -22,7 +22,7 @@ async fn publish_note_reply_reaction_repost() {
     let friends_note = EventBuilder::new(Kind::TextNote, "a note to reply to").finalize(&friend).unwrap();
     seeder.send_event(&friends_note).await.unwrap();
 
-    let link = common::start_signer(&me, &relay.url).await;
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
     let dir = std::env::temp_dir().join(format!("nm-publish-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let config =

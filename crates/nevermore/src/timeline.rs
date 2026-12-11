@@ -103,6 +103,10 @@ const ROLE_AUTHOR: i32 = 0x0102;
 const ROLE_CONTENT: i32 = 0x0103;
 const ROLE_AGE: i32 = 0x0104;
 const ROLE_ACTION: i32 = 0x0105;
+const ROLE_HTML: i32 = 0x0106;
+const ROLE_IMAGES: i32 = 0x0107;
+const ROLE_AUTOLOAD: i32 = 0x0108;
+const ROLE_PUBKEY: i32 = 0x0109;
 
 pub struct TimelineRust {
     loading: bool,
@@ -111,6 +115,10 @@ pub struct TimelineRust {
     rows: Vec<Row>,
     ids: HashSet<EventId>,
     names: HashMap<PublicKey, String>,
+    /// Media from these authors loads automatically (follows and yourself).
+    trusted: HashSet<PublicKey>,
+    /// Threads read oldest first.
+    ascending: bool,
 }
 
 impl Default for TimelineRust {
@@ -122,6 +130,8 @@ impl Default for TimelineRust {
             rows: Vec::new(),
             ids: HashSet::new(),
             names: HashMap::new(),
+            trusted: HashSet::new(),
+            ascending: false,
         }
     }
 }
@@ -142,9 +152,13 @@ impl qobject::Timeline {
             if self.ids.contains(&row.id) {
                 continue;
             }
-            let pos = self.rows.partition_point(|r| {
-                (r.created_at, std::cmp::Reverse(r.id)) > (row.created_at, std::cmp::Reverse(row.id))
-            });
+            // Newest first, except threads (oldest first).
+            let key = |r: &Row| (r.created_at, std::cmp::Reverse(r.id));
+            let pos = if self.ascending {
+                self.rows.partition_point(|r| key(r) < key(&row))
+            } else {
+                self.rows.partition_point(|r| key(r) > key(&row))
+            };
             unsafe {
                 self.as_mut().begin_insert_rows(&QModelIndex::default(), pos as i32, pos as i32);
                 let mut r = self.as_mut().rust_mut();
@@ -161,12 +175,16 @@ impl qobject::Timeline {
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| names.contains_key(&r.author))
+            .filter(|(_, r)| {
+                names.contains_key(&r.author)
+                    || r.content.as_ref().is_some_and(|c| c.mentions.iter().any(|m| names.contains_key(m)))
+            })
             .map(|(i, _)| i as i32)
             .collect();
         self.as_mut().rust_mut().names.extend(names);
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_AUTHOR);
+        roles.append(ROLE_HTML);
         for i in touched {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -181,7 +199,11 @@ impl qobject::Timeline {
             return self.set_status(false, "Unknown feed");
         };
         let Some(core) = app::core() else { return self.set_status(false, "Nevermore couldn't start") };
-        self.as_mut().rust_mut().started = true;
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.started = true;
+            r.ascending = kind.ascending();
+        }
         let qt = self.qt_thread();
 
         app::spawn(async move {
@@ -206,12 +228,25 @@ impl qobject::Timeline {
             // Paint from the store right away.
             let page = core.feed_page(&feed, None, 300).await;
             let rows: Vec<Row> = page.iter().map(row).collect();
-            let authors: Vec<PublicKey> = rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
+            let authors: Vec<PublicKey> = rows
+                .iter()
+                .flat_map(|r| {
+                    std::iter::once(r.author).chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
+                })
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let mut trusted: HashSet<PublicKey> = HashSet::new();
+            if let Some(me) = core.account().await {
+                trusted.extend(core.follows(&me).await);
+                trusted.insert(me);
+            }
             let names = names_for(&core.profiles(&authors).await);
             let all_authors = authors.clone();
             core.fetch_missing_profiles(authors);
             let empty = rows.is_empty();
             let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().trusted = trusted;
                 this.as_mut().names(names);
                 this.as_mut().merge(rows);
                 this.set_status(empty, if empty { "Looking on your relays…" } else { "" });
@@ -241,8 +276,14 @@ impl qobject::Timeline {
                 };
                 let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
                 let fresh: Vec<Row> = batch.iter().filter(|e| feed.matches(e)).map(row).collect();
-                let new_authors: Vec<PublicKey> =
-                    fresh.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
+                let new_authors: Vec<PublicKey> = fresh
+                    .iter()
+                    .flat_map(|r| {
+                        std::iter::once(r.author).chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
+                    })
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
                 // Names for new authors: from the store if we have their
                 // profile, otherwise fetched (and announced when they land).
                 let mut names = names_for(&profiles);
@@ -281,6 +322,23 @@ impl qobject::Timeline {
             ROLE_CONTENT => s(&r.text),
             ROLE_AGE => s(&age(r.created_at, Timestamp::now())),
             ROLE_ACTION => s(&r.action),
+            ROLE_HTML => match &r.content {
+                Some(c) => s(&crate::content::to_styled(
+                    &c.segs,
+                    |pk| self.names.get(pk).cloned(),
+                    self.trusted.contains(&r.author),
+                )),
+                None => s(&crate::content::escape(&r.text).replace('\n', "<br>")),
+            },
+            ROLE_IMAGES => {
+                let mut list = cxx_qt_lib::QStringList::default();
+                for url in r.content.iter().flat_map(|c| c.images.iter()) {
+                    list.append(QString::from(url.as_str()));
+                }
+                QVariant::from(&list)
+            }
+            ROLE_AUTOLOAD => QVariant::from(&self.trusted.contains(&r.author)),
+            ROLE_PUBKEY => s(&r.author.to_hex()),
             _ => QVariant::default(),
         }
     }
@@ -292,6 +350,10 @@ impl qobject::Timeline {
         roles.insert(ROLE_CONTENT, QByteArray::from("content"));
         roles.insert(ROLE_AGE, QByteArray::from("age"));
         roles.insert(ROLE_ACTION, QByteArray::from("action"));
+        roles.insert(ROLE_HTML, QByteArray::from("html"));
+        roles.insert(ROLE_IMAGES, QByteArray::from("images"));
+        roles.insert(ROLE_AUTOLOAD, QByteArray::from("autoload"));
+        roles.insert(ROLE_PUBKEY, QByteArray::from("pubkey"));
         roles
     }
 

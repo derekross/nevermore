@@ -12,6 +12,8 @@ pub struct Row {
     pub text: String,
     /// A short label for non-note kinds ("reacted", "zapped", "article").
     pub action: String,
+    /// Parsed content for notes and comments (rendered with live names).
+    pub content: Option<crate::content::Content>,
 }
 
 /// Short, readable fallback for someone without a profile name.
@@ -76,7 +78,9 @@ pub fn row(event: &Event) -> Row {
     } else {
         event.pubkey
     };
-    Row { id: event.id, author, created_at: event.created_at, text, action }
+    let content = matches!(event.kind, Kind::TextNote | Kind::Comment)
+        .then(|| crate::content::parse_with_emoji(&event.content, &crate::content::emoji_tags(event)));
+    Row { id: event.id, author, created_at: event.created_at, text, action, content }
 }
 
 /// "now", "4m", "3h", "2d", then a date.

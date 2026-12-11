@@ -2,8 +2,10 @@
 
 mod actions;
 mod app;
+mod content;
 mod omarchy;
 mod omarchy_theme;
+mod profile;
 mod qr;
 mod rows;
 mod session;

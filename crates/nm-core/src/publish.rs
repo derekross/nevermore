@@ -198,3 +198,59 @@ impl Core {
         Ok(())
     }
 }
+
+impl Core {
+    /// Follow or unfollow someone by editing the account's newest contact list.
+    ///
+    /// Safety: a contact list is replaced wholesale, so publishing one built
+    /// from an incomplete copy wipes follows. This only edits a list we
+    /// actually have, keeps every other tag and the content unchanged, and
+    /// changes exactly one entry.
+    pub async fn set_following(self: &Arc<Self>, who: &PublicKey, follow: bool) -> Result<Published, CoreError> {
+        use nm_store::nostr_database::NostrDatabase;
+        let account = self.account().await.ok_or(CoreError::SignedOut)?;
+        let filter = Filter::new().author(account).kind(Kind::ContactList).limit(1);
+        let current = self.store.query(filter).await.ok().and_then(|s| s.into_iter().next()).ok_or_else(|| {
+            CoreError::Publish(
+                "your follow list hasn't loaded yet, so changing it now could erase it. Try again in a moment.".into(),
+            )
+        })?;
+        let tags = edit_contact_tags(&current, who, follow);
+        let builder = EventBuilder::new(Kind::ContactList, current.content.clone()).tags(tags);
+        self.publish(builder, PowChoice::Off, MiningJob::new()).await
+    }
+}
+
+/// The contact list's tags with exactly one follow added or removed.
+pub(crate) fn edit_contact_tags(list: &Event, who: &PublicKey, follow: bool) -> Vec<Tag> {
+    let hex = who.to_hex();
+    let is_them = |t: &Tag| t.kind() == "p" && t.content() == Some(hex.as_str());
+    let mut tags: Vec<Tag> = list.tags.iter().filter(|t| !(is_them(t))).cloned().collect();
+    if follow {
+        tags.push(Tag::public_key(*who));
+    }
+    tags
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    #[test]
+    fn editing_follows_keeps_everything_else() {
+        let me = Keys::generate();
+        let (a, b, c) = (Keys::generate().public_key(), Keys::generate().public_key(), Keys::generate().public_key());
+        let list = EventBuilder::new(Kind::ContactList, "{\"wss://relay.example\":{}}")
+            .tags([Tag::public_key(a), Tag::public_key(b), Tag::parse(["t", "nostr"]).unwrap()])
+            .finalize(&me)
+            .unwrap();
+        let added = edit_contact_tags(&list, &c, true);
+        assert_eq!(added.len(), 4);
+        let removed = edit_contact_tags(&list, &a, false);
+        assert_eq!(removed.len(), 2);
+        assert!(removed.iter().any(|t| t.kind() == "t"), "non-follow tags survive");
+        assert!(!removed.iter().any(|t| t.content() == Some(a.to_hex().as_str())));
+        // Following someone already followed doesn't duplicate them.
+        assert_eq!(edit_contact_tags(&list, &a, true).iter().filter(|t| t.kind() == "p").count(), 2);
+    }
+}

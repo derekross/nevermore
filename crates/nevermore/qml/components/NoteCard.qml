@@ -10,12 +10,21 @@ Item {
     property string age: ""
     property string action: ""
     property string eventId: ""
+    property string pubkey: ""
+    property string html: ""
+    property var images: []
+    property bool autoload: false
     signal replyRequested()
+    signal linkActivated(string link)
     property bool current: false
 
     implicitHeight: body.implicitHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
     readonly property bool showActions: card.current || hover.hovered || card.activeFocus
     HoverHandler { id: hover }
+    TapHandler {
+        // Opens the thread; taps on links and buttons are handled by them first.
+        onTapped: if (card.eventId.length > 0) card.linkActivated("thread:" + card.eventId)
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -41,6 +50,9 @@ Item {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: card.author + (card.action.length > 0 ? " " + card.action : "") + "  ·  " + card.age
+            // Author opens their profile.
+            TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
+            HoverHandler { cursorShape: card.pubkey.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
             color: Skin.textMuted
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 1
@@ -48,15 +60,24 @@ Item {
         }
         Text {
             Layout.fillWidth: true
-            visible: card.content.length > 0
-            // Untrusted content: always plain text, never rich text or HTML.
-            textFormat: Text.PlainText
-            text: card.content
+            visible: text.length > 0
+            // Built in Rust from escaped content: only <br> and links we made.
+            textFormat: Text.StyledText
+            text: card.html.length > 0 ? card.html : card.content
+            linkColor: Skin.link
             color: Skin.text
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize
             wrapMode: Text.Wrap
             lineHeight: 1.15
+            onLinkActivated: (link) => card.linkActivated(link)
+            HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        }
+        MediaStrip {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            images: card.images
+            autoload: card.autoload
         }
 
     }

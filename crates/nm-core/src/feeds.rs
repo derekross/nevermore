@@ -1,6 +1,7 @@
-//! The first built-in feeds. M3 replaces these with the general FeedSpec
-//! engine; the shape (store query first, then a live relay subscription,
-//! then match new events against the filter) stays the same.
+//! Built-in feeds: the starter columns, plus profiles, threads and hashtags
+//! opened from links. M3 generalizes these into the FeedSpec engine; the shape
+//! (store query first, then a live relay subscription, then match new events
+//! against the filters) stays the same.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use nostr_sdk::prelude::*;
 
 use crate::{Core, CoreError};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeedKind {
     /// Notes and reposts from people the account follows.
     Following,
@@ -19,24 +20,57 @@ pub enum FeedKind {
     Notifications,
     /// Long-form articles from people the account follows.
     Articles,
+    /// One person's notes, reposts and articles.
+    Profile(PublicKey),
+    /// A note with its ancestors and replies.
+    Thread(EventId),
+    /// Notes with a hashtag.
+    Hashtag(String),
 }
 
 impl FeedKind {
+    /// Built-in column names, plus `profile:<hex>`, `thread:<hex>`, `hashtag:<tag>`.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "following" => Some(Self::Following),
             "notifications" => Some(Self::Notifications),
             "articles" => Some(Self::Articles),
-            _ => None,
+            _ => {
+                let (kind, arg) = s.split_once(':')?;
+                match kind {
+                    "profile" => PublicKey::from_hex(arg).ok().map(Self::Profile),
+                    "thread" => EventId::from_hex(arg).ok().map(Self::Thread),
+                    "hashtag" if !arg.is_empty() => Some(Self::Hashtag(arg.to_lowercase())),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Threads read oldest first; everything else newest first.
+    pub fn ascending(&self) -> bool {
+        matches!(self, Self::Thread(_))
+    }
+
+    /// How far back a fresh subscription asks relays for.
+    fn backfill(&self) -> Option<Duration> {
+        const DAY: u64 = 24 * 60 * 60;
+        match self {
+            FeedKind::Following => Some(Duration::from_secs(2 * DAY)),
+            FeedKind::Notifications | FeedKind::Hashtag(_) => Some(Duration::from_secs(7 * DAY)),
+            FeedKind::Articles => Some(Duration::from_secs(30 * DAY)),
+            // A profile or thread wants everything relays have (limit applies).
+            FeedKind::Profile(_) | FeedKind::Thread(_) => None,
         }
     }
 }
 
-/// An open feed: its filter (to match new events) and its relay subscription.
+/// An open feed: its filters (an event matching any belongs) and its relay
+/// subscription.
 #[derive(Debug, Clone)]
 pub struct Feed {
     pub kind: FeedKind,
-    pub filter: Filter,
+    pub filters: Vec<Filter>,
     /// Set once the relay subscription is running (it starts in the background,
     /// because outbox routing first looks up every author's relay list).
     subscription: Arc<std::sync::Mutex<Option<SubscriptionId>>>,
@@ -44,21 +78,60 @@ pub struct Feed {
 
 impl Feed {
     pub fn matches(&self, event: &Event) -> bool {
-        self.filter.match_event(event, MatchEventOptions::default())
+        self.filters.iter().any(|f| f.match_event(event, MatchEventOptions::default()))
     }
 }
 
-impl FeedKind {
-    /// How far back a fresh subscription asks relays for. Articles are rare,
-    /// notes are plentiful.
-    fn backfill(self) -> Duration {
-        const DAY: u64 = 24 * 60 * 60;
-        Duration::from_secs(match self {
-            FeedKind::Following => 2 * DAY,
-            FeedKind::Notifications => 7 * DAY,
-            FeedKind::Articles => 30 * DAY,
-        })
+/// A NIP-19/21 link resolved to something Nevermore can open.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LinkTarget {
+    Profile {
+        pubkey: PublicKey,
+        relays: Vec<RelayUrl>,
+    },
+    Event {
+        id: EventId,
+        author: Option<PublicKey>,
+        relays: Vec<RelayUrl>,
+    },
+    Address(Coordinate),
+    /// Someone shared a secret key. Never used; the UI warns instead.
+    SecretKey,
+}
+
+/// Resolve `nostr:…` or a bare `npub…`/`note…`/`nevent…`/`nprofile…`/`naddr…`.
+pub fn resolve_link(link: &str) -> Option<LinkTarget> {
+    let bare = link.trim().trim_start_matches("nostr:");
+    if bare.starts_with("nsec") || bare.starts_with("ncryptsec") {
+        return Some(LinkTarget::SecretKey);
     }
+    match Nip19::from_bech32(bare).ok()? {
+        Nip19::Pubkey(pubkey) => Some(LinkTarget::Profile { pubkey, relays: vec![] }),
+        Nip19::Profile(p) => Some(LinkTarget::Profile { pubkey: p.public_key, relays: p.relays }),
+        Nip19::EventId(id) => Some(LinkTarget::Event { id, author: None, relays: vec![] }),
+        Nip19::Event(e) => Some(LinkTarget::Event { id: e.event_id, author: e.author, relays: e.relays }),
+        Nip19::Coordinate(c) => Some(LinkTarget::Address(c.coordinate)),
+        _ => Some(LinkTarget::SecretKey),
+    }
+}
+
+/// The parent and root event ids a reply points to (NIP-10 or NIP-22).
+pub fn reply_parents(event: &Event) -> Vec<EventId> {
+    let mut out = Vec::new();
+    for tag in event.tags.iter() {
+        let s = tag.as_slice();
+        let is_parent = matches!(
+            (s.first().map(String::as_str), event.kind),
+            (Some("e"), Kind::TextNote) | (Some("e"), Kind::Comment) | (Some("E"), Kind::Comment)
+        );
+        if is_parent
+            && let Some(id) = s.get(1).and_then(|h| EventId::from_hex(h).ok())
+            && !out.contains(&id)
+        {
+            out.push(id);
+        }
+    }
+    out
 }
 
 impl Core {
@@ -83,11 +156,42 @@ impl Core {
         }
     }
 
-    /// Open a feed: build its filter and start the relay subscription.
+    /// Fetch specific events by id (store first, then relays incl. hints).
+    pub async fn fetch_by_ids(self: &Arc<Self>, ids: &[EventId], hints: &[RelayUrl]) -> Vec<Event> {
+        let mut found: Vec<Event> = Vec::new();
+        let mut missing: Vec<EventId> = Vec::new();
+        for id in ids {
+            match self.event(id).await {
+                Some(e) => found.push(e),
+                None => missing.push(*id),
+            }
+        }
+        if missing.is_empty() {
+            return found;
+        }
+        for hint in hints {
+            let _ = self.client.add_relay(hint.clone()).await;
+            let _ = self.client.try_connect_relay(hint.clone(), Duration::from_secs(3)).await;
+        }
+        let filter = Filter::new().ids(missing.iter().copied());
+        let mut targets: Vec<RelayUrl> = self.bootstrap_relays.clone();
+        targets.extend(hints.iter().cloned());
+        targets.extend(self.client.relays().await.into_keys());
+        targets.sort();
+        targets.dedup();
+        let target = ReqTarget::manual(targets.into_iter().map(|r| (r, vec![filter.clone()])));
+        if let Ok(events) = self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+            let events: Vec<Event> = events.into_iter().collect();
+            found.extend(events.iter().cloned());
+            self.announce(events);
+        }
+        found
+    }
+
+    /// Open a feed: build its filters and start the relay subscription.
     pub async fn open_feed(self: &Arc<Self>, kind: FeedKind) -> Result<Feed, CoreError> {
         let account = self.account().await.ok_or(CoreError::SignedOut)?;
-        let since = Timestamp::now() - kind.backfill();
-        let filter = match kind {
+        let filters: Vec<Filter> = match &kind {
             FeedKind::Following | FeedKind::Articles => {
                 let mut authors = self.wait_for_follows(&account, Duration::from_secs(8)).await;
                 authors.push(account);
@@ -96,23 +200,77 @@ impl Core {
                 } else {
                     vec![Kind::LongFormTextNote]
                 };
-                Filter::new().authors(authors).kinds(kinds)
+                vec![Filter::new().authors(authors).kinds(kinds)]
             }
-            FeedKind::Notifications => Filter::new().pubkey(account).kinds([
+            FeedKind::Notifications => vec![Filter::new().pubkey(account).kinds([
                 Kind::TextNote,
                 Kind::Comment,
                 Kind::Reaction,
                 Kind::Repost,
                 Kind::GenericRepost,
                 Kind::ZapReceipt,
-            ]),
+            ])],
+            FeedKind::Profile(pk) => {
+                // Their profile and relay list, so names and outbox work.
+                let lists = Filter::new().author(*pk).kinds([Kind::Metadata, Kind::RelayList]);
+                let core = self.clone();
+                tokio::spawn(async move {
+                    if let Ok(events) = core.client.fetch_events(lists).timeout(Duration::from_secs(8)).await {
+                        core.announce(events.into_iter().collect());
+                    }
+                });
+                vec![Filter::new().author(*pk).kinds([
+                    Kind::TextNote,
+                    Kind::Repost,
+                    Kind::GenericRepost,
+                    Kind::LongFormTextNote,
+                ])]
+            }
+            FeedKind::Thread(id) => {
+                // The note itself, its ancestors, and replies to any of them.
+                let mut chain: Vec<EventId> = vec![*id];
+                let mut cursor = self.fetch_by_ids(&[*id], &[]).await.into_iter().next();
+                while let Some(event) = cursor.take() {
+                    let parents = reply_parents(&event);
+                    let new: Vec<EventId> = parents.into_iter().filter(|p| !chain.contains(p)).collect();
+                    if new.is_empty() || chain.len() >= 12 {
+                        break;
+                    }
+                    chain.extend(new.iter().copied());
+                    // Follow the reply chain upwards (the last e tag is the direct parent).
+                    cursor = self.fetch_by_ids(&new[new.len() - 1..], &[]).await.into_iter().next();
+                }
+                self.fetch_by_ids(&chain, &[]).await;
+                vec![
+                    Filter::new().ids(chain.iter().copied()),
+                    Filter::new().events(chain.iter().copied()).kinds([Kind::TextNote, Kind::Comment]),
+                    Filter::new()
+                        .custom_tags(
+                            SingleLetterTag::from_char('E').expect("E is a valid tag"),
+                            chain.iter().map(|i| i.to_hex()),
+                        )
+                        .kind(Kind::Comment),
+                ]
+            }
+            FeedKind::Hashtag(tag) => vec![Filter::new().hashtag(tag).kinds([Kind::TextNote, Kind::Comment])],
         };
-        let feed = Feed { kind, filter: filter.clone(), subscription: Default::default() };
-        let live = filter.since(since).limit(500);
+
+        let feed = Feed { kind: kind.clone(), filters: filters.clone(), subscription: Default::default() };
+        let since = kind.backfill().map(|d| Timestamp::now() - d);
+        let live: Vec<Filter> = filters
+            .into_iter()
+            .map(|f| {
+                let f = f.limit(500);
+                match since {
+                    Some(t) => f.since(t),
+                    None => f,
+                }
+            })
+            .collect();
         let (core, slot) = (self.clone(), feed.subscription.clone());
         tokio::spawn(async move {
             let started = std::time::Instant::now();
-            match core.client.subscribe(live).await {
+            match core.client.subscribe(ReqTarget::auto(live)).await {
                 Ok(output) => {
                     tracing::debug!("{kind:?} subscribed in {:?}", started.elapsed());
                     *slot.lock().unwrap() = Some(output.id().clone());
@@ -132,21 +290,21 @@ impl Core {
 
     /// A page of a feed from the local store, newest first.
     pub async fn feed_page(&self, feed: &Feed, until: Option<Timestamp>, limit: usize) -> Vec<Event> {
-        let mut filter = feed.filter.clone().limit(limit);
-        if let Some(until) = until {
-            filter = filter.until(until);
-        }
-        match self.store.query(filter).await {
-            Ok(events) => {
-                let mut v: Vec<Event> = events.into_iter().collect();
-                v.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
-                v
+        let mut seen = HashSet::new();
+        let mut out: Vec<Event> = Vec::new();
+        for f in &feed.filters {
+            let mut filter = f.clone().limit(limit);
+            if let Some(until) = until {
+                filter = filter.until(until);
             }
-            Err(e) => {
-                tracing::warn!("store query failed: {e}");
-                Vec::new()
+            match self.store.query(filter).await {
+                Ok(events) => out.extend(events.into_iter().filter(|e| seen.insert(e.id))),
+                Err(e) => tracing::warn!("store query failed: {e}"),
             }
         }
+        out.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+        out.truncate(limit);
+        out
     }
 
     /// Newest profile (kind 0) for each pubkey that's in the store.
@@ -187,6 +345,43 @@ pub fn display_name(profile: &Event) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_links_and_refuses_secret_keys() {
+        let keys = Keys::generate();
+        let npub = keys.public_key().to_bech32().unwrap();
+        assert_eq!(
+            resolve_link(&format!("nostr:{npub}")),
+            Some(LinkTarget::Profile { pubkey: keys.public_key(), relays: vec![] })
+        );
+        let nsec = keys.secret_key().to_bech32().unwrap();
+        assert_eq!(resolve_link(&format!("nostr:{nsec}")), Some(LinkTarget::SecretKey));
+        let note = EventId::from_byte_array([0; 32]).to_bech32().unwrap();
+        assert!(matches!(resolve_link(&note), Some(LinkTarget::Event { .. })));
+        assert_eq!(resolve_link("nostr:garbage"), None);
+    }
+
+    #[test]
+    fn finds_reply_parents_for_notes_and_comments() {
+        let k = Keys::generate();
+        let root = EventBuilder::new(Kind::TextNote, "root").finalize(&k).unwrap();
+        let reply = TextNoteReplyBuilder::new("re", &root).into_event_builder().finalize(&k).unwrap();
+        assert_eq!(reply_parents(&reply), vec![root.id]);
+        let comment = CommentBuilder::new("c", CommentTarget::event(root.id, root.kind, Some(root.pubkey), None))
+            .into_event_builder()
+            .finalize(&k)
+            .unwrap();
+        assert!(reply_parents(&comment).contains(&root.id));
+    }
+
+    #[test]
+    fn parses_feed_names() {
+        let pk = Keys::generate().public_key();
+        assert_eq!(FeedKind::parse(&format!("profile:{}", pk.to_hex())), Some(FeedKind::Profile(pk)));
+        assert_eq!(FeedKind::parse("hashtag:Nostr"), Some(FeedKind::Hashtag("nostr".into())));
+        assert!(FeedKind::parse("thread:nothex").is_none());
+        assert!(FeedKind::Thread(EventId::from_byte_array([0; 32])).ascending());
+    }
 
     #[test]
     fn display_name_prefers_display_name_and_trims() {

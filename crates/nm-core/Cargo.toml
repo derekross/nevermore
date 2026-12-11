@@ -19,6 +19,5 @@ dirs.workspace = true
 tracing = "0.1"
 
 [dev-dependencies]
-nostr-connect = "=0.45.4"
 tokio = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

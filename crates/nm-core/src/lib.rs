@@ -23,7 +23,7 @@ use tokio::sync::{RwLock, broadcast};
 
 pub use accounts::Accounts;
 pub use client_tag::{CLIENT_NAME, add_client_tag};
-pub use feeds::{FeedKind, display_name};
+pub use feeds::{Feed, FeedKind, LinkTarget, display_name, reply_parents, resolve_link};
 pub use nostr_sdk;
 pub use prefs::Prefs;
 pub use publish::{PowChoice, Published};

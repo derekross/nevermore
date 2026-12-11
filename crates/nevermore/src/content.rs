@@ -1,0 +1,292 @@
+//! Note content → segments → safe styled text for QML.
+//!
+//! Content from the network is untrusted. Everything is HTML-escaped; the only
+//! markup produced is `<br>` and `<a href="…">` with hrefs we construct
+//! ourselves: `nostr:` (opened in-app), `hashtag:` (in-app), or the original
+//! `http(s)` URL with its real host shown as the link text.
+
+use nm_core::nostr_sdk::prelude::*;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Seg {
+    Text(String),
+    Break,
+    Mention(PublicKey),
+    /// A reference to an event or address, kept as its bech32 for linking.
+    Reference(String),
+    Link(Url),
+    Hashtag(String),
+    /// NIP-30 custom emoji. The image only loads for trusted authors.
+    Emoji {
+        code: String,
+        url: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Content {
+    pub segs: Vec<Seg>,
+    /// Image URLs pulled out of the text, shown below it.
+    pub images: Vec<String>,
+    /// Pubkeys mentioned, so their names can be looked up.
+    pub mentions: Vec<PublicKey>,
+}
+
+const IMAGE_EXT: &[&str] = &[".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"];
+
+fn is_image(url: &Url) -> bool {
+    let path = url.path().to_ascii_lowercase();
+    IMAGE_EXT.iter().any(|ext| path.ends_with(ext))
+}
+
+/// NIP-30 emoji declared in an event's tags: shortcode → https image URL.
+pub fn emoji_tags(event: &Event) -> std::collections::HashMap<String, String> {
+    event
+        .tags
+        .iter()
+        .filter_map(|t| {
+            let s = t.as_slice();
+            (s.first().map(String::as_str) == Some("emoji")).then_some(())?;
+            let code = s.get(1)?;
+            let url = s.get(2)?;
+            let valid = !code.is_empty()
+                && code.len() <= 64
+                && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                && url.starts_with("https://");
+            valid.then(|| (code.clone(), url.clone()))
+        })
+        .collect()
+}
+
+/// Split text on `:code:` for known emoji.
+fn split_emoji(text: &str, emoji: &std::collections::HashMap<String, String>, segs: &mut Vec<Seg>) {
+    if emoji.is_empty() || !text.contains(':') {
+        return push_text(segs, text);
+    }
+    let mut rest = text;
+    while let Some(start) = rest.find(':') {
+        let after = &rest[start + 1..];
+        match after.find(':') {
+            Some(end) if emoji.contains_key(&after[..end]) => {
+                push_text(segs, &rest[..start]);
+                let code = after[..end].to_string();
+                let url = emoji[&code].clone();
+                segs.push(Seg::Emoji { code, url });
+                rest = &after[end + 1..];
+            }
+            _ => {
+                push_text(segs, &rest[..start + 1]);
+                rest = after;
+            }
+        }
+    }
+    push_text(segs, rest);
+}
+
+/// Parse note text (without custom emoji).
+#[cfg(test)]
+pub fn parse(text: &str) -> Content {
+    parse_with_emoji(text, &Default::default())
+}
+
+/// Parse note text, turning `:code:` into custom emoji declared in the event.
+pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, String>) -> Content {
+    let mut c = Content::default();
+    for token in NostrParser::new().parse(text) {
+        match token {
+            Token::Text(t) => split_emoji(t, emoji, &mut c.segs),
+            Token::Whitespace => push_text(&mut c.segs, " "),
+            Token::LineBreak => c.segs.push(Seg::Break),
+            Token::Hashtag(h) => c.segs.push(Seg::Hashtag(h.to_string())),
+            Token::Url(url) => {
+                if matches!(url.scheme(), "http" | "https") {
+                    if is_image(&url) && c.images.len() < 8 {
+                        c.images.push(url.to_string());
+                    } else {
+                        c.segs.push(Seg::Link(url));
+                    }
+                } else {
+                    push_text(&mut c.segs, url.as_str());
+                }
+            }
+            Token::Nostr(n) => match n {
+                Nip21::Pubkey(pk) => {
+                    c.mentions.push(pk);
+                    c.segs.push(Seg::Mention(pk));
+                }
+                Nip21::Profile(p) => {
+                    c.mentions.push(p.public_key);
+                    c.segs.push(Seg::Mention(p.public_key));
+                }
+                other => {
+                    let bech = Nip19::from(other).to_bech32().unwrap_or_default();
+                    c.segs.push(Seg::Reference(bech));
+                }
+            },
+        }
+    }
+    // Drop trailing breaks left behind by image-only lines.
+    while matches!(c.segs.last(), Some(Seg::Break) | Some(Seg::Text(_))) {
+        match c.segs.last() {
+            Some(Seg::Break) => {
+                c.segs.pop();
+            }
+            Some(Seg::Text(t)) if t.trim().is_empty() => {
+                c.segs.pop();
+            }
+            _ => break,
+        }
+    }
+    c
+}
+
+fn push_text(segs: &mut Vec<Seg>, t: &str) {
+    if let Some(Seg::Text(prev)) = segs.last_mut() {
+        prev.push_str(t);
+    } else {
+        segs.push(Seg::Text(t.to_string()));
+    }
+}
+
+pub fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Link text for a URL: its real host and a short path.
+fn link_label(url: &Url) -> String {
+    let host = url.host_str().unwrap_or("link").trim_start_matches("www.");
+    let path = url.path().trim_end_matches('/');
+    let mut label = format!("{host}{path}");
+    if label.chars().count() > 42 {
+        label = label.chars().take(41).collect::<String>() + "…";
+    }
+    label
+}
+
+/// Styled text (Qt `Text.StyledText`) for the segments. `name` looks up a
+/// display name for a mention.
+/// `show_images`: load custom emoji images (only for trusted authors).
+pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show_images: bool) -> String {
+    let mut out = String::new();
+    for seg in segs {
+        match seg {
+            Seg::Text(t) => out.push_str(&escape(t)),
+            Seg::Break => out.push_str("<br>"),
+            Seg::Mention(pk) => {
+                let npub = pk.to_bech32().unwrap_or_default();
+                let label = name(pk).unwrap_or_else(|| crate::rows::short_npub(pk));
+                out.push_str(&format!("<a href=\"nostr:{npub}\">@{}</a>", escape(&label)));
+            }
+            Seg::Reference(bech) => {
+                let short = if bech.len() > 14 { format!("{}…", &bech[..12]) } else { bech.clone() };
+                out.push_str(&format!("<a href=\"nostr:{}\">{}</a>", escape(bech), escape(&short)));
+            }
+            Seg::Link(url) => {
+                out.push_str(&format!("<a href=\"{}\">{}</a>", escape(url.as_str()), escape(&link_label(url))));
+            }
+            Seg::Hashtag(h) => {
+                out.push_str(&format!("<a href=\"hashtag:{}\">#{}</a>", escape(h), escape(h)));
+            }
+            Seg::Emoji { code, url } if show_images => out.push_str(&format!(
+                "<img src=\"{}\" width=\"20\" height=\"20\" alt=\":{}:\">",
+                escape(url),
+                escape(code)
+            )),
+            Seg::Emoji { code, .. } => out.push_str(&escape(&format!(":{code}:"))),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_untrusted_markup() {
+        let c = parse("<b>bold</b> & <script>alert(1)</script>");
+        let html = to_styled(&c.segs, |_| None, false);
+        assert!(!html.contains("<b>") && !html.contains("<script"));
+        assert!(html.contains("&lt;b&gt;bold&lt;/b&gt; &amp;"));
+    }
+
+    #[test]
+    fn pulls_images_out_and_links_the_rest() {
+        let c = parse(
+            "look https://example.com/cat.JPG and https://www.example.org/article/very/long/path/name/that/goes/on",
+        );
+        assert_eq!(c.images, vec!["https://example.com/cat.JPG"]);
+        let html = to_styled(&c.segs, |_| None, false);
+        assert!(html.contains("href=\"https://www.example.org/article/"));
+        assert!(html.contains(">example.org/article/"), "shows the real host: {html}");
+        assert!(!html.contains("cat.JPG"));
+    }
+
+    #[test]
+    fn mentions_use_names_when_known() {
+        let pk = Keys::generate().public_key();
+        let npub = pk.to_bech32().unwrap();
+        let c = parse(&format!("hi nostr:{npub}!"));
+        assert_eq!(c.mentions, vec![pk]);
+        let named = to_styled(&c.segs, |_| Some("Mara".into()), false);
+        assert!(named.contains(&format!("href=\"nostr:{npub}\">@Mara</a>")));
+        let unnamed = to_styled(&c.segs, |_| None, false);
+        assert!(unnamed.contains("@npub1"));
+    }
+
+    #[test]
+    fn hashtags_and_line_breaks() {
+        let c = parse("line one\n#nostr rocks");
+        let html = to_styled(&c.segs, |_| None, false);
+        assert!(html.contains("line one<br>"));
+        assert!(html.contains("<a href=\"hashtag:nostr\">#nostr</a>"));
+    }
+
+    #[test]
+    fn custom_emoji_only_load_for_trusted_authors() {
+        let mut emoji = std::collections::HashMap::new();
+        emoji.insert("raven".to_string(), "https://cdn.example/raven.png".to_string());
+        let c = parse_with_emoji("hello :raven: and :unknown: ok", &emoji);
+        assert!(c.segs.iter().any(|s| matches!(s, Seg::Emoji { code, .. } if code == "raven")));
+        let trusted = to_styled(&c.segs, |_| None, true);
+        assert!(trusted.contains("<img src=\"https://cdn.example/raven.png\""));
+        assert!(trusted.contains(":unknown:"));
+        let stranger = to_styled(&c.segs, |_| None, false);
+        assert!(!stranger.contains("<img") && stranger.contains(":raven:"));
+    }
+
+    #[test]
+    fn emoji_tags_must_be_https_and_simple() {
+        let k = Keys::generate();
+        let e = EventBuilder::new(Kind::TextNote, "x")
+            .tags([
+                Tag::parse(["emoji", "ok", "https://a.example/ok.png"]).unwrap(),
+                Tag::parse(["emoji", "bad", "javascript:alert(1)"]).unwrap(),
+                Tag::parse(["emoji", "no spaces", "https://a.example/x.png"]).unwrap(),
+            ])
+            .finalize(&k)
+            .unwrap();
+        let tags = emoji_tags(&e);
+        assert_eq!(tags.len(), 1);
+        assert!(tags.contains_key("ok"));
+    }
+
+    #[test]
+    fn non_web_urls_stay_text() {
+        let c = parse("javascript:alert(1) ftp://x.example/y");
+        let html = to_styled(&c.segs, |_| None, false);
+        assert!(!html.contains("href=\"javascript"));
+        assert!(!html.contains("href=\"ftp"));
+    }
+}

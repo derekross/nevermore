@@ -47,6 +47,9 @@ pub mod qobject {
         /// Stop mining the current post.
         #[qinvokable]
         fn cancel(self: Pin<&mut Actions>);
+        /// Show a notice (used by the UI for warnings).
+        #[qinvokable]
+        fn notify(self: Pin<&mut Actions>, text: &QString);
         #[qinvokable]
         #[cxx_name = "clearNotice"]
         fn clear_notice(self: Pin<&mut Actions>);
@@ -207,6 +210,11 @@ impl qobject::Actions {
         if let Some(job) = &self.job {
             job.cancel();
         }
+    }
+
+    pub fn notify(mut self: Pin<&mut Self>, text: &QString) {
+        self.as_mut().rust_mut().notice = text.clone();
+        self.changed();
     }
 
     pub fn clear_notice(mut self: Pin<&mut Self>) {

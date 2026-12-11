@@ -10,8 +10,13 @@ FocusScope {
     property bool active: false
     property alias model: list.model
     property alias currentIndex: list.currentIndex
+    // Optional content between the title and the list (e.g. a profile header).
+    property Component banner: null
+    // Optional buttons in the title bar (e.g. back / close).
+    property Component titleActions: null
 
     signal replyRequested(var note)
+    signal linkActivated(string link)
     // The selected note, for keyboard actions: { id, author, content } or null.
     function currentNote() {
         const item = list.currentItem
@@ -48,7 +53,7 @@ FocusScope {
             rightPadding: 20
             spacing: 2
             Text {
-                width: parent.width - 40
+                width: parent.width - 40 - (titleActionsLoader.item ? titleActionsLoader.item.width : 0)
                 text: Skin.chrome === "workspaceBar" ? column.title.toLowerCase() : column.title
                 color: Skin.text
                 font.family: Skin.displayFont
@@ -68,8 +73,19 @@ FocusScope {
                 elide: Text.ElideRight
             }
         }
-        Rectangle {
+        Loader {
+            id: titleActionsLoader
+            anchors { right: parent.right; top: parent.top; rightMargin: 8; topMargin: 8 }
+            sourceComponent: column.titleActions
+        }
+        Loader {
+            id: bannerLoader
             anchors { left: parent.left; right: parent.right; top: header.bottom }
+            sourceComponent: column.banner
+            height: item ? item.implicitHeight : 0
+        }
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom }
             height: 1
             color: Skin.line
             visible: Skin.chrome !== "floatingRail"
@@ -77,7 +93,7 @@ FocusScope {
 
         ListView {
             id: list
-            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom
+            anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom; bottom: parent.bottom
                       topMargin: 1; leftMargin: frame.border.width; rightMargin: frame.border.width; bottomMargin: frame.border.width }
             clip: true
             reuseItems: true
@@ -93,6 +109,11 @@ FocusScope {
                 age: model.age
                 action: model.action
                 eventId: model.eventId
+                pubkey: model.pubkey
+                html: model.html
+                images: model.images
+                autoload: model.autoload
+                onLinkActivated: (link) => column.linkActivated(link)
                 onReplyRequested: column.replyRequested({ id: eventId, author: author, content: content })
                 width: ListView.view.width
                 current: column.active && ListView.isCurrentItem

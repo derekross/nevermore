@@ -25,6 +25,7 @@ Window {
             if (Session.state === "signedIn") root.lastNpub = Session.npub
             if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
+            if (Session.state === "signedIn" && /^(profile|thread):/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
     readonly property var columns: [
@@ -105,7 +106,16 @@ Window {
                     active: index === root.activeColumn
                     model: Timeline { Component.onCompleted: open(col.modelData.set) }
                     onReplyRequested: (note) => composer.replyToNote(note)
+                    onLinkActivated: (link) => root.openLink(link)
                 }
+            }
+
+            DetailColumn {
+                id: detail
+                Layout.fillHeight: true
+                Layout.preferredWidth: implicitWidth
+                onReplyRequested: (note) => composer.replyToNote(note)
+                onLinkActivated: (link) => root.openLink(link)
             }
         }
 
@@ -124,6 +134,13 @@ Window {
                 font.pixelSize: 11
             }
         }
+    }
+
+    // Links from note content. nostr: and hashtag: stay in the app.
+    function openLink(link) {
+        if (link.startsWith("nostr:") || link.startsWith("hashtag:")
+            || link.startsWith("profile:") || link.startsWith("thread:")) detail.open(link)
+        else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
 
     CommandPalette { id: palette }

@@ -1,13 +1,10 @@
-//! Shared helpers for the end-to-end tests: a local `nak serve` relay and a
-//! NIP-46 stand-in signer (rust-nostr's) holding a throwaway key.
+//! Shared helpers for the end-to-end tests: a local `nak serve` relay and
+//! `nak bunker` as the remote signer, with throwaway keys.
 #![allow(dead_code)]
 
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use nostr_connect::prelude::{
-    NostrConnectKeys, NostrConnectRemoteSigner, NostrConnectRequest, NostrConnectSignerActions,
-};
 use nostr_sdk::prelude::*;
 
 pub struct Relay {
@@ -46,26 +43,46 @@ pub fn start_relay() -> Relay {
     panic!("nak relay didn't start on port {port}");
 }
 
-struct ApproveAll;
-impl NostrConnectSignerActions for ApproveAll {
-    fn approve(&self, _pk: &PublicKey, _req: &NostrConnectRequest) -> bool {
-        true
+/// Running `nak bunker` processes, reaped when the test ends.
+pub struct Bunker(Child);
+impl Drop for Bunker {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
-/// Start a stand-in signer for `user` on `relay`; returns its bunker link.
-pub async fn start_signer(user: &Keys, relay: &str) -> String {
-    let remote =
-        NostrConnectRemoteSigner::new(NostrConnectKeys::new(Keys::generate(), user.clone()), [relay], None, None)
-            .unwrap();
-    let link = remote.bunker_uri().to_string();
-    tokio::spawn(async move {
-        if let Err(e) = remote.serve(ApproveAll).await {
-            eprintln!("remote signer stopped: {e}");
-        }
-    });
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    link
+/// Start `nak bunker` (an independent NIP-46 signer, standing in for Opal) for
+/// `user` on `relay`; returns the process and its bunker link. The throwaway
+/// key goes to nak through its environment, never argv.
+#[allow(clippy::zombie_processes)] // reaped in Bunker::drop
+pub fn start_signer(user: &Keys, relay: &str) -> (Bunker, String) {
+    use std::io::{BufRead, BufReader, Read};
+    let mut child = Command::new("nak")
+        .args(["bunker", relay])
+        .env("NOSTR_SECRET_KEY", user.secret_key().to_secret_hex())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("nak must be installed for this test");
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let streams: Vec<Box<dyn Read + Send>> = vec![
+        Box::new(child.stdout.take().expect("piped stdout")),
+        Box::new(child.stderr.take().expect("piped stderr")),
+    ];
+    for stream in streams {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                if let Some(i) = line.find("bunker://") {
+                    let _ = tx.send(line[i..].split_whitespace().next().unwrap_or("").to_string());
+                }
+            }
+        });
+    }
+    let link = rx.recv_timeout(Duration::from_secs(10)).expect("nak bunker printed a bunker:// link");
+    (Bunker(child), link)
 }
 
 /// A plain client on `relay`, for seeding and checking events.
@@ -76,13 +93,9 @@ pub async fn client(relay: &str) -> Client {
     c
 }
 
-/// Sign in, retrying because the stand-in may miss a request sent before it
-/// subscribed. (Opal is always running.)
 pub async fn sign_in(core: &std::sync::Arc<nm_core::Core>, link: &str) -> PublicKey {
-    for _ in 0..3 {
-        if let Ok(Ok(a)) = tokio::time::timeout(Duration::from_secs(8), core.sign_in_with_bunker(link)).await {
-            return a;
-        }
-    }
-    panic!("couldn't sign in within three tries");
+    tokio::time::timeout(Duration::from_secs(20), core.sign_in_with_bunker(link))
+        .await
+        .expect("sign-in timed out")
+        .expect("sign-in failed")
 }

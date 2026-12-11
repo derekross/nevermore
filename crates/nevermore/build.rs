@@ -6,12 +6,15 @@ const QML: &[&str] = &[
     "qml/components/CommandPalette.qml",
     "qml/components/Composer.qml",
     "qml/components/DeckColumn.qml",
+    "qml/components/DetailColumn.qml",
     "qml/components/GlowField.qml",
     "qml/components/Icon.qml",
     "qml/components/IconButton.qml",
+    "qml/components/MediaStrip.qml",
     "qml/components/NoteCard.qml",
     "qml/components/Notice.qml",
     "qml/components/Rail.qml",
+    "qml/components/ProfileHeader.qml",
     "qml/components/RavenMark.qml",
     "qml/components/SettingsPanel.qml",
     "qml/components/SignIn.qml",
@@ -48,7 +51,7 @@ fn main() {
     CxxQtBuilder::new_qml_module(module)
         .qt_module("Quick")
         .qt_module("QuickControls2")
-        .files(["src/actions.rs", "src/omarchy_theme.rs", "src/session.rs", "src/timeline.rs"])
+        .files(["src/actions.rs", "src/omarchy_theme.rs", "src/profile.rs", "src/session.rs", "src/timeline.rs"])
         .qrc_resources(QResources::new().resource(fonts))
         .build();
 }
