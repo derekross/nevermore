@@ -271,6 +271,7 @@ Window {
                 { label: "Article drafts", key: "", run: () => { articleEditor.showDrafts = true; articleEditor.open() } },
                 { label: "Add a column", key: "a", run: () => columnBuilder.create() },
                 { label: "New dashboard (a deck of widgets)", key: "", run: () => root.addDashboard("") },
+                { label: "Start an audio room", key: "", run: () => startRoom.open() },
                 { label: "Import a column", key: "", run: () => columnBuilder.startImport("") },
                 { label: "Search", key: "/", run: () => searchBox.open() },
                 { label: "Bookmarks", key: "", run: () => detail.open("bookmarks") },
@@ -382,6 +383,7 @@ Window {
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
     ArticleEditor { id: articleEditor; onOpenArticle: (spec) => detail.open("article:" + spec) }
     function editArticle(spec) { articleEditor.editArticle(spec) }
+    StartRoomDialog { id: startRoom; onStarted: (address) => detail.open("live:" + address) }
     SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex) }
 
     // Developer flags: --skin=<name> forces a skin for this run (not saved);

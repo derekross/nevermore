@@ -174,6 +174,13 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "postVoice"]
         fn post_voice(self: Pin<&mut Actions>, url: &QString, duration_ms: i64, parent_id: &QString);
+        /// Start an audio room you host (Nests); `roomStarted` follows.
+        #[qinvokable]
+        #[cxx_name = "startRoom"]
+        fn start_room(self: Pin<&mut Actions>, title: &QString, summary: &QString);
+        #[qsignal]
+        #[cxx_name = "roomStarted"]
+        fn room_started(self: Pin<&mut Actions>, address: QString);
         /// Delete a recording that won't be posted.
         #[qinvokable]
         #[cxx_name = "discardRecording"]
@@ -820,6 +827,31 @@ impl qobject::Actions {
         app::spawn(async move {
             core.unsafelist(pk).await;
             let _ = qt.queue(|this| this.refresh_safety());
+        });
+    }
+
+    pub fn start_room(mut self: Pin<&mut Self>, title: &QString, summary: &QString) {
+        let (title, summary) = (title.to_string(), summary.to_string());
+        let Some(core) = app::core() else { return };
+        self.as_mut().rust_mut().busy = true;
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.create_room(&title, &summary).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().busy = false;
+                match result {
+                    Ok((room, _)) => {
+                        this.as_mut().changed();
+                        this.room_started(QString::from(room.address.as_str()));
+                    }
+                    Err(e) => {
+                        this.as_mut().rust_mut().notice =
+                            QString::from(format!("Couldn't start the room: {e}").as_str());
+                        this.changed();
+                    }
+                }
+            });
         });
     }
 

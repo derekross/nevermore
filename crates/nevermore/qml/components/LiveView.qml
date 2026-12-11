@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import app.nevermore
 
 // A live stream: the video (HLS), who's hosting, chat and zaps. Audio rooms
-// (Nests) show their details and open on the web for now.
+// (Nests): the stage, the audience, and joining to listen or speak.
 Item {
     id: view
     property string spec: ""
@@ -39,8 +39,15 @@ Item {
             // playing slot (from people you follow; others still need a click).
             claim: true
         }
+        NestPanel {
+            visible: live.room
+            Layout.fillWidth: true
+            address: view.spec.replace(/^live:/, "")
+            trusted: live.trusted
+            onLinkActivated: (l) => view.linkActivated(l)
+        }
         Rectangle {
-            visible: live.room || live.status === "ended" || live.streamUrl.length === 0
+            visible: !live.room && (live.status === "ended" || live.streamUrl.length === 0)
             Layout.fillWidth: true
             Layout.preferredHeight: 120
             color: Skin.inset
@@ -49,7 +56,7 @@ Item {
                 width: parent.width - 32
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: live.room ? "Audio rooms play on the web for now." : live.status === "ended" ? "This stream has ended." : "No video link in this stream."
+                text: live.status === "ended" ? "This stream has ended." : "No video link in this stream."
                 color: Skin.textMuted
                 font.family: Skin.bodyFont
             }

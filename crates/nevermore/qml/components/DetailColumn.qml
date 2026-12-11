@@ -37,6 +37,7 @@ Item {
         if (spec.startsWith("article:")) return "Article"
         if (spec === "messages") return "Messages"
         if (spec.startsWith("assistant")) return "Assistant"
+        if (spec.startsWith("live:30312:")) return "Audio room"
         if (spec.startsWith("live:")) return "Live"
         if (spec.startsWith("dm:")) return "Conversation"
         if (spec.startsWith("hashtag:")) return "#" + spec.slice(8)

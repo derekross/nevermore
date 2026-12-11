@@ -23,6 +23,7 @@ mod lists;
 pub mod live;
 pub mod mcp;
 pub mod migration;
+pub mod nests;
 pub mod nip85;
 pub mod polls;
 pub mod pow;
