@@ -22,6 +22,10 @@ pub struct Prefs {
     pub notifications_network_only: bool,
     /// Show a ⛏ badge on notes with at least this much proof of work.
     pub pow_badge_min: u8,
+    /// Collapse strangers' replies when nspam scores the author as spam.
+    pub nspam_enabled: bool,
+    /// Raw nspam score at or above which an author counts as spam.
+    pub nspam_threshold: f32,
     /// Wallet: never zap more than this at once (hard limit).
     pub zap_max_sats: u64,
     /// Wallet: never spend more than this per day through Nevermore.
@@ -44,6 +48,8 @@ impl Default for Prefs {
             pow_kinds: vec![1, 1111],
             notifications_network_only: false,
             pow_badge_min: 16,
+            nspam_enabled: true,
+            nspam_threshold: nm_trust::nspam::SPAM_THRESHOLD,
             zap_max_sats: 10_000,
             zap_daily_sats: 50_000,
             zap_confirm_above: 1_000,

@@ -9,6 +9,7 @@
 //! - [`verdict`]: combines them into one verdict per author for a context.
 
 pub mod attest;
+pub mod nspam;
 pub mod spam;
 pub mod verdict;
 pub mod wot;

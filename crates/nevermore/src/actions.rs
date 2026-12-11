@@ -23,6 +23,9 @@ pub mod qobject {
         #[qproperty(i32, pow_bits, cxx_name = "powBits", READ, NOTIFY = prefs_changed)]
         /// Show the ⛏ badge on notes with at least this many bits.
         #[qproperty(i32, pow_badge_min, cxx_name = "powBadgeMin", READ, NOTIFY = prefs_changed)]
+        /// nspam on strangers' replies, and its threshold in percent.
+        #[qproperty(bool, spam_filter, cxx_name = "spamFilter", READ, NOTIFY = prefs_changed)]
+        #[qproperty(i32, spam_threshold, cxx_name = "spamThreshold", READ, NOTIFY = prefs_changed)]
         /// Notifications only from people in your network.
         #[qproperty(bool, network_notifications, cxx_name = "networkNotifications", READ, NOTIFY = prefs_changed)]
         /// Measured hashes per second on this machine (0 until measured).
@@ -157,6 +160,9 @@ pub mod qobject {
         #[cxx_name = "setPowBadgeMin"]
         fn set_pow_badge_min(self: Pin<&mut Actions>, bits: i32);
         #[qinvokable]
+        #[cxx_name = "setSpamFilter"]
+        fn set_spam_filter(self: Pin<&mut Actions>, on: bool, threshold_percent: i32);
+        #[qinvokable]
         #[cxx_name = "setNetworkNotifications"]
         fn set_network_notifications(self: Pin<&mut Actions>, on: bool);
         #[qinvokable]
@@ -193,6 +199,8 @@ pub struct ActionsRust {
     pow_bits: i32,
     network_notifications: bool,
     pow_badge_min: i32,
+    spam_filter: bool,
+    spam_threshold: i32,
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
@@ -727,6 +735,25 @@ impl qobject::Actions {
         });
     }
 
+    pub fn set_spam_filter(self: Pin<&mut Self>, on: bool, threshold_percent: i32) {
+        let pct = threshold_percent.clamp(50, 99);
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.nspam_enabled = on;
+            prefs.nspam_threshold = pct as f32 / 100.0;
+            let result = core.set_prefs(prefs).await;
+            let _ = qt.queue(move |mut this| {
+                if result.is_ok() {
+                    this.as_mut().rust_mut().spam_filter = on;
+                    this.as_mut().rust_mut().spam_threshold = pct;
+                }
+                this.prefs_changed();
+            });
+        });
+    }
+
     pub fn set_network_notifications(self: Pin<&mut Self>, on: bool) {
         let Some(core) = app::core() else { return };
         let qt = self.qt_thread();
@@ -784,6 +811,8 @@ impl cxx_qt::Initialize for qobject::Actions {
                     r.pow_bits = prefs.pow_bits as i32;
                     r.network_notifications = prefs.notifications_network_only;
                     r.pow_badge_min = prefs.pow_badge_min as i32;
+                    r.spam_filter = prefs.nspam_enabled;
+                    r.spam_threshold = (prefs.nspam_threshold * 100.0).round() as i32;
                 }
                 this.prefs_changed();
             });

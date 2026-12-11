@@ -1,12 +1,17 @@
 [package]
 name = "nm-trust"
-description = "Nevermore trust: web-of-trust scores, attestations (compromised and migrated keys), spam heuristics and verdicts. Pure logic, no I/O."
+description = "Nevermore trust: web-of-trust scores, attestations (compromised and migrated keys), spam heuristics, the nspam model and verdicts. Pure logic, no I/O."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 nostr = { workspace = true, features = ["std"] }
+regex = "1"
+unicode-normalization = "0.1"
+flate2 = "1"
+serde_json = "1"
 
 [dev-dependencies]
+base64 = "0.22"
 nostr = { workspace = true, features = ["std", "os-rng"] }

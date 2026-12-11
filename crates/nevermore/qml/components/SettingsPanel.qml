@@ -173,6 +173,29 @@ Popup {
                     Text { text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 }
 
+                // ---- Spam
+                SectionTitle { text: "Spam" }
+                RowLayout {
+                    spacing: 10
+                    Toggle {
+                        text: "Collapse likely spam replies from strangers"
+                        checked: Actions.spamFilter
+                        onToggled: Actions.setSpamFilter(checked, Actions.spamThreshold)
+                    }
+                    Text { visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                    SpinBox {
+                        visible: Actions.spamFilter
+                        from: 50; to: 99
+                        value: Actions.spamThreshold > 0 ? Actions.spamThreshold : 90
+                        onValueModified: Actions.setSpamFilter(true, value)
+                        implicitHeight: 26
+                        font.pixelSize: 12
+                        Accessible.name: "Spam score threshold, percent"
+                    }
+                    Text { visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                }
+                Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
+
                 // ---- Notifications
                 SectionTitle { text: "Notifications" }
                 RowLayout {

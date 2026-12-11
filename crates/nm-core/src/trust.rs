@@ -26,6 +26,8 @@ pub(crate) struct TrustState {
     pub safelist: HashSet<PublicKey>,
     /// Mutes from your kind 10000 list (public and private).
     pub mutes: crate::lists::Mutes,
+    /// nspam raw scores by author, with how many notes they were scored on.
+    pub nspam: std::collections::HashMap<PublicKey, (f32, usize)>,
 }
 
 impl Core {
@@ -100,6 +102,7 @@ impl Core {
         if policy.network_rule && !network_only {
             policy.min_rank = 0;
         }
+        let nspam_flag = self.nspam_flag(event).await;
         let mut t = self.trust.write().await;
         // Don't call anyone an outsider before we know who's inside.
         if !t.ready {
@@ -113,9 +116,69 @@ impl Core {
             muted: t.mutes.hides(event),
             flooding: t.duplicates.is_flooding(&event.pubkey),
             parent_created_at,
-            nspam_flag: false,
+            nspam_flag,
         };
         verdict::judge(&facts, policy)
+    }
+
+    /// nspam on a stranger's reply: scores the author from their last 1–10
+    /// notes on this computer (cached; rescored once they have 5+ notes).
+    /// Never applies to you, people you follow, or "not spam" authors.
+    async fn nspam_flag(&self, event: &Event) -> bool {
+        let (enabled, threshold) = {
+            let p = self.prefs.read().await;
+            (p.nspam_enabled, p.nspam_threshold)
+        };
+        if !enabled || !(crate::is_reply(event) || event.kind == Kind::Comment) {
+            return false;
+        }
+        let cached = {
+            let t = self.trust.read().await;
+            let me = self.signer.read().await.as_ref().map(|s| s.account());
+            if Some(event.pubkey) == me
+                || matches!(t.graph.score(&event.pubkey).hop, nm_trust::wot::Hop::Me | nm_trust::wot::Hop::Follow)
+                || t.safelist.contains(&event.pubkey)
+            {
+                return false;
+            }
+            t.nspam.get(&event.pubkey).copied()
+        };
+        let notes: Vec<Event> = self
+            .store
+            .query(Filter::new().author(event.pubkey).kinds([Kind::TextNote, Kind::Comment]).limit(10))
+            .await
+            .map(|s| s.into_iter().collect())
+            .unwrap_or_default();
+        if notes.is_empty() {
+            return false;
+        }
+        if let Some((score, n)) = cached
+            && !(n < 5 && notes.len() >= 5)
+        {
+            return score >= threshold;
+        }
+        let inputs: Vec<nm_trust::nspam::NoteInput> = notes
+            .iter()
+            .map(|e| nm_trust::nspam::NoteInput {
+                content: e.content.clone(),
+                tags: e.tags.iter().map(|t| t.as_slice().to_vec()).collect(),
+                created_at: e.created_at.as_secs() as i64,
+            })
+            .collect();
+        let count = inputs.len();
+        let score = tokio::task::spawn_blocking(move || {
+            nm_trust::nspam::Classifier::bundled().and_then(|c| c.raw_score(&inputs))
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(score) = score else { return false };
+        let mut t = self.trust.write().await;
+        if t.nspam.len() > 5000 {
+            t.nspam.clear();
+        }
+        t.nspam.insert(event.pubkey, (score, count));
+        score >= threshold
     }
 
     /// Mark an author as "not spam" for this session.
