@@ -58,6 +58,28 @@ impl Core {
 
         let mut unsigned =
             crate::add_mention_tags(add_client_tag(builder.finalize_unsigned(account), prefs.client_tag));
+        // A new version of a list (replaceable or addressable) must be newer
+        // than the one it replaces: two edits in the same second would
+        // otherwise tie, and NIP-01 keeps the lower id, so an edit could
+        // silently lose to the version it was meant to replace.
+        if unsigned.kind.is_replaceable() || unsigned.kind.is_addressable() {
+            let mut head = Filter::new().author(account).kind(unsigned.kind).limit(1);
+            if unsigned.kind.is_addressable() {
+                head = head.identifier(unsigned.tags.identifier().unwrap_or_default());
+            }
+            if let Some(current) = self.store.query(head).await.ok().and_then(|s| s.into_iter().next())
+                && current.created_at >= unsigned.created_at
+            {
+                unsigned.created_at = current.created_at + 1u64;
+                unsigned.id = Some(EventId::compute(
+                    &unsigned.pubkey,
+                    &unsigned.created_at,
+                    &unsigned.kind,
+                    &unsigned.tags,
+                    &unsigned.content,
+                ));
+            }
+        }
         let bits = match pow_choice {
             PowChoice::Off => 0,
             PowChoice::Bits(b) => b.min(32),

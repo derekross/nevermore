@@ -86,9 +86,13 @@ async fn file_round_trip() {
     assert!(path.starts_with(runtime.join("nevermore-files")));
     assert!(path.extension().is_some_and(|e| e == "jpg"));
     assert_eq!(std::fs::read(&path).unwrap(), plain);
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-    assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    // Only you can read the opened file and its folder.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
     core.shutdown().await;
     std::fs::remove_dir_all(&runtime).ok();
 }
