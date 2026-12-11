@@ -47,6 +47,22 @@ pub mod qobject {
         fn open(self: Pin<&mut Messages>, conversation: &QString);
         #[qinvokable]
         fn send(self: Pin<&mut Messages>, text: &QString);
+        /// Send a file (a file:// URL or path). Recordings made in the private
+        /// folder are deleted once sent.
+        #[qinvokable]
+        #[cxx_name = "sendFile"]
+        fn send_file(self: Pin<&mut Messages>, url: &QString);
+        /// Decrypt a file message; `fileOpened` follows with a local URL.
+        #[qinvokable]
+        #[cxx_name = "openFile"]
+        fn open_file(self: Pin<&mut Messages>, id: &QString);
+        /// Where to record a voice message (a private folder in memory).
+        #[qinvokable]
+        #[cxx_name = "recordingUrl"]
+        fn recording_url(self: &Messages) -> QString;
+        #[qsignal]
+        #[cxx_name = "fileOpened"]
+        fn file_opened(self: Pin<&mut Messages>, id: QString, url: QString);
     }
 
     impl cxx_qt::Threading for Messages {}
@@ -332,4 +348,83 @@ impl qobject::Messages {
             });
         });
     }
+
+    pub fn send_file(mut self: Pin<&mut Self>, url: &QString) {
+        let raw = url.to_string();
+        let path = std::path::PathBuf::from(raw.strip_prefix("file://").unwrap_or(&raw));
+        let current = self.current.to_string();
+        let to = nm_core::dms::conversation_people(&current);
+        if current.is_empty() || self.sending {
+            return;
+        }
+        let Some(core) = app::core() else { return };
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.sending = true;
+            r.error = QString::default();
+        }
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let result = match tokio::fs::read(&path).await {
+                Ok(bytes) => core.send_file(&to, bytes, &name).await,
+                Err(e) => Err(nm_core::CoreError::Publish(format!("couldn't read the file: {e}"))),
+            };
+            // A voice recording isn't kept once it's sent.
+            if result.is_ok() && private_dir().is_some_and(|d| path.starts_with(d)) {
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().sending = false;
+                match result {
+                    Ok(_) => this.as_mut().sent(),
+                    Err(e) => this.as_mut().rust_mut().error = QString::from(e.to_string().as_str()),
+                }
+                this.as_mut().changed();
+                this.reload();
+            });
+        });
+    }
+
+    pub fn open_file(mut self: Pin<&mut Self>, id: &QString) {
+        let Some(core) = app::core() else { return };
+        let id = id.to_string();
+        let current = self.current.to_string();
+        self.as_mut().rust_mut().error = QString::default();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.open_dm_file(&current, &id).await;
+            let _ = qt.queue(move |mut this| match result {
+                Ok(path) => {
+                    let url = format!("file://{}", path.display());
+                    this.as_mut().file_opened(QString::from(id.as_str()), QString::from(url.as_str()));
+                }
+                Err(e) => {
+                    this.as_mut().rust_mut().error = QString::from(e.to_string().as_str());
+                    this.changed();
+                }
+            });
+        });
+    }
+
+    pub fn recording_url(&self) -> QString {
+        let Some(dir) = private_dir() else { return QString::default() };
+        let _ = std::fs::create_dir_all(&dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let n: u64 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or_default();
+        QString::from(format!("file://{}/voice-{n}.ogg", dir.display()).as_str())
+    }
+}
+
+/// The private folder for opened files and recordings (in memory).
+fn private_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").map(|d| std::path::PathBuf::from(d).join("nevermore-files"))
 }

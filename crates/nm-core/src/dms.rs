@@ -15,6 +15,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
+
 use nm_store::{AuditEntry, DmRow};
 use nostr::nips::nip44;
 use nostr_sdk::prelude::*;
@@ -356,12 +358,123 @@ impl Core {
     /// Send a message to the people in a conversation (and a copy to
     /// yourself). Fails before sending anything if someone has no DM relays.
     pub async fn send_message(self: &Arc<Self>, to: &[PublicKey], text: &str) -> Result<usize, CoreError> {
-        let signer = self.signer.read().await.clone().ok_or(CoreError::SignedOut)?;
-        let me = signer.account();
         let text = text.trim();
         if text.is_empty() {
             return Err(CoreError::Publish("the message is empty".into()));
         }
+        self.send_rumor(to, EventBuilder::new(Kind::PrivateDirectMessage, text)).await
+    }
+
+    /// Send a file (or voice message): it's encrypted here (AES-256-GCM),
+    /// only the encrypted bytes go to your Blossom servers, and the key
+    /// travels inside the private message (kind 15). Pictures lose their
+    /// metadata (incl. location) first.
+    pub async fn send_file(self: &Arc<Self>, to: &[PublicKey], bytes: Vec<u8>, name: &str) -> Result<usize, CoreError> {
+        use aes_gcm::aead::{Aead, KeyInit};
+        if bytes.is_empty() {
+            return Err(CoreError::Publish("the file is empty".into()));
+        }
+        if bytes.len() > MAX_FILE {
+            return Err(CoreError::Publish("files over 100 MB can't be sent".into()));
+        }
+        let mime = crate::blossom::mime_for(name);
+        let plain = crate::blossom::strip_metadata(bytes, &mime);
+        let key: [u8; 32] = rand::random();
+        let nonce: [u8; 12] = rand::random();
+        let cipher = aes_gcm::Aes256Gcm::new_from_slice(&key).map_err(|e| CoreError::Publish(e.to_string()))?;
+        let sealed = cipher
+            .encrypt(aes_gcm::Nonce::from_slice(&nonce), plain.as_slice())
+            .map_err(|_| CoreError::Publish("couldn't encrypt the file".into()))?;
+        let original = hex::encode(Sha256::digest(&plain));
+        let up = self.upload(sealed, "message.bin").await?;
+        let tags = [
+            ["file-type", mime.as_str()],
+            ["encryption-algorithm", "aes-gcm"],
+            ["decryption-key", &hex::encode(key)],
+            ["decryption-nonce", &hex::encode(nonce)],
+            ["x", &up.sha256],
+            ["ox", &original],
+            ["size", &plain.len().to_string()],
+        ];
+        let mut builder = EventBuilder::new(Kind::from(15), up.url.clone());
+        for t in tags {
+            builder = builder.tag(Tag::parse(t).map_err(|e| CoreError::Publish(e.to_string()))?);
+        }
+        for m in &up.mirrors {
+            builder = builder.tag(Tag::parse(["fallback", m]).map_err(|e| CoreError::Publish(e.to_string()))?);
+        }
+        self.send_rumor(to, builder).await
+    }
+
+    /// Download, check and decrypt a file someone sent in a conversation.
+    /// It's kept in a private folder in memory (cleared when you log out),
+    /// never on disk. Returns its path.
+    pub async fn open_dm_file(&self, conversation: &str, id: &str) -> Result<std::path::PathBuf, CoreError> {
+        let err = |m: &str| CoreError::Publish(m.to_string());
+        let me = self.account().await.ok_or(CoreError::SignedOut)?;
+        let rumor = self
+            .store
+            .dm_messages(me.to_bytes(), conversation, 5000)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|j| UnsignedEvent::from_json(j).ok())
+            .find(|e| e.kind.as_u16() == 15 && e.id.is_some_and(|i| i.to_hex() == id))
+            .ok_or_else(|| err("that file message isn't here"))?;
+        let tag = |n: &str| rumor.tags.iter().find(|t| t.kind() == n).and_then(|t| t.content()).map(String::from);
+        let file = FileInfo {
+            mime: tag("file-type").unwrap_or_default(),
+            algorithm: tag("encryption-algorithm").unwrap_or_default(),
+            key: tag("decryption-key").unwrap_or_default(),
+            nonce: tag("decryption-nonce").unwrap_or_default(),
+            x: tag("x"),
+            ox: tag("ox"),
+        };
+        let dir = private_files_dir().ok_or_else(|| err("no private folder to open files in"))?;
+        let name = format!("{}.{}", &id[..16.min(id.len())], extension_for(&file.mime));
+        let path = dir.join(name);
+        if path.exists() {
+            return Ok(path);
+        }
+        let mut urls = vec![rumor.content.trim().to_string()];
+        urls.extend(rumor.tags.iter().filter(|t| t.kind() == "fallback").filter_map(|t| t.content()).map(String::from));
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|e| CoreError::Publish(e.to_string()))?;
+        let mut sealed = None;
+        for u in urls.iter().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
+            if let Ok(r) = http.get(u).send().await
+                && r.status().is_success()
+                && r.content_length().is_none_or(|l| l as usize <= MAX_FILE)
+                && let Ok(b) = r.bytes().await
+                && b.len() <= MAX_FILE
+                // The encrypted file must be the one named in the message.
+                && file.x.as_ref().is_none_or(|x| x.eq_ignore_ascii_case(&hex::encode(Sha256::digest(&b))))
+            {
+                sealed = Some(b.to_vec());
+                break;
+            }
+        }
+        let sealed = sealed.ok_or_else(|| err("couldn't download the file (or it wasn't the one sent)"))?;
+        if !file.algorithm.is_empty() && !file.algorithm.eq_ignore_ascii_case("aes-gcm") {
+            return Err(err("this file uses an encryption Nevermore doesn't know"));
+        }
+        let key = hex::decode(&file.key).map_err(|_| err("the file's key is broken"))?;
+        let nonce = hex::decode(&file.nonce).map_err(|_| err("the file's key is broken"))?;
+        let plain = decrypt_file(&key, &nonce, &sealed).ok_or_else(|| err("couldn't decrypt the file"))?;
+        if let Some(ox) = &file.ox
+            && !ox.eq_ignore_ascii_case(&hex::encode(Sha256::digest(&plain)))
+        {
+            return Err(err("the file doesn't match what was sent"));
+        }
+        write_private(&path, &plain).map_err(|e| CoreError::Publish(e.to_string()))?;
+        Ok(path)
+    }
+
+    async fn send_rumor(self: &Arc<Self>, to: &[PublicKey], builder: EventBuilder) -> Result<usize, CoreError> {
+        let signer = self.signer.read().await.clone().ok_or(CoreError::SignedOut)?;
+        let me = signer.account();
         let mut recipients: Vec<PublicKey> = to.iter().copied().filter(|p| *p != me).collect();
         recipients.sort();
         recipients.dedup();
@@ -381,9 +494,8 @@ impl Core {
             }
             routes.push((p, relays));
         }
-        let mut rumor = EventBuilder::new(Kind::PrivateDirectMessage, text)
-            .tags(recipients.iter().map(|p| Tag::public_key(*p)))
-            .finalize_unsigned(me);
+        let mut rumor = builder.tags(recipients.iter().map(|p| Tag::public_key(*p))).finalize_unsigned(me);
+        let kind = rumor.kind.as_u16();
         rumor.ensure_id();
         let rumor_json = rumor.as_json();
         let mut delivered = 0;
@@ -433,7 +545,7 @@ impl Core {
                     conversation: conversation_of(&rumor, &me),
                     rumor_id: rumor.id.expect("ensured").to_bytes(),
                     sender: me.to_bytes(),
-                    kind: 14,
+                    kind,
                     created_at: rumor.created_at.as_secs(),
                     json: rumor_json.clone(),
                 };
@@ -445,6 +557,81 @@ impl Core {
             return Err(CoreError::Publish("none of their DM relays accepted the message".into()));
         }
         Ok(delivered)
+    }
+}
+
+/// Largest file sent or opened in messages.
+const MAX_FILE: usize = 100 * 1024 * 1024;
+
+struct FileInfo {
+    mime: String,
+    algorithm: String,
+    key: String,
+    nonce: String,
+    x: Option<String>,
+    ox: Option<String>,
+}
+
+/// AES-GCM with a 128- or 256-bit key and a 12- or 16-byte nonce (clients
+/// differ).
+fn decrypt_file(key: &[u8], nonce: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    use aes_gcm::aead::consts::{U12, U16};
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::aead::{Aead, KeyInit};
+    use aes_gcm::aes::{Aes128, Aes256};
+    type Gcm<A, N> = aes_gcm::AesGcm<A, N>;
+    match (key.len(), nonce.len()) {
+        (32, 12) => Gcm::<Aes256, U12>::new_from_slice(key).ok()?.decrypt(GenericArray::from_slice(nonce), sealed).ok(),
+        (32, 16) => Gcm::<Aes256, U16>::new_from_slice(key).ok()?.decrypt(GenericArray::from_slice(nonce), sealed).ok(),
+        (16, 12) => Gcm::<Aes128, U12>::new_from_slice(key).ok()?.decrypt(GenericArray::from_slice(nonce), sealed).ok(),
+        (16, 16) => Gcm::<Aes128, U16>::new_from_slice(key).ok()?.decrypt(GenericArray::from_slice(nonce), sealed).ok(),
+        _ => None,
+    }
+}
+
+/// A folder only you can open, in memory where the system has one.
+fn private_files_dir() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("nevermore-files");
+    std::fs::create_dir_all(&dir).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok()?;
+    }
+    Some(dir)
+}
+
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(bytes)
+}
+
+/// A safe file extension for a type (only known ones: the name never comes
+/// from the sender).
+fn extension_for(mime: &str) -> &'static str {
+    match mime.split(';').next().unwrap_or("").trim() {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        "audio/ogg" | "audio/opus" => "ogg",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/x-m4a" | "audio/aac" => "m4a",
+        "audio/wav" | "audio/x-wav" => "wav",
+        "audio/webm" => "weba",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        _ => "bin",
     }
 }
 
@@ -462,6 +649,26 @@ fn preview(e: &UnsignedEvent) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn files_decrypt_with_either_nonce_size() {
+        use aes_gcm::aead::{Aead, KeyInit};
+        let key = [7u8; 32];
+        let n12 = [1u8; 12];
+        let sealed = aes_gcm::Aes256Gcm::new_from_slice(&key)
+            .unwrap()
+            .encrypt(aes_gcm::Nonce::from_slice(&n12), b"hello".as_ref())
+            .unwrap();
+        assert_eq!(super::decrypt_file(&key, &n12, &sealed).as_deref(), Some(b"hello".as_ref()));
+        assert!(super::decrypt_file(&[8u8; 32], &n12, &sealed).is_none(), "wrong key");
+        assert!(super::decrypt_file(&key, &[1u8; 5], &sealed).is_none(), "odd nonce");
+        type G16 = aes_gcm::AesGcm<aes_gcm::aes::Aes256, aes_gcm::aead::consts::U16>;
+        let n16 = [2u8; 16];
+        let sealed = G16::new_from_slice(&key).unwrap().encrypt((&n16).into(), b"hi".as_ref()).unwrap();
+        assert_eq!(super::decrypt_file(&key, &n16, &sealed).as_deref(), Some(b"hi".as_ref()));
+        assert_eq!(super::extension_for("image/jpeg"), "jpg");
+        assert_eq!(super::extension_for("text/html"), "bin", "never a type that runs or renders");
+    }
+
     use super::*;
 
     #[test]

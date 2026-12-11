@@ -25,6 +25,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 # One TLS crypto provider for the whole process (ring, as nostr-sdk uses).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sha2 = "0.11"
+aes-gcm = "0.10"
+rand = "0.9"
 hex = "0.4"
 img-parts = "0.4"
 nwc = { version = "0.45", default-features = false }
