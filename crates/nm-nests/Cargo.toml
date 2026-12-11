@@ -27,4 +27,6 @@ default = ["device"]
 device = ["dep:cpal"]
 
 [dev-dependencies]
+nostr = { workspace = true, features = ["std", "os-rng"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1", features = ["full"] }
