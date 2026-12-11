@@ -16,6 +16,8 @@ pub mod qobject {
         /// [{id, title, detail, why, to_text}]
         #[qproperty(QString, proposals_json, cxx_name = "proposalsJson", READ, NOTIFY = changed)]
         #[qproperty(bool, busy, READ, NOTIFY = changed)]
+        /// What the assistant is doing right now, e.g. "Searching notes".
+        #[qproperty(QString, status, READ, NOTIFY = changed)]
         #[qproperty(QString, backend, READ, NOTIFY = changed)]
         type Assistant = super::AssistantRust;
 
@@ -29,6 +31,9 @@ pub mod qobject {
         fn reject(self: Pin<&mut Assistant>, id: i32);
         #[qinvokable]
         fn clear(self: Pin<&mut Assistant>);
+        /// Stop the answer being written.
+        #[qinvokable]
+        fn stop(self: Pin<&mut Assistant>);
     }
 
     impl cxx_qt::Threading for Assistant {}
@@ -56,7 +61,30 @@ pub struct AssistantRust {
     chat_json: QString,
     proposals_json: QString,
     busy: bool,
+    status: QString,
     backend: QString,
+}
+
+/// The open conversation (one process, kept between questions).
+static CONVERSATION: std::sync::LazyLock<tokio::sync::Mutex<Option<nm_core::conversation::Conversation>>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
+/// The answer being written, so Stop can end it.
+static TURN: std::sync::Mutex<Option<tokio::task::AbortHandle>> = std::sync::Mutex::new(None);
+/// A conversation left alone this long starts afresh (with a recap).
+const IDLE: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+/// What a tool call looks like to the person waiting.
+fn tool_status(name: &str) -> String {
+    match name {
+        "search_notes" => "Searching notes".into(),
+        "find_people" => "Looking for people".into(),
+        "get_profile" => "Reading a profile".into(),
+        "get_thread" => "Reading a thread".into(),
+        "get_feed" | "read_column" => "Reading a column".into(),
+        "trust_status" => "Checking trust".into(),
+        n if n.starts_with("propose_") => "Preparing something for your approval".into(),
+        n => format!("Using {}", n.replace('_', " ")),
+    }
 }
 
 fn chat_json() -> String {
@@ -176,48 +204,182 @@ impl qobject::Assistant {
     }
 
     pub fn ask(mut self: Pin<&mut Self>, question: &QString) {
-        let q = question.to_string();
-        if q.trim().is_empty() || self.busy {
+        let q = question.to_string().trim().to_string();
+        if q.is_empty() || self.busy {
             return;
         }
         let Some(core) = app::core() else { return };
-        self.as_mut().push("you", q.trim());
-        self.as_mut().rust_mut().busy = true;
-        self.as_mut().changed();
+        // Earlier turns, in case the conversation has to start afresh.
+        let recap: String = CHAT
+            .lock()
+            .map(|c| {
+                let kept: Vec<&(String, String)> = c.iter().filter(|(r, t)| r != "error" && !t.is_empty()).collect();
+                kept[kept.len().saturating_sub(8)..]
+                    .iter()
+                    .map(|(r, t)| format!("{r}: {}\n", nm_core::decks::clip(t, 800)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Busy before anything is announced, so nothing can ask twice.
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.busy = true;
+            r.status = QString::from("Thinking");
+        }
+        self.as_mut().push("you", &q);
+        self.as_mut().push("assistant", "");
         let qt = self.qt_thread();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<nm_core::conversation::AskEvent>();
+        // Show the answer as it arrives, a few times a second.
+        let shown = qt.clone();
         app::spawn(async move {
-            let endpoint = match ENDPOINT.get() {
-                Some(e) => Ok(e.clone()),
-                None => nm_core::mcp::serve(core.clone()).map(|e| ENDPOINT.get_or_init(|| e).clone()),
-            };
-            // Earlier turns go along so follow-up questions make sense.
-            let history: String = CHAT
-                .lock()
-                .map(|c| {
-                    let n = c.len().saturating_sub(1);
-                    c[..n]
-                        .iter()
-                        .rev()
-                        .take(6)
-                        .rev()
-                        .map(|(r, t)| format!("{r}: {}\n", nm_core::decks::clip(t, 800)))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let question = if history.is_empty() { q } else { format!("Conversation so far:\n{history}\nNow: {q}") };
-            let result = match endpoint {
-                Ok(_) => ask(&core, &question).await,
-                Err(e) => Err(nm_core::CoreError::Publish(format!("couldn't start the assistant's tools: {e}"))),
-            };
-            let _ = qt.queue(move |mut this| {
-                this.as_mut().rust_mut().busy = false;
-                match result {
-                    Ok(answer) => this.as_mut().push("assistant", &answer),
-                    Err(e) => this.as_mut().push("error", &e.to_string()),
+            let mut open = true;
+            while open {
+                let mut text = String::new();
+                let mut tool = None;
+                match rx.recv().await {
+                    Some(e) => apply(e, &mut text, &mut tool),
+                    None => break,
                 }
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                loop {
+                    match rx.try_recv() {
+                        Ok(e) => apply(e, &mut text, &mut tool),
+                        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                        Err(_) => {
+                            open = false;
+                            break;
+                        }
+                    }
+                }
+                let _ = shown.queue(move |mut this| {
+                    if let Some(t) = tool {
+                        this.as_mut().rust_mut().status = QString::from(t.as_str());
+                    } else if !text.is_empty() {
+                        this.as_mut().rust_mut().status = QString::from("Writing");
+                    }
+                    if !text.is_empty() {
+                        this.as_mut().append(&text);
+                    } else {
+                        this.as_mut().changed();
+                    }
+                });
+            }
+        });
+        let task = app::spawn(async move {
+            let result = async {
+                let endpoint =
+                    match ENDPOINT.get() {
+                        Some(e) => e.clone(),
+                        None => nm_core::mcp::serve(core.clone()).map(|e| ENDPOINT.get_or_init(|| e).clone()).map_err(
+                            |e| nm_core::CoreError::Publish(format!("couldn't start the assistant's tools: {e}")),
+                        )?,
+                    };
+                let wanted = {
+                    let p = core.prefs().await;
+                    nm_core::ai::Backend::choose(&p.ai_backend, &p.ai_model)
+                };
+                let mut slot = CONVERSATION.lock().await;
+                let reuse =
+                    slot.take().filter(|c| c.last_used.elapsed() < IDLE && wanted.as_ref().is_some_and(|w| c.is(w)));
+                let (mut conv, question) = match reuse {
+                    Some(c) => (c, q),
+                    None => {
+                        let c = core.open_conversation(&endpoint, &[bridge_exe(), "--mcp-bridge".into()]).await?;
+                        let question = if recap.is_empty() {
+                            q
+                        } else {
+                            format!("Earlier in this conversation:\n{recap}\nNow: {q}")
+                        };
+                        (c, question)
+                    }
+                };
+                drop(slot);
+                conv.ask(&question, |e| {
+                    let _ = tx.send(e);
+                })
+                .await?;
+                // Kept for the next question.
+                *CONVERSATION.lock().await = Some(conv);
+                Ok::<(), nm_core::CoreError>(())
+            }
+            .await;
+            drop(tx);
+            // Let the last of the answer land first.
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().finish(result.err().map(|e| e.to_string()));
                 this.load_proposals();
             });
         });
+        if let Ok(mut t) = TURN.lock() {
+            *t = Some(task);
+        }
+    }
+
+    /// More of the answer being written.
+    fn append(mut self: Pin<&mut Self>, text: &str) {
+        if let Ok(mut c) = CHAT.lock()
+            && let Some(last) = c.last_mut()
+            && last.0 == "assistant"
+        {
+            last.1.push_str(text);
+        }
+        self.as_mut().rust_mut().chat_json = QString::from(chat_json().as_str());
+        self.changed();
+    }
+
+    /// The turn ended: tidy up the answer, or say what went wrong.
+    fn finish(mut self: Pin<&mut Self>, error: Option<String>) {
+        if let Ok(mut c) = CHAT.lock() {
+            let empty = c.last().is_some_and(|l| l.0 == "assistant" && l.1.trim().is_empty());
+            if empty {
+                c.pop();
+            }
+            if let Some(e) = &error {
+                c.push(("error".into(), e.clone()));
+            } else if empty {
+                c.push(("error".into(), "No answer came back. Try asking again.".into()));
+            }
+        }
+        if let Ok(mut t) = TURN.lock() {
+            *t = None;
+        }
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.busy = false;
+            r.status = QString::default();
+            r.chat_json = QString::from(chat_json().as_str());
+        }
+        self.changed();
+    }
+
+    pub fn stop(mut self: Pin<&mut Self>) {
+        if !self.busy {
+            return;
+        }
+        let handle = TURN.lock().ok().and_then(|mut t| t.take());
+        let Some(handle) = handle else { return };
+        // The conversation was taken out for this turn: ending the task ends
+        // the program too. The next question starts afresh with a recap.
+        handle.abort();
+        if let Ok(mut c) = CHAT.lock()
+            && let Some(last) = c.last_mut()
+            && last.0 == "assistant"
+        {
+            if last.1.trim().is_empty() {
+                c.pop();
+            } else {
+                last.1.push_str("\n\n*(stopped)*");
+            }
+        }
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.busy = false;
+            r.status = QString::default();
+            r.chat_json = QString::from(chat_json().as_str());
+        }
+        self.changed();
     }
 
     pub fn approve(self: Pin<&mut Self>, id: i32) {
@@ -241,11 +403,23 @@ impl qobject::Assistant {
     }
 
     pub fn clear(mut self: Pin<&mut Self>) {
+        if self.busy {
+            self.as_mut().stop();
+        }
         if let Ok(mut c) = CHAT.lock() {
             c.clear();
         }
+        // A new conversation, not just a clean screen.
+        app::spawn(async { *CONVERSATION.lock().await = None });
         self.as_mut().rust_mut().chat_json = QString::from("[]");
         self.changed();
+    }
+}
+
+fn apply(e: nm_core::conversation::AskEvent, text: &mut String, tool: &mut Option<String>) {
+    match e {
+        nm_core::conversation::AskEvent::Text(t) => text.push_str(&t),
+        nm_core::conversation::AskEvent::Tool(name) => *tool = Some(tool_status(&name)),
     }
 }
 

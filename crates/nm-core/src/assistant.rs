@@ -225,13 +225,16 @@ impl Core {
             }
             "get_thread" => {
                 let id = event_id(arg(args, "id"))?;
+                if self.event(&id).await.is_none() {
+                    self.fetch_by_ids(&[id], &[]).await;
+                }
                 let root = self.event(&id).await.ok_or(CoreError::NotFound)?;
-                let replies: Vec<Event> = self
-                    .store
-                    .query(Filter::new().event(id).kinds([Kind::TextNote, Kind::Comment]).limit(300))
-                    .await
-                    .map(|s| s.into_iter().collect())
-                    .unwrap_or_default();
+                // Replies a column hasn't loaded yet: ask relays (they're
+                // stored as they arrive).
+                let wanted = Filter::new().event(id).kinds([Kind::TextNote, Kind::Comment]).limit(300);
+                let _ = self.client.fetch_events(wanted.clone()).timeout(std::time::Duration::from_secs(5)).await;
+                let replies: Vec<Event> =
+                    self.store.query(wanted).await.map(|s| s.into_iter().collect()).unwrap_or_default();
                 let mut all = vec![root.clone()];
                 all.extend(replies.iter().cloned());
                 let names = self.names_for(&all).await;

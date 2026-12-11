@@ -12,6 +12,7 @@ mod bookmarks;
 pub mod calendar;
 mod client_tag;
 pub mod colform;
+pub mod conversation;
 pub mod decks;
 pub mod dms;
 pub mod engagement;

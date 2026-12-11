@@ -10,10 +10,14 @@ Item {
     property string initial: ""
     signal linkActivated(string link)
 
+    // Questions to ask in turn (several only from tests: "a\n---\nb").
+    property var queue: []
     Assistant {
         id: assistant
-        Component.onCompleted: if (view.initial.length > 0) ask(view.initial)
+        Component.onCompleted: { view.queue = view.initial.split("\n---\n").filter(q => q.length > 0); view.next() }
+        onBusyChanged: if (!busy) view.next()
     }
+    function next() { if (queue.length > 0 && !assistant.busy) { const q = queue[0]; queue = queue.slice(1); assistant.ask(q) } }
     readonly property var chat: JSON.parse(assistant.chatJson || "[]")
     readonly property var proposals: JSON.parse(assistant.proposalsJson || "[]")
 
@@ -133,7 +137,11 @@ Item {
             bottomMargin: 12
             model: view.chat
             ScrollBar.vertical: ScrollBar {}
-            onCountChanged: Qt.callLater(() => list.positionViewAtEnd())
+            // Follow the answer as it's written, unless you've scrolled up to read.
+            property bool following: true
+            onMovementEnded: following = atYEnd
+            onCountChanged: { following = true; Qt.callLater(() => list.positionViewAtEnd()) }
+            onContentHeightChanged: if (following) Qt.callLater(() => list.positionViewAtEnd())
             header: Text {
                 textFormat: Text.PlainText
                 width: list.width
@@ -152,7 +160,9 @@ Item {
                 id: turn
                 required property var modelData
                 width: list.width
-                height: bubble.height
+                // The answer's bubble appears with its first words.
+                visible: turn.modelData.html.length > 0
+                height: visible ? bubble.height : 0
                 Rectangle {
                     id: bubble
                     readonly property bool mine: turn.modelData.role === "you"
@@ -183,7 +193,7 @@ Item {
                 visible: assistant.busy
                 height: visible ? 30 : 0
                 leftPadding: 16
-                text: "Thinking…"
+                text: (assistant.status.length > 0 ? assistant.status : "Thinking") + "…"
                 color: Skin.textMuted
                 font.family: Skin.bodyFont
                 font.pixelSize: 12
@@ -203,13 +213,27 @@ Item {
                 placeholderTextColor: Skin.textMuted
                 color: Skin.text
                 font.family: Skin.bodyFont
-                enabled: !assistant.busy
-                onAccepted: { assistant.ask(text); text = "" }
+                onAccepted: { if (assistant.busy) return; assistant.ask(text); text = "" }
                 background: Rectangle { implicitHeight: 38; color: Skin.inset; radius: Skin.pill > 0 ? 19 : 2
                     border.width: box.activeFocus ? 2 : 1; border.color: box.activeFocus ? Skin.link : Skin.line }
                 Accessible.name: "Ask the assistant"
             }
-            IconButton { iconPath: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"; label: "Clear the conversation"; onClicked: assistant.clear() }
+            Button {
+                id: sendStop
+                text: assistant.busy ? "Stop" : "Ask"
+                enabled: assistant.busy || box.text.trim().length > 0
+                onClicked: { if (assistant.busy) assistant.stop(); else { assistant.ask(box.text); box.text = "" } }
+                Accessible.name: assistant.busy ? "Stop the answer" : "Ask"
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: sendStop.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                    color: assistant.busy ? Skin.text : (sendStop.enabled ? Skin.onAccent : Skin.textMuted)
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { implicitHeight: 38; implicitWidth: 72; radius: Skin.pill > 0 ? 19 : 2
+                    color: assistant.busy ? "transparent" : (sendStop.enabled ? Skin.accent : Skin.surfaceRaised)
+                    border.width: assistant.busy || sendStop.visualFocus ? 1 : 0
+                    border.color: sendStop.visualFocus ? Skin.link : Skin.line }
+            }
+            IconButton { iconPath: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"; label: "New conversation"; onClicked: assistant.clear() }
         }
     }
 }
