@@ -35,8 +35,13 @@ Item {
     property bool current: false
 
     readonly property int headerHeight: repostedBy.length > 0 ? 22 : 0
+    readonly property bool hasActions: eventId.length > 0 && action === ""
+    // A long header ("↳ replying to …") has no room for the buttons beside
+    // it: they go under the note instead, in space kept for them.
+    readonly property bool actionsBelow: hasActions && headerLine.implicitWidth > body.width - actionBar.width - 8
     implicitHeight: collapsed ? collapsedRow.implicitHeight + 20
                               : Math.max(body.implicitHeight, 44) + headerHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
+                                + (actionsBelow ? actionBar.height + 2 : 0)
     readonly property bool showActions: card.current || hover.hovered || card.activeFocus
     HoverHandler { id: hover }
     TapHandler {
@@ -123,6 +128,7 @@ Item {
         spacing: 6
 
         Text {
+            id: headerLine
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: card.author + (card.action.length > 0 ? " " + card.action : "")
@@ -189,9 +195,11 @@ Item {
         // Reply, repost, like. Shown on hover or for the selected note
         // (always there for keyboard and screen-reader users via r / b / f).
     Row {
-        anchors { top: parent.top; right: parent.right; topMargin: 6 + card.headerHeight; rightMargin: 10 }
-        visible: card.eventId.length > 0 && card.action === "" && card.showActions && !card.collapsed
-        spacing: 2
+        id: actionBar
+        x: card.width - width - 10
+        y: card.actionsBelow ? card.height - height - (Skin.chrome === "floatingRail" ? 10 : 6) : 6 + card.headerHeight
+        visible: card.hasActions && card.showActions && !card.collapsed
+        spacing: 0
         z: 2
             Repeater {
                 model: [
@@ -202,7 +210,7 @@ Item {
                 ]
                 IconButton {
                     required property var modelData
-                    implicitWidth: 36
+                    implicitWidth: 32
                     implicitHeight: 32
                     iconPath: modelData.path
                     label: modelData.label + " (" + modelData.key + ")"
@@ -215,7 +223,7 @@ Item {
                 }
             }
         IconButton {
-            implicitWidth: 36
+            implicitWidth: 32
             implicitHeight: 32
             iconPath: "M5 12h.01M12 12h.01M19 12h.01"
             label: "More"

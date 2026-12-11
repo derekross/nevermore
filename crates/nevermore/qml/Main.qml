@@ -28,6 +28,8 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
             if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
+            // Test hook: start with another column active (screenshots).
+            if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
             if (Session.state === "signedIn" && /^((profile|thread|search):|bookmarks$)/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
