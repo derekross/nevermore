@@ -8,6 +8,7 @@ mod content;
 mod decks;
 mod kinds;
 mod links;
+mod live;
 mod markdown;
 mod messages;
 mod omarchy;

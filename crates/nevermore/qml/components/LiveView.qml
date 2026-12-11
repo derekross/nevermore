@@ -1,0 +1,176 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import app.nevermore
+
+// A live stream: the video (HLS), who's hosting, chat and zaps. Audio rooms
+// (Nests) show their details and open on the web for now.
+Item {
+    id: view
+    property string spec: ""
+    signal linkActivated(string link)
+
+    Live { id: live; Component.onCompleted: load(view.spec); onSent: chatBox.text = "" }
+    readonly property var chat: JSON.parse(live.chatJson || "[]")
+
+    Text {
+        anchors.centerIn: parent
+        visible: live.state !== "ready"
+        text: live.state === "missing" ? "Couldn't find this stream." : "Loading the stream…"
+        color: Skin.textMuted
+        font.family: Skin.bodyFont
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        visible: live.state === "ready"
+        spacing: 0
+
+        // The video: from people you follow it starts by itself; others wait
+        // for a click (loading it shows the stream's server your IP).
+        VideoPlayer {
+            visible: !live.room && live.streamUrl.length > 0 && live.status !== "ended"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.round(width * 9 / 16)
+            url: live.streamUrl
+            trusted: live.trusted
+            radius: 0
+            // Opening a stream is asking to watch it: it takes the one
+            // playing slot (from people you follow; others still need a click).
+            claim: true
+        }
+        Rectangle {
+            visible: live.room || live.status === "ended" || live.streamUrl.length === 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: 120
+            color: Skin.inset
+            Text {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: live.room ? "Audio rooms play on the web for now." : live.status === "ended" ? "This stream has ended." : "No video link in this stream."
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.margins: 14
+            spacing: 4
+            Text {
+                Layout.fillWidth: true
+                text: live.title.length > 0 ? live.title : "Untitled stream"
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Skin.text
+                font.family: Skin.displayFont
+                font.pixelSize: Skin.bodySize + 4
+                font.weight: Skin.titleWeight
+            }
+            RowLayout {
+                spacing: 8
+                Text {
+                    text: (live.status === "live" ? "🔴 Live" : live.status === "ended" ? "Ended" : "Planned")
+                    color: live.status === "live" ? Skin.dangerText : Skin.textMuted
+                    font.family: Skin.bodyFont; font.pixelSize: 12
+                }
+                Text {
+                    text: live.host
+                    color: Skin.link
+                    font.family: Skin.bodyFont; font.pixelSize: 12
+                    TapHandler { onTapped: view.linkActivated("profile:" + live.hostPubkey) }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                }
+                Text { visible: live.viewers > 0; text: live.viewers + " watching"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                Item { Layout.fillWidth: true }
+                IconButton {
+                    iconPath: "M13 2L4 14h7l-1 8 9-12h-7z"
+                    label: "Zap " + live.host
+                    onClicked: view.Window.window.openZap(live.hostPubkey, live.eventId, live.host)
+                }
+                Button {
+                    id: webBtn
+                    visible: live.room && live.webUrl.length > 0
+                    text: "Open in Nests  ↗"
+                    onClicked: Qt.openUrlExternally(live.webUrl)
+                    contentItem: Text { text: webBtn.text; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                    background: Rectangle { color: "transparent"; border.width: webBtn.visualFocus ? 2 : 0; border.color: Skin.link }
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: live.summary
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: Skin.bodySize - 2
+            }
+        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
+
+        ListView {
+            id: chatList
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 4
+            topMargin: 8
+            bottomMargin: 8
+            model: view.chat
+            ScrollBar.vertical: ScrollBar {}
+            onCountChanged: Qt.callLater(() => chatList.positionViewAtEnd())
+            delegate: Text {
+                id: line
+                required property var modelData
+                width: chatList.width
+                leftPadding: 14
+                rightPadding: 14
+                textFormat: Text.RichText
+                wrapMode: Text.Wrap
+                // Names are escaped by Rust; zaps get a highlight.
+                text: (modelData.sats > 0 ? "<b>⚡ " + modelData.sats + "</b> " : "")
+                      + "<span style=\"color:" + Skin.textMuted + "\">" + modelData.name.replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</span>  "
+                      + modelData.html.split("#010203").join(Skin.link.toString())
+                color: modelData.sats > 0 ? Skin.accent : Skin.text
+                font.family: Skin.bodyFont
+                font.pixelSize: Skin.bodySize - 2
+                onLinkActivated: (link) => view.linkActivated(link)
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: chatList.count === 0
+                text: "No chat yet."
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: 12
+            }
+        }
+        Text {
+            visible: live.error.length > 0
+            Layout.leftMargin: 14
+            text: live.error
+            color: Skin.dangerText
+            font.family: Skin.bodyFont
+            font.pixelSize: 12
+        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
+        TextField {
+            id: chatBox
+            Layout.fillWidth: true
+            Layout.margins: 10
+            placeholderText: "Say something in the chat"
+            placeholderTextColor: Skin.textMuted
+            color: Skin.text
+            font.family: Skin.bodyFont
+            onAccepted: live.send(text)
+            background: Rectangle { implicitHeight: 36; color: Skin.inset; radius: Skin.pill > 0 ? 18 : 2
+                border.width: chatBox.activeFocus ? 2 : 1; border.color: chatBox.activeFocus ? Skin.link : Skin.line }
+        }
+    }
+}

@@ -59,7 +59,13 @@ Item {
         enabled: !card.collapsed
         // Opens the thread; taps on links and buttons are handled by them first.
         // Articles open in the reader; everything else in its thread.
-        onTapped: if (card.eventId.length > 0) card.linkActivated((card.kind === 30023 ? "article:" : "thread:") + card.eventId)
+        onTapped: {
+            if (card.eventId.length === 0) return
+            // Streams and rooms open their own view.
+            const info = card.kindCard.length > 0 ? JSON.parse(card.kindCard) : null
+            if (info && (info.type === "live" || info.type === "room") && info.links && info.links.length > 0) card.linkActivated(info.links[0].url)
+            else card.linkActivated((card.kind === 30023 ? "article:" : "thread:") + card.eventId)
+        }
     }
 
     Rectangle {

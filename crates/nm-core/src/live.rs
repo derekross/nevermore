@@ -1,0 +1,152 @@
+//! Live streams (NIP-53 kind 30311, e.g. zap.stream): the stream event and
+//! its chat (kind 1311, tagged with the stream's address).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use nostr_sdk::prelude::*;
+
+use crate::pow::MiningJob;
+use crate::publish::{PowChoice, Published};
+use crate::{Core, CoreError};
+
+/// A stream's address from `30311:<pubkey>:<d>` or an naddr.
+pub fn parse_address(spec: &str) -> Option<Coordinate> {
+    let s = spec.trim().trim_start_matches("nostr:");
+    let c = if s.starts_with("naddr1") {
+        match Nip19::from_bech32(s).ok()? {
+            Nip19::Coordinate(c) => c.coordinate,
+            _ => return None,
+        }
+    } else {
+        Coordinate::parse(s).ok()?
+    };
+    matches!(c.kind.as_u16(), 30311 | 30312).then_some(c)
+}
+
+/// Who's hosting: the `p` tag marked host, else the event's author (some
+/// services sign the event for the streamer).
+pub fn host(e: &Event) -> PublicKey {
+    e.tags
+        .iter()
+        .filter(|t| t.kind() == "p")
+        .find(|t| t.as_slice().get(3).is_some_and(|r| r.eq_ignore_ascii_case("host")))
+        .and_then(|t| t.content())
+        .and_then(|h| PublicKey::from_hex(h).ok())
+        .unwrap_or(e.pubkey)
+}
+
+/// The stream's playable URL (HLS), if it has one we can play.
+pub fn stream_url(e: &Event) -> Option<String> {
+    e.tags
+        .iter()
+        .filter(|t| t.kind() == "streaming")
+        .filter_map(|t| t.content())
+        .find(|u| u.starts_with("https://") || u.starts_with("http://"))
+        .map(String::from)
+}
+
+fn relays_of(e: &Event) -> Vec<RelayUrl> {
+    e.tags
+        .iter()
+        .filter(|t| t.kind() == "relays")
+        .flat_map(|t| t.as_slice().iter().skip(1))
+        .filter_map(|u| RelayUrl::parse(u).ok())
+        .take(6)
+        .collect()
+}
+
+impl Core {
+    /// The newest version of a stream event (store, then relays).
+    pub async fn live_event(&self, at: &Coordinate) -> Option<Event> {
+        let filter = Filter::new().author(at.public_key).kind(at.kind).identifier(&at.identifier).limit(1);
+        let local = self.store.query(filter.clone()).await.ok().and_then(|s| s.into_iter().next());
+        let mut targets = self.bootstrap_relays.clone();
+        targets.extend(self.discovery_relays.iter().cloned());
+        let target = ReqTarget::manual(targets.iter().map(|r| (r.clone(), vec![filter.clone()])));
+        let remote = self
+            .client
+            .fetch_events(target)
+            .timeout(Duration::from_secs(6))
+            .await
+            .ok()
+            .and_then(|s| s.into_iter().max_by_key(|e| e.created_at));
+        match (local, remote) {
+            (Some(l), Some(r)) => Some(if r.created_at > l.created_at { r } else { l }),
+            (l, r) => r.or(l),
+        }
+    }
+
+    /// Chat so far (oldest first), and keep it coming (live subscription).
+    pub async fn live_chat(&self, stream: &Event) -> Vec<Event> {
+        let a = Coordinate::new(stream.kind, stream.pubkey).identifier(stream.tags.identifier().unwrap_or_default());
+        let filter = Filter::new().kinds([Kind::from(1311), Kind::ZapReceipt]).coordinate(&a).limit(200);
+        let mut relays = relays_of(stream);
+        relays.extend(self.bootstrap_relays.iter().cloned());
+        relays.sort();
+        relays.dedup();
+        for r in &relays {
+            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+            let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
+        }
+        let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
+        let mut chat: Vec<Event> = match self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+            Ok(evs) => evs.into_iter().collect(),
+            Err(_) => self.store.query(filter.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default(),
+        };
+        let live = filter.limit(0).since(Timestamp::now());
+        let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![live.clone()])));
+        let _ = self.client.subscribe(target).await;
+        chat.sort_by_key(|e| e.created_at);
+        chat
+    }
+
+    /// Say something in a stream's chat.
+    pub async fn send_live_chat(self: &Arc<Self>, stream: &Event, text: &str) -> Result<Published, CoreError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CoreError::Publish("the message is empty".into()));
+        }
+        let a = Coordinate::new(stream.kind, stream.pubkey).identifier(stream.tags.identifier().unwrap_or_default());
+        let relay = relays_of(stream).into_iter().next();
+        let tag = match &relay {
+            Some(r) => Tag::parse(["a", &a.to_string(), r.as_str(), "root"]),
+            None => Tag::parse(["a", &a.to_string(), "", "root"]),
+        }
+        .map_err(|e| CoreError::Publish(e.to_string()))?;
+        let builder = EventBuilder::new(Kind::from(1311), text.chars().take(2000).collect::<String>()).tag(tag);
+        let p = self.publish(builder, PowChoice::Off, MiningJob::default()).await?;
+        // The stream's own relays, where its chat lives.
+        let relays = relays_of(stream);
+        if !relays.is_empty() {
+            let _ = self.client.send_event(&p.event).to(relays).await;
+        }
+        Ok(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streams_parse_and_name_their_host() {
+        let service = Keys::generate();
+        let streamer = Keys::generate().public_key();
+        let e = EventBuilder::new(Kind::from(30311), "")
+            .tags([
+                Tag::identifier("s1"),
+                Tag::parse(["streaming", "https://cdn.test/live.m3u8"]).unwrap(),
+                Tag::parse(["p", &streamer.to_hex(), "", "Host"]).unwrap(),
+                Tag::parse(["relays", "wss://relay.test", "wss://two.test"]).unwrap(),
+            ])
+            .finalize(&service)
+            .unwrap();
+        assert_eq!(host(&e), streamer);
+        assert_eq!(stream_url(&e).as_deref(), Some("https://cdn.test/live.m3u8"));
+        assert_eq!(relays_of(&e).len(), 2);
+        let spec = format!("30311:{}:s1", service.public_key().to_hex());
+        assert_eq!(parse_address(&spec).unwrap().identifier, "s1");
+        assert!(parse_address(&format!("30023:{}:x", service.public_key().to_hex())).is_none());
+    }
+}

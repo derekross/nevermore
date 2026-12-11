@@ -12,6 +12,8 @@ Rectangle {
     property bool trusted: false
     property bool onScreen: true
     property bool started: trusted && MediaPrefs.autoplayVideos
+    /// Take the playing slot when shown (a stream you opened on purpose).
+    property bool claim: false
     readonly property bool active: started && onScreen && MediaPrefs.playing === url
     implicitHeight: 240
     color: "black"
@@ -21,7 +23,10 @@ Rectangle {
     function hostOf(u) { const m = /^https?:\/\/([^\/]+)/.exec(u); return m ? m[1] : "an unknown server" }
 
     onOnScreenChanged: if (onScreen && started && MediaPrefs.playing === "") MediaPrefs.playing = url
-    Component.onCompleted: if (started && onScreen && MediaPrefs.playing === "") MediaPrefs.playing = url
+    Component.onCompleted: if (started && onScreen && (claim || MediaPrefs.playing === "")) MediaPrefs.playing = url
+    onUrlChanged: if (claim && started && url.length > 0) MediaPrefs.playing = url
+    // (Whether you follow the host can be known after the URL.)
+    onStartedChanged: if (claim && started && url.length > 0) MediaPrefs.playing = url
     onActiveChanged: active ? media.play() : media.pause()
 
     MediaPlayer {
@@ -30,6 +35,8 @@ Rectangle {
         loops: MediaPlayer.Infinite
         videoOutput: output
         audioOutput: AudioOutput { muted: MediaPrefs.videoMuted }
+        // play() can run before the source is set: start once it's loaded.
+        onMediaStatusChanged: if (player.active && mediaStatus === MediaPlayer.LoadedMedia) play()
     }
     VideoOutput { id: output; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit }
 

@@ -264,13 +264,39 @@ impl Core {
         }
 
         // The zap request, signed by your signer.
-        let relays: Vec<RelayUrl> =
+        let mut relays: Vec<RelayUrl> =
             self.user_relays.read().await.iter().filter_map(|r| RelayUrl::parse(r).ok()).take(5).collect();
+        // Zapping something addressable (a stream, an article): name it by
+        // its address too, so the receipt shows where it belongs (a stream's
+        // chat lists zaps by `a`), and send the receipt to a stream's relays.
+        let zapped = match target.event {
+            Some(id) => self.event(&id).await,
+            None => None,
+        };
+        let coordinate = zapped
+            .as_ref()
+            .filter(|e| e.kind.is_addressable())
+            .map(|e| Coordinate::new(e.kind, e.pubkey).identifier(e.tags.identifier().unwrap_or_default()));
+        if let Some(e) = zapped.as_ref().filter(|e| e.kind.as_u16() == 30311) {
+            let theirs = e
+                .tags
+                .iter()
+                .filter(|t| t.kind() == "relays")
+                .flat_map(|t| t.as_slice().iter().skip(1))
+                .filter_map(|u| RelayUrl::parse(u).ok())
+                .take(4);
+            for r in theirs {
+                if !relays.contains(&r) {
+                    relays.push(r);
+                }
+            }
+        }
         let mut data = ZapRequestData::new(target.recipient, relays).amount(msats).message(target.message.clone());
         if let Some(lnurl) = encode_lnurl(&endpoint) {
             data = data.lnurl(lnurl);
         }
         data.event_id = target.event;
+        data.event_coordinate = coordinate;
         let unsigned = data.into_event_builder().finalize_unsigned(me);
         let request = self.sign_only(unsigned, &format!("zap {} sats", target.sats)).await?;
 

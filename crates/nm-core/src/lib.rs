@@ -18,6 +18,7 @@ pub mod feedspec;
 pub mod gifs;
 pub mod links;
 mod lists;
+pub mod live;
 pub mod mcp;
 pub mod polls;
 pub mod pow;

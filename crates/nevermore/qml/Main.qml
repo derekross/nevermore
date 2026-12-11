@@ -36,7 +36,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
-            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
+            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
     // The active deck's columns, kept in step with Decks by id: a column
@@ -244,7 +244,7 @@ Window {
     // Links from note content. nostr: and hashtag: stay in the app.
     function openLink(link) {
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
-            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("assistant")
+            || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant")
             || link === "bookmarks" || link === "messages") detail.open(link)
         else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
