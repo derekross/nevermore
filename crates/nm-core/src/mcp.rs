@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::ai::Backend;
@@ -51,27 +52,56 @@ pub(crate) fn private_dir() -> std::io::Result<PathBuf> {
 /// Start answering tool calls for `core`. Lives as long as the app.
 pub fn serve(core: Arc<Core>) -> std::io::Result<Endpoint> {
     let dir = private_dir()?;
-    let socket = dir.join("tools.sock");
-    let listener = UnixListener::bind(&socket)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-    }
     let token = random_hex();
     let expected = token.clone();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let core = core.clone();
-            let expected = expected.clone();
-            tokio::spawn(async move { answer(core, stream, &expected).await });
-        }
-    });
+    // Unix: a socket in a folder only you can open. Windows: a named pipe
+    // with a random name (only your account can open it by default).
+    #[cfg(unix)]
+    let socket = {
+        let socket = dir.join("tools.sock");
+        let listener = UnixListener::bind(&socket)?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let core = core.clone();
+                let expected = expected.clone();
+                tokio::spawn(async move { answer(core, stream, &expected).await });
+            }
+        });
+        socket
+    };
+    #[cfg(windows)]
+    let socket = {
+        use tokio::net::windows::named_pipe::ServerOptions;
+        let name = format!(r"\\.\pipe\nevermore-assistant-{}", &random_hex()[..16]);
+        let mut server = ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true).create(&name)?;
+        let pipe = name.clone();
+        tokio::spawn(async move {
+            loop {
+                if server.connect().await.is_err() {
+                    break;
+                }
+                let connected = server;
+                server = match ServerOptions::new().reject_remote_clients(true).create(&pipe) {
+                    Ok(s) => s,
+                    Err(_) => break,
+                };
+                let core = core.clone();
+                let expected = expected.clone();
+                tokio::spawn(async move { answer(core, connected, &expected).await });
+            }
+        });
+        PathBuf::from(name)
+    };
     Ok(Endpoint { socket, token, dir })
 }
 
-async fn answer(core: Arc<Core>, stream: UnixStream, token: &str) {
-    let (read, mut write) = stream.into_split();
+async fn answer<S>(core: Arc<Core>, stream: S, token: &str)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read.take(MAX_LINE as u64 * 64)).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let req: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
@@ -102,8 +132,11 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    #[cfg(unix)]
     let app = UnixStream::connect(socket).await?;
-    let (app_read, mut app_write) = app.into_split();
+    #[cfg(windows)]
+    let app = tokio::net::windows::named_pipe::ClientOptions::new().open(socket)?;
+    let (app_read, mut app_write) = tokio::io::split(app);
     let mut app_lines = BufReader::new(app_read).lines();
     let mut lines = BufReader::new(input).lines();
     while let Some(line) = lines.next_line().await? {

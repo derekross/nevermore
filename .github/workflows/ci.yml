@@ -63,3 +63,24 @@ jobs:
           cargo build --locked -p nevermore
       - name: Unit tests
         run: cargo test --locked --workspace --exclude nevermore
+
+  # Experimental until it has passed once (see the macOS job).
+  windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.9.*"
+          modules: "qtmultimedia qtshadertools"
+      - name: Install Opus
+        run: vcpkg install opus:x64-windows-static-md
+      - name: Build
+        env:
+          VCPKG_ROOT: C:\vcpkg
+          OPUS_STATIC: "1"
+        run: cargo build --locked -p nevermore
+      - name: Unit tests
+        run: cargo test --locked --workspace --exclude nevermore

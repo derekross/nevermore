@@ -1,0 +1,3 @@
+[env]
+# The Opus source bundled for Windows/macOS builds predates CMake 4's minimum.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"

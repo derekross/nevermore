@@ -16,3 +16,7 @@ serde_json = "1"
 [dev-dependencies]
 tokio = { workspace = true }
 nostr = { workspace = true, features = ["std", "os-rng"] }
+
+# Windows has no system OpenSSL for SQLCipher: build one in.
+[target.'cfg(windows)'.dependencies]
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
