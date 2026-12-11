@@ -166,6 +166,18 @@ pub mod qobject {
         /// Take an author off the "not spam" list.
         #[qinvokable]
         fn unsafelist(self: Pin<&mut Actions>, pubkey_hex: &QString);
+        /// Where the composer records a voice note (a private folder in memory).
+        #[qinvokable]
+        #[cxx_name = "voiceRecordingUrl"]
+        fn voice_recording_url(self: &Actions) -> QString;
+        /// Post a recorded voice note; a reply when `parent_id` is set.
+        #[qinvokable]
+        #[cxx_name = "postVoice"]
+        fn post_voice(self: Pin<&mut Actions>, url: &QString, duration_ms: i64, parent_id: &QString);
+        /// Delete a recording that won't be posted.
+        #[qinvokable]
+        #[cxx_name = "discardRecording"]
+        fn discard_recording(self: &Actions, url: &QString);
         /// Add or remove a NIP-85 trust provider (rank cards for strangers).
         #[qinvokable]
         #[cxx_name = "setTrustProvider"]
@@ -809,6 +821,44 @@ impl qobject::Actions {
             core.unsafelist(pk).await;
             let _ = qt.queue(|this| this.refresh_safety());
         });
+    }
+
+    pub fn discard_recording(&self, url: &QString) {
+        let raw = url.to_string();
+        let path = std::path::PathBuf::from(raw.strip_prefix("file://").unwrap_or(&raw));
+        if crate::messages::private_dir().is_some_and(|d| path.starts_with(d)) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    pub fn voice_recording_url(&self) -> QString {
+        crate::messages::new_recording_url("m4a")
+    }
+
+    pub fn post_voice(self: Pin<&mut Self>, url: &QString, duration_ms: i64, parent_id: &QString) {
+        let raw = url.to_string();
+        let path = std::path::PathBuf::from(raw.strip_prefix("file://").unwrap_or(&raw));
+        // Only recordings this app made, from its private folder.
+        if !crate::messages::private_dir().is_some_and(|d| path.starts_with(d)) {
+            return;
+        }
+        let parent = EventId::from_hex(&parent_id.to_string()).ok();
+        let secs = (duration_ms.max(0) as u64).div_ceil(1000);
+        self.run(
+            if parent.is_some() { "Sent your voice reply" } else { "Posted your voice note" },
+            false,
+            move |core, _| async move {
+                let name =
+                    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "voice.m4a".into());
+                let bytes = tokio::fs::read(&path)
+                    .await
+                    .map_err(|e| nm_core::CoreError::Publish(format!("couldn't read the recording: {e}")))?;
+                let result = core.post_voice(bytes, &name, secs, &[], parent.as_ref()).await;
+                // The recording isn't kept either way.
+                let _ = tokio::fs::remove_file(&path).await;
+                result
+            },
+        );
     }
 
     pub fn set_trust_provider(self: Pin<&mut Self>, service: &QString, relay: &QString, add: bool) {

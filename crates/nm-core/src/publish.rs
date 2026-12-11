@@ -164,6 +164,14 @@ impl Core {
         pow: PowChoice,
         job: MiningJob,
     ) -> Result<Published, CoreError> {
+        // Media: URLs appended to the text, NIP-92 imeta tags (as for notes).
+        let (content, media_tags) = crate::note_with_media(text, media);
+        let builder = self.comment_builder(parent, &content).await?;
+        self.publish(builder.tags(media_tags), pow, job).await
+    }
+
+    /// A NIP-22 comment on `parent`, rooted where its thread is rooted.
+    pub(crate) async fn comment_builder(&self, parent: &EventId, content: &str) -> Result<EventBuilder, CoreError> {
         let parent = self.event(parent).await.ok_or(CoreError::NotFound)?;
         let target = |e: &Event| CommentTarget::event(e.id, e.kind, Some(e.pubkey), None);
         // The thread's root: a comment's root scope, a kind 1 reply's NIP-10
@@ -176,9 +184,7 @@ impl Core {
                     .flatten()
             })
         };
-        // Media: URLs appended to the text, NIP-92 imeta tags (as for notes).
-        let (content, media_tags) = crate::note_with_media(text, media);
-        let mut builder = CommentBuilder::new(&content, target(&parent));
+        let mut builder = CommentBuilder::new(content, target(&parent));
         if parent.kind == Kind::Comment {
             if let Some(root) = nip22::extract_root(&parent) {
                 builder = builder.root(root);
@@ -190,7 +196,51 @@ impl Core {
         } else {
             builder = builder.root(target(&parent));
         }
-        self.publish(builder.into_event_builder().tags(media_tags), pow, job).await
+        Ok(builder.into_event_builder())
+    }
+
+    /// Post a voice note (NIP-A0): upload the recording to your Blossom
+    /// servers, then publish kind 1222, or kind 1244 (NIP-22 shaped) when
+    /// replying. `waveform` is optional (0–100 values).
+    pub async fn post_voice(
+        self: &Arc<Self>,
+        bytes: Vec<u8>,
+        name: &str,
+        duration_secs: u64,
+        waveform: &[u8],
+        parent: Option<&EventId>,
+    ) -> Result<Published, CoreError> {
+        if duration_secs > 600 {
+            return Err(CoreError::Publish("voice notes are meant to be short (a minute or so)".into()));
+        }
+        let up = self.upload(bytes, name).await?;
+        let mut imeta = vec![
+            "imeta".to_string(),
+            format!("url {}", up.url),
+            format!("m {}", up.mime),
+            format!("x {}", up.sha256),
+            format!("size {}", up.size),
+        ];
+        if duration_secs > 0 {
+            imeta.push(format!("duration {duration_secs}"));
+        }
+        if !waveform.is_empty() {
+            let w: Vec<String> = waveform.iter().take(100).map(|v| v.min(&100).to_string()).collect();
+            imeta.push(format!("waveform {}", w.join(" ")));
+        }
+        imeta.extend(up.mirrors.iter().map(|m| format!("fallback {m}")));
+        let imeta = Tag::parse(imeta).map_err(|e| CoreError::Publish(e.to_string()))?;
+        let builder = match parent {
+            None => EventBuilder::new(Kind::from(crate::feeds::KIND_VOICE), &up.url)
+                .tags([imeta, Tag::parse(["alt", "Voice message"]).expect("valid alt tag")]),
+            Some(parent) => {
+                // The same NIP-22 tags a text reply gets, on kind 1244.
+                let mut b = self.comment_builder(parent, &up.url).await?;
+                b.kind = Kind::from(crate::feeds::KIND_VOICE_REPLY);
+                b.tags([imeta, Tag::parse(["alt", "Voice reply"]).expect("valid alt tag")])
+            }
+        };
+        self.publish(builder, PowChoice::Off, MiningJob::new()).await
     }
 
     /// React to an event ("+" is a like).

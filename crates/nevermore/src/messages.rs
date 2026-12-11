@@ -409,6 +409,13 @@ impl qobject::Messages {
     }
 
     pub fn recording_url(&self) -> QString {
+        new_recording_url("ogg")
+    }
+}
+
+/// A fresh file URL in the private folder to record into.
+pub(crate) fn new_recording_url(ext: &str) -> QString {
+    {
         let Some(dir) = private_dir() else { return QString::default() };
         let _ = std::fs::create_dir_all(&dir);
         #[cfg(unix)]
@@ -420,11 +427,11 @@ impl qobject::Messages {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or_default();
-        QString::from(format!("file://{}/voice-{n}.ogg", dir.display()).as_str())
+        QString::from(format!("file://{}/voice-{n}.{ext}", dir.display()).as_str())
     }
 }
 
 /// The private folder for opened files and recordings (in memory).
-fn private_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn private_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR").map(|d| std::path::PathBuf::from(d).join("nevermore-files"))
 }

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtMultimedia
 import app.nevermore
 
 // Write a note, or reply to one. Proof of work is optional per post.
@@ -146,6 +147,55 @@ Popup {
                     border.width: gifButton.visualFocus ? 2 : 1; border.color: gifButton.visualFocus ? Skin.link : Skin.line }
             }
         }
+        // Voice note (NIP-A0): record, then it's uploaded and posted.
+        Button {
+            id: voiceButton
+            Layout.leftMargin: 20
+            enabled: !Actions.busy && !Actions.uploading
+            readonly property bool recording: voiceRecorder.active
+            text: recording ? "■ Stop and " + (composer.replyTo ? "send" : "post") + "  " + voiceRecorder.clock : "🎙 Voice note"
+            Accessible.name: recording ? "Stop recording and post the voice note" : "Record a voice note"
+            onClicked: recording ? voiceRecorder.item.finish() : voiceRecorder.active = true
+            contentItem: Text { text: voiceButton.text; color: voiceButton.recording ? Skin.dangerText : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            background: Rectangle { implicitHeight: 32; implicitWidth: voiceButton.contentItem.implicitWidth + 24
+                radius: Skin.pill > 0 ? 16 : 0; color: "transparent"
+                border.width: voiceButton.visualFocus || voiceButton.recording ? 2 : 1
+                border.color: voiceButton.recording ? Skin.danger : voiceButton.visualFocus ? Skin.link : Skin.line }
+        }
+        // The microphone is open only while recording; a minute at most.
+        Loader {
+            id: voiceRecorder
+            active: false
+            property string clock: "0:00"
+            property bool discard: false
+            sourceComponent: Item {
+                function finish() { rec.stop() }
+                CaptureSession {
+                    audioInput: AudioInput {}
+                    recorder: MediaRecorder {
+                        id: rec
+                        outputLocation: Actions.voiceRecordingUrl()
+                        mediaFormat { fileFormat: MediaFormat.Mpeg4Audio; audioCodec: MediaFormat.AudioCodec.AAC }
+                        onDurationChanged: {
+                            const s = Math.floor(duration / 1000)
+                            voiceRecorder.clock = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
+                            if (duration >= 60000) stop()
+                        }
+                        onRecorderStateChanged: {
+                            if (recorderState === MediaRecorder.StoppedState && actualLocation.toString().length > 0) {
+                                if (voiceRecorder.discard) Actions.discardRecording(actualLocation.toString())
+                                else Actions.postVoice(actualLocation.toString(), duration, composer.replyTo ? composer.replyTo.id : "")
+                                voiceRecorder.active = false
+                            }
+                        }
+                        onErrorOccurred: (error, msg) => { Actions.notify("Couldn't record: " + msg); voiceRecorder.active = false }
+                    }
+                }
+                Component.onCompleted: rec.record()
+            }
+            onActiveChanged: if (active) { clock = "0:00"; discard = false }
+        }
         GifPicker { id: gifPicker }
         FileDialog {
             id: fileDialog
@@ -199,8 +249,11 @@ Popup {
             }
             Button {
                 id: cancelButton
-                text: Actions.busy ? "Stop" : "Cancel"
-                onClicked: Actions.busy ? Actions.cancel() : composer.close()
+                text: voiceRecorder.active ? "Discard" : Actions.busy ? "Stop" : "Cancel"
+                onClicked: {
+                    if (voiceRecorder.active) { voiceRecorder.discard = true; voiceRecorder.item.finish(); return }
+                    Actions.busy ? Actions.cancel() : composer.close()
+                }
                 contentItem: Text { text: cancelButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { implicitWidth: 90; implicitHeight: 40; radius: Skin.pill > 0 ? 20 : 0; color: "transparent"

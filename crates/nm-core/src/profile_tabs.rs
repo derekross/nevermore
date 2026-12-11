@@ -71,8 +71,8 @@ pub fn tab_spec(pk: &PublicKey, tab: &str) -> Option<FeedSpec> {
     let me = vec![pk.to_hex()];
     let q = |kinds: &[u16]| Query { kinds: kinds.to_vec(), authors: me.clone(), ..Default::default() };
     let (sources, filters) = match tab {
-        "notes" => (vec![q(&[1, 6, 16])], PostFilters { replies: Replies::Hide, ..Default::default() }),
-        "replies" => (vec![q(&[1, 1111])], PostFilters { replies: Replies::Only, ..Default::default() }),
+        "notes" => (vec![q(&[1, 6, 16, 1222])], PostFilters { replies: Replies::Hide, ..Default::default() }),
+        "replies" => (vec![q(&[1, 1111, 1244])], PostFilters { replies: Replies::Only, ..Default::default() }),
         "media" => (vec![q(&[1, 20, 21, 22, 34235, 34236])], PostFilters { media_only: true, ..Default::default() }),
         "articles" => (vec![q(&[30023])], PostFilters::default()),
         "live" => {

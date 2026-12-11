@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtMultimedia
 import app.nevermore
 
 // Cards for kinds beyond notes (built in Rust: kinds.rs). All text is plain;
@@ -20,7 +21,7 @@ ColumnLayout {
     readonly property var labels: ({ picture: "Picture", video: "Video", highlight: "Highlight", poll: "Poll",
         calendar: "Event", listing: "For sale", repo: "Git repository", issue: "Issue", patch: "Patch",
         app: "App", site: "Website", emoji: "Emoji set", live: "Live stream", room: "Audio room",
-        people: "People", theme: "Theme" })
+        people: "People", theme: "Theme", voice: "Voice note", vouch: "Vouch request" })
 
     function fmtTime(t, tz) {
         const d = new Date(t * 1000)
@@ -123,6 +124,13 @@ ColumnLayout {
                     font.family: modelData.startsWith("git clone") ? "monospace" : Skin.bodyFont
                     font.pixelSize: Skin.bodySize - 2
                 }
+            }
+            // Voice note: play button, waveform, length.
+            Loader {
+                Layout.fillWidth: true
+                active: kc.type === "voice"
+                visible: active
+                sourceComponent: voiceView
             }
             // Calendar: going / maybe / can't, with counts.
             Loader {
@@ -261,6 +269,81 @@ ColumnLayout {
         onClicked: kc.open(kc.info.links[0].url)
         contentItem: Text { text: hlOpen.text + "  ↗"; color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 13 }
         background: Rectangle { color: "transparent"; border.width: hlOpen.visualFocus ? 2 : 0; border.color: Skin.link }
+    }
+
+    Component {
+        id: voiceView
+        RowLayout {
+            id: vv
+            spacing: 10
+            readonly property string url: kc.info.audio || ""
+            readonly property var bars: (kc.info.waveform && kc.info.waveform.length > 0) ? kc.info.waveform : Array(40).fill(30)
+            // The audio loads only when you press play (its server sees your IP).
+            property bool started: false
+            readonly property bool active: started && MediaPrefs.playing === url
+            readonly property real total: player.duration > 0 ? player.duration / 1000 : (kc.info.duration || 0)
+            readonly property real progress: total > 0 ? (player.position / 1000) / total : 0
+            MediaPlayer {
+                id: player
+                source: vv.started ? vv.url : ""
+                audioOutput: AudioOutput {}
+                onMediaStatusChanged: if (vv.active && mediaStatus === MediaPlayer.LoadedMedia) play()
+                onPlaybackStateChanged: if (playbackState === MediaPlayer.StoppedState && vv.active && position > 0) MediaPrefs.playing = ""
+            }
+            onActiveChanged: if (!active && player.playbackState === MediaPlayer.PlayingState) player.pause()
+            Button {
+                id: playButton
+                Layout.preferredWidth: 36
+                Layout.preferredHeight: 36
+                enabled: vv.url.length > 0
+                Accessible.name: player.playbackState === MediaPlayer.PlayingState ? "Pause voice note" : "Play voice note"
+                onClicked: {
+                    if (player.playbackState === MediaPlayer.PlayingState) { player.pause(); return }
+                    MediaPrefs.playing = vv.url
+                    if (!vv.started) vv.started = true
+                    else player.play()
+                }
+                contentItem: Text { text: player.playbackState === MediaPlayer.PlayingState ? "❚❚" : "▶"; color: Skin.onAccent
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.pixelSize: 13 }
+                background: Rectangle { radius: 18; color: playButton.enabled ? Skin.accent : Skin.line
+                    border.width: playButton.visualFocus ? 2 : 0; border.color: Skin.link }
+            }
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 32
+                Row {
+                    id: waveRow
+                    anchors.fill: parent
+                    spacing: 2
+                    readonly property real barW: Math.max(1, (width - spacing * (vv.bars.length - 1)) / vv.bars.length)
+                    Repeater {
+                        model: vv.bars
+                        Rectangle {
+                            required property var modelData
+                            required property int index
+                            width: waveRow.barW
+                            height: Math.max(3, waveRow.height * Math.min(100, modelData) / 100)
+                            anchors.verticalCenter: parent.verticalCenter
+                            radius: width / 2
+                            color: (index + 0.5) / vv.bars.length <= vv.progress ? Skin.accent : Skin.textMuted
+                            opacity: (index + 0.5) / vv.bars.length <= vv.progress ? 1 : 0.45
+                        }
+                    }
+                }
+                // Click the waveform to jump there.
+                TapHandler {
+                    enabled: vv.started && player.seekable
+                    onTapped: (ev) => player.position = Math.floor(player.duration * ev.position.x / waveRow.width)
+                }
+            }
+            Text {
+                readonly property int secs: Math.round(player.position > 0 ? player.position / 1000 : vv.total)
+                text: Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0")
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: 12
+            }
+        }
     }
 
     Component {

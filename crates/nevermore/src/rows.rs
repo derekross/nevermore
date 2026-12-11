@@ -213,6 +213,8 @@ pub fn row(event: &Event) -> Row {
             (String::new(), action)
         }
         Kind::TextNote | Kind::Comment => (preview(&event.content, 2000), String::new()),
+        // Voice notes: the card plays them; the URL isn't text.
+        k if matches!(k.as_u16(), 1222 | 1244) => (String::new(), String::new()),
         // Kinds without their own renderer yet (M4): name and description
         // from the usual tags, labelled with what they are.
         k => {

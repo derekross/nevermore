@@ -102,6 +102,16 @@ fn when(secs: Option<&str>) -> Option<u64> {
 }
 
 /// The card for an event, or None for kinds drawn as notes.
+/// A field from the event's first `imeta` tag ("url https://…" → "https://…").
+fn imeta_field(e: &Event, name: &str) -> Option<String> {
+    let prefix = format!("{name} ");
+    e.tags
+        .iter()
+        .filter(|t| t.kind() == "imeta")
+        .flat_map(|t| t.as_slice().iter().skip(1))
+        .find_map(|f| f.strip_prefix(&prefix).map(|v| v.trim().to_string()))
+}
+
 pub fn card(e: &Event) -> Option<Value> {
     let k = e.kind.as_u16();
     let mut c = Map::new();
@@ -307,6 +317,37 @@ pub fn card(e: &Event) -> Option<Value> {
             meta.push(format!("{} people", e.tags.public_keys().count()));
             "people"
         }
+        // Voice notes (NIP-A0): the audio, its waveform and length.
+        1222 | 1244 => {
+            let url = web(e.content.trim()).or_else(|| imeta_field(e, "url").and_then(|u| web(&u)));
+            put("audio", json!(url));
+            let wave: Vec<u32> = imeta_field(e, "waveform")
+                .map(|w| {
+                    w.split_whitespace()
+                        .filter_map(|n| n.parse::<f64>().ok())
+                        .map(|n| n.clamp(0.0, 100.0) as u32)
+                        .collect()
+                })
+                .unwrap_or_default();
+            // At most 64 bars: average neighbouring values.
+            let bars: Vec<u32> = if wave.len() > 64 {
+                let step = wave.len() as f64 / 64.0;
+                (0..64)
+                    .map(|i| {
+                        let (a, b) = ((i as f64 * step) as usize, (((i + 1) as f64 * step) as usize).min(wave.len()));
+                        let part = &wave[a..b.max(a + 1)];
+                        part.iter().sum::<u32>() / part.len() as u32
+                    })
+                    .collect()
+            } else {
+                wave
+            };
+            put("waveform", json!(bars));
+            if let Some(d) = imeta_field(e, "duration").and_then(|d| d.parse::<f64>().ok()).filter(|d| *d > 0.0) {
+                put("duration", json!(d.round() as u64));
+            }
+            "voice"
+        }
         // A request to vouch for someone's new key: opens the old profile,
         // where the claim and the vouch button are.
         31872 => {
@@ -348,6 +389,23 @@ mod tests {
             .tags(tags.iter().map(|t| Tag::parse(t.iter().copied()).unwrap()))
             .finalize(&keys)
             .unwrap()
+    }
+
+    #[test]
+    fn voice_notes_have_audio_waveform_and_duration() {
+        let wave: Vec<String> = (0..128).map(|i| (i % 101).to_string()).collect();
+        let v = ev(
+            1222,
+            "https://blossom.example/abc.m4a",
+            &[&["imeta", "url https://blossom.example/abc.m4a", &format!("waveform {}", wave.join(" ")), "duration 8"]],
+        );
+        let c = card(&v).unwrap();
+        assert_eq!(c["type"], "voice");
+        assert_eq!(c["audio"], "https://blossom.example/abc.m4a");
+        assert_eq!(c["duration"], 8);
+        assert_eq!(c["waveform"].as_array().unwrap().len(), 64);
+        let bare = card(&ev(1244, "javascript:alert(1)", &[])).unwrap();
+        assert!(bare.get("audio").is_none(), "only web audio");
     }
 
     #[test]

@@ -176,12 +176,18 @@ pub fn resolve_link(link: &str) -> Option<LinkTarget> {
     }
 }
 
+/// NIP-A0 voice notes: a root message and a reply (NIP-22 shaped).
+pub const KIND_VOICE: u16 = 1222;
+pub const KIND_VOICE_REPLY: u16 = 1244;
+
 /// Is this a reply? Kind 1111 always is. A kind 1 is a reply when it has an
 /// `e` tag marked `root` or `reply`, or an unmarked (legacy positional) `e`
 /// tag. `e` tags marked `mention`, and `q` quotes, don't make it a reply.
 pub fn is_reply(event: &Event) -> bool {
     match event.kind {
+        // NIP-22 comments, and NIP-A0 voice replies (which follow NIP-22).
         Kind::Comment => true,
+        k if k.as_u16() == KIND_VOICE_REPLY => true,
         Kind::TextNote => event.tags.iter().any(|t| {
             let s = t.as_slice();
             s.first().map(String::as_str) == Some("e")
@@ -223,7 +229,9 @@ pub fn reply_parent(event: &Event) -> Option<ParentRef> {
         tags.iter().filter(move |s| s.first().map(String::as_str) == Some(name))
     }
     match event.kind {
-        Kind::Comment => named(&tags, "e").next().or_else(|| named(&tags, "E").next()).and_then(|s| make(s, 3)),
+        k if k == Kind::Comment || k.as_u16() == KIND_VOICE_REPLY => {
+            named(&tags, "e").next().or_else(|| named(&tags, "E").next()).and_then(|s| make(s, 3))
+        }
         Kind::TextNote => {
             let marked =
                 |m: &str| named(&tags, "e").find(|s| s.get(3).map(String::as_str) == Some(m)).and_then(|s| make(s, 4));
@@ -243,10 +251,12 @@ pub fn reply_parents(event: &Event) -> Vec<EventId> {
     let mut out = Vec::new();
     for tag in event.tags.iter() {
         let s = tag.as_slice();
-        let is_parent = matches!(
-            (s.first().map(String::as_str), event.kind),
-            (Some("e"), Kind::TextNote) | (Some("e"), Kind::Comment) | (Some("E"), Kind::Comment)
-        );
+        let comment = event.kind == Kind::Comment || event.kind.as_u16() == KIND_VOICE_REPLY;
+        let is_parent = match s.first().map(String::as_str) {
+            Some("e") => event.kind == Kind::TextNote || comment,
+            Some("E") => comment,
+            _ => false,
+        };
         if is_parent
             && let Some(id) = s.get(1).and_then(|h| EventId::from_hex(h).ok())
             && !out.contains(&id)
@@ -362,7 +372,7 @@ impl Core {
                 let mut authors = self.wait_for_follows(&account, Duration::from_secs(8)).await;
                 authors.push(account);
                 let kinds = if kind == FeedKind::Following {
-                    vec![Kind::TextNote, Kind::Repost, Kind::GenericRepost]
+                    vec![Kind::TextNote, Kind::Repost, Kind::GenericRepost, Kind::from(KIND_VOICE)]
                 } else {
                     vec![Kind::LongFormTextNote]
                 };
@@ -371,11 +381,16 @@ impl Core {
             FeedKind::Conversations => {
                 let mut authors = self.wait_for_follows(&account, Duration::from_secs(8)).await;
                 authors.push(account);
-                vec![Filter::new().authors(authors).kinds([Kind::TextNote, Kind::Comment])]
+                vec![Filter::new().authors(authors).kinds([
+                    Kind::TextNote,
+                    Kind::Comment,
+                    Kind::from(KIND_VOICE_REPLY),
+                ])]
             }
             FeedKind::Notifications => vec![Filter::new().pubkey(account).kinds([
                 Kind::TextNote,
                 Kind::Comment,
+                Kind::from(KIND_VOICE_REPLY),
                 Kind::Reaction,
                 Kind::Repost,
                 Kind::GenericRepost,
@@ -412,14 +427,16 @@ impl Core {
                 let focus = *id;
                 vec![
                     Filter::new().ids(chain.iter().copied().chain([focus])),
-                    Filter::new().event(focus).kinds([Kind::TextNote, Kind::Comment]),
+                    Filter::new().event(focus).kinds([Kind::TextNote, Kind::Comment, Kind::from(KIND_VOICE_REPLY)]),
                     // Opened at the root: the whole conversation under it.
                     Filter::new()
                         .custom_tag(SingleLetterTag::from_char('E').expect("E is a valid tag"), focus.to_hex())
-                        .kind(Kind::Comment),
+                        .kinds([Kind::Comment, Kind::from(KIND_VOICE_REPLY)]),
                 ]
             }
-            FeedKind::Hashtag(tag) => vec![Filter::new().hashtag(tag).kinds([Kind::TextNote, Kind::Comment])],
+            FeedKind::Hashtag(tag) => {
+                vec![Filter::new().hashtag(tag).kinds([Kind::TextNote, Kind::Comment, Kind::from(KIND_VOICE)])]
+            }
             FeedKind::Search(text) => {
                 vec![Filter::new().search(text).kinds([Kind::TextNote, Kind::Comment, Kind::LongFormTextNote])]
             }
