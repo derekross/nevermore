@@ -1,0 +1,121 @@
+# Nevermore
+
+A Nostr desktop client built around columns. It has a web of trust that
+decides what gets through, and an assistant that organizes what you see.
+Rust and Qt 6, native on Linux (and at home on Omarchy), written to stay
+portable to macOS and Windows.
+
+![Columns in the Gothic skin](docs/screenshots/deck-gothic.png)
+
+## What it does
+
+- **Columns and decks.** Notes, conversations, notifications, articles,
+  search, profiles, hashtags, relays, lists, or any custom column you build.
+  Decks group columns and sync between your devices, encrypted to you.
+- **Tell it what you want to see.** Ask for "a feed of Rust devs talking about
+  relays, no memes" and the assistant (Claude Code, or OpenCode with a local
+  model) compiles it into an ordinary column form you can read and edit. After
+  that, the column runs without the assistant.
+- **Web of trust.** Spam from strangers is collapsed, never deleted, with the
+  reason shown. Scores come from your own follow graph, with optional NIP-85
+  trust providers.
+- **Compromised and migrated keys.** When people you follow vouch that an
+  account was compromised and its owner moved to a new key, you see a warning
+  on the profile and on its posts, with a link to the new account.
+- **Messages.** Private messages (NIP-17), with files and voice messages,
+  and a Requests inbox for strangers.
+- **Rich content.** Articles with highlights and drafts, pictures, video,
+  polls, calendar events, listings, git, apps, nsites, badges, and Ditto
+  profile themes and avatar shapes.
+- **Live.** zap.stream streams with chat and zaps, and Nests audio rooms:
+  listen, raise your hand, speak, or start your own room.
+- **Three skins.** Gothic, Neon, and Omarchy, which follows your live Omarchy
+  theme. `Ctrl+Shift+S` cycles them.
+
+<table>
+<tr>
+<td><img src="docs/screenshots/profile-neon.png" alt="A profile in the Neon skin"></td>
+<td><img src="docs/screenshots/nests-room-neon.png" alt="A Nests audio room"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/article-omarchy.png" alt="An article in the Omarchy skin"></td>
+<td><img src="docs/screenshots/palette-omarchy.png" alt="The command palette"></td>
+</tr>
+</table>
+
+## Security
+
+- **Your key never enters the app.** There is no nsec login. Nevermore signs
+  through a remote signer (NIP-46) such as Opal, and every signature is logged.
+- **Secrets stay in the system keyring.** Signer secrets, the wallet
+  connection and the database key never go in files, logs or command lines.
+- **Everything stored is encrypted.** The local database is SQLCipher.
+- **The assistant can't act on its own.** It reads and organizes. Anything that
+  would be signed (a post, a follow, a zap) waits in an approval tray for you.
+- **Lists are edited, never replaced.** Follows, mutes and bookmarks are
+  changed one entry at a time, and nothing is written if the current list
+  can't be read.
+- **Untrusted content is plain text.** Links show where they really go, and
+  media from people you don't follow loads only when you click it.
+- **Wallet limits.** Zaps have a per-zap cap, a daily budget, and a
+  confirmation threshold.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| `h` / `l` | previous / next column |
+| `j` / `k` | next / previous note |
+| `r` / `f` / `b` / `z` | reply / like / repost / zap |
+| `n` | new note |
+| `a` / `e` | add / edit a column |
+| `/` | search |
+| `Ctrl+K` | command palette and assistant |
+| `Ctrl+Tab` | next deck |
+| `Ctrl+,` | settings |
+
+## Building
+
+Needs Rust (stable), Qt 6 (tested with 6.12: base, declarative, multimedia, svg,
+shadertools), Opus and ALSA. A Secret Service keyring (GNOME Keyring or
+KWallet) must be running.
+
+```sh
+# Arch
+sudo pacman -S --needed rustup qt6-base qt6-declarative qt6-multimedia qt6-svg \
+  qt6-shadertools opus alsa-lib openssl perl
+cargo run --release -p nevermore
+```
+
+Arch package: `cd packaging/arch && makepkg -si`.
+
+macOS and Windows builds run in CI as experimental jobs.
+
+## Testing
+
+```sh
+cargo test --workspace              # unit tests
+cargo test --workspace -- --ignored # end-to-end, needs `nak` for a local relay
+```
+
+- `packaging/dev/audio-device-test.sh` runs speakers, microphone and voice
+  notes through PipeWire on a silent virtual device.
+- `packaging/dev/nests-web-interop/run.sh` checks Nests audio both ways against
+  the Nests web client, on Nests' servers, using throwaway keys.
+
+## Layout
+
+| Crate | What |
+|---|---|
+| `nevermore` | the app: Qt Quick UI (QML) and its Rust bridge (cxx-qt) |
+| `nm-core` | relays, feeds, publishing, messages, zaps, media, sync |
+| `nm-store` | the encrypted local database (SQLCipher, full-text search) |
+| `nm-signer` | remote signing (NIP-46, Opal) with an audit log |
+| `nm-keyring` | secrets in the OS keyring |
+| `nm-trust` | web of trust, attestations, spam filters |
+| `nm-nests` | Nests audio rooms over MoQ, Opus and system audio |
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). The spam model in `crates/nm-trust/nspam` is
+Barry Deen's, also MIT.
