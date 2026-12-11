@@ -152,6 +152,29 @@ Popup {
                 }
                 Quiet { text: "Mined on this computer before your signer signs. Applies to notes and replies; you can change it per post." }
 
+                // ---- Notifications
+                SectionTitle { text: "Notifications" }
+                RowLayout {
+                    spacing: 8
+                    Repeater {
+                        model: [ { label: "From everyone", net: false }, { label: "Only from my network", net: true } ]
+                        SmallButton {
+                            required property var modelData
+                            text: modelData.label
+                            checkable: true
+                            checked: Actions.networkNotifications === modelData.net
+                            onClicked: Actions.setNetworkNotifications(modelData.net)
+                            background: Rectangle { implicitHeight: 34; implicitWidth: 170; radius: Skin.pill > 0 ? 17 : 0
+                                color: parent.checked ? Skin.accent : "transparent"
+                                border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
+                            contentItem: Text { text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                font.family: Skin.bodyFont; font.pixelSize: 13
+                                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        }
+                    }
+                }
+                Quiet { text: "\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way." }
+
                 // ---- Media
                 SectionTitle { text: "Media" }
                 Repeater {

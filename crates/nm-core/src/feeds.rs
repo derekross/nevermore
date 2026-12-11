@@ -61,7 +61,9 @@ impl FeedKind {
             // Strangers replying, mentioning or tagging: collapse below 5/100.
             FeedKind::Notifications | FeedKind::Thread(_) | FeedKind::Hashtag(_) | FeedKind::Search(_) => 5,
         };
-        nm_trust::verdict::Policy { min_rank }
+        // Notifications follow the "only from my network" setting.
+        let network_rule = matches!(self, FeedKind::Notifications);
+        nm_trust::verdict::Policy { min_rank, network_rule }
     }
 
     /// Threads read oldest first; everything else newest first.
@@ -402,7 +404,8 @@ impl Core {
     /// People whose profile matches `text`: local first, then search relays.
     pub async fn search_people(self: &Arc<Self>, text: &str, limit: usize) -> Vec<Event> {
         let local = Filter::new().search(text).kind(Kind::Metadata).limit(limit);
-        let mut found: Vec<Event> = self.store.query(local.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
+        let mut found: Vec<Event> =
+            self.store.query(local.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
         if found.len() < limit {
             let relays = self.search_relays().await;
             let target = ReqTarget::manual(relays.into_iter().map(|r| (r, vec![local.clone()])));

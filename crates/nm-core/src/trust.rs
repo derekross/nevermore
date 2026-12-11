@@ -18,6 +18,9 @@ use crate::{Core, CoreEvent};
 #[derive(Default)]
 pub(crate) struct TrustState {
     pub graph: Graph,
+    /// The graph has at least your own follows (from your contact list).
+    /// Until then, nobody is collapsed for being "outside your network".
+    pub ready: bool,
     pub duplicates: Duplicates,
     /// Authors you've marked "not spam".
     pub safelist: HashSet<PublicKey>,
@@ -31,6 +34,15 @@ impl Core {
     pub async fn refresh_trust(self: &Arc<Self>) {
         let Some(me) = self.account().await else { return };
         let follows = self.follows(&me).await;
+        // Your follows count straight away, from your own contact list; the
+        // wider network (their follows) fills in after the fetches below.
+        let quick = self.build_graph(&me, &follows).await;
+        {
+            let mut t = self.trust.write().await;
+            t.graph = quick;
+            t.ready = !follows.is_empty();
+        }
+        let _ = self.events.send(CoreEvent::TrustUpdated);
         if !follows.is_empty() {
             let lists = Filter::new().authors(follows.iter().copied()).kinds([Kind::ContactList, Kind::MuteList]);
             let reports = Filter::new().authors(follows.iter().copied()).kind(Kind::Reporting).limit(2000);
@@ -40,7 +52,11 @@ impl Core {
             }
         }
         let graph = self.build_graph(&me, &follows).await;
-        self.trust.write().await.graph = graph;
+        {
+            let mut t = self.trust.write().await;
+            t.graph = graph;
+            t.ready = true;
+        }
         let _ = self.events.send(CoreEvent::TrustUpdated);
     }
 
@@ -79,8 +95,16 @@ impl Core {
     }
 
     /// Judge a note for a column. `parent_created_at` is for replies.
-    pub async fn judge(&self, event: &Event, policy: Policy, parent_created_at: Option<Timestamp>) -> Verdict {
+    pub async fn judge(&self, event: &Event, mut policy: Policy, parent_created_at: Option<Timestamp>) -> Verdict {
+        let network_only = self.prefs.read().await.notifications_network_only;
+        if policy.network_rule && !network_only {
+            policy.min_rank = 0;
+        }
         let mut t = self.trust.write().await;
+        // Don't call anyone an outsider before we know who's inside.
+        if !t.ready {
+            policy.min_rank = 0;
+        }
         t.duplicates.observe(event);
         let facts = Facts {
             event,

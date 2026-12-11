@@ -21,6 +21,8 @@ pub mod qobject {
         #[qproperty(QString, notice, READ, NOTIFY = changed)]
         #[qproperty(bool, client_tag, cxx_name = "clientTag", READ, NOTIFY = prefs_changed)]
         #[qproperty(i32, pow_bits, cxx_name = "powBits", READ, NOTIFY = prefs_changed)]
+        /// Notifications only from people in your network.
+        #[qproperty(bool, network_notifications, cxx_name = "networkNotifications", READ, NOTIFY = prefs_changed)]
         /// Measured hashes per second on this machine (0 until measured).
         #[qproperty(f64, hash_rate, cxx_name = "hashRate", READ, NOTIFY = prefs_changed)]
         /// People matching the last searchPeople(): [{pubkey, name, nip05}].
@@ -85,6 +87,9 @@ pub mod qobject {
         #[cxx_name = "setClientTag"]
         fn set_client_tag_pref(self: Pin<&mut Actions>, on: bool);
         #[qinvokable]
+        #[cxx_name = "setNetworkNotifications"]
+        fn set_network_notifications(self: Pin<&mut Actions>, on: bool);
+        #[qinvokable]
         #[cxx_name = "setPowBits"]
         fn set_pow_bits_pref(self: Pin<&mut Actions>, bits: i32);
         /// "about 2 s" for `bits` at the measured rate.
@@ -116,6 +121,7 @@ pub struct ActionsRust {
     notice: QString,
     client_tag: bool,
     pow_bits: i32,
+    network_notifications: bool,
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
@@ -400,6 +406,22 @@ impl qobject::Actions {
         });
     }
 
+    pub fn set_network_notifications(self: Pin<&mut Self>, on: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.notifications_network_only = on;
+            let result = core.set_prefs(prefs).await;
+            let _ = qt.queue(move |mut this| {
+                if result.is_ok() {
+                    this.as_mut().rust_mut().network_notifications = on;
+                }
+                this.prefs_changed();
+            });
+        });
+    }
+
     pub fn set_client_tag_pref(self: Pin<&mut Self>, on: bool) {
         let bits = self.pow_bits;
         self.save_prefs(on, bits);
@@ -439,6 +461,7 @@ impl cxx_qt::Initialize for qobject::Actions {
                     let mut r = this.as_mut().rust_mut();
                     r.client_tag = prefs.client_tag;
                     r.pow_bits = prefs.pow_bits as i32;
+                    r.network_notifications = prefs.notifications_network_only;
                 }
                 this.prefs_changed();
             });

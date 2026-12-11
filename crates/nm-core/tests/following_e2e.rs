@@ -75,6 +75,25 @@ async fn following_feed_receives_followed_notes() {
     assert!(!page.iter().any(|e| e.content == "from a stranger"));
     assert!(page.iter().all(|e| feed.matches(e)));
 
+    // Notifications: a follow is never "outside your network", and a stranger
+    // is collapsed only when "only from my network" is on.
+    use nm_core::nm_trust::verdict::Verdict;
+    core.refresh_trust().await;
+    let friend_reply =
+        EventBuilder::new(Kind::TextNote, "nice").tag(Tag::public_key(me.public_key())).finalize(&friend).unwrap();
+    let stranger_reply = EventBuilder::new(Kind::TextNote, "buy my coin")
+        .tag(Tag::public_key(me.public_key()))
+        .finalize(&stranger)
+        .unwrap();
+    let policy = FeedKind::Notifications.policy();
+    assert_eq!(core.judge(&friend_reply, policy, None).await, Verdict::Show);
+    assert_eq!(core.judge(&stranger_reply, policy, None).await, Verdict::Show, "default: notifications from everyone");
+    let mut prefs = core.prefs().await;
+    prefs.notifications_network_only = true;
+    core.set_prefs(prefs).await.unwrap();
+    assert_eq!(core.judge(&friend_reply, policy, None).await, Verdict::Show, "follows are always in network");
+    assert!(matches!(core.judge(&stranger_reply, policy, None).await, Verdict::Collapse(_)));
+
     core.shutdown().await;
     drop(core);
 

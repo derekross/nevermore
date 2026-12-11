@@ -318,7 +318,8 @@ fn search_text(event: &Event) -> Option<String> {
     let k = event.kind.as_u16();
     if k == 0 {
         let v: serde_json::Value = serde_json::from_str(&event.content).ok()?;
-        let parts: Vec<&str> = ["display_name", "name", "nip05", "about"].iter().filter_map(|f| v.get(*f)?.as_str()).collect();
+        let parts: Vec<&str> =
+            ["display_name", "name", "nip05", "about"].iter().filter_map(|f| v.get(*f)?.as_str()).collect();
         return Some(parts.join(" "));
     }
     if !SEARCHABLE.contains(&k) {

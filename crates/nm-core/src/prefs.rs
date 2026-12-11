@@ -18,11 +18,13 @@ pub struct Prefs {
     pub pow_bits: u8,
     /// Which kinds get proof of work by default (notes and comments).
     pub pow_kinds: Vec<u16>,
+    /// Notifications: only from people in your network (collapse others).
+    pub notifications_network_only: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { client_tag: true, pow_bits: 0, pow_kinds: vec![1, 1111] }
+        Self { client_tag: true, pow_bits: 0, pow_kinds: vec![1, 1111], notifications_network_only: false }
     }
 }
 

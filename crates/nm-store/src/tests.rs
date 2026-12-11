@@ -178,7 +178,13 @@ async fn full_text_search_over_notes_articles_and_profiles() {
     let s = store();
     let k = Keys::generate();
     let fun = note(&k, 1, "Running a relay for one is surprisingly fun", T, vec![]);
-    let article = note_with(&k, 30023, "body text", T + 1, vec![Tag::identifier("a"), Tag::parse(["title", "Outbox routing explained"]).unwrap()]);
+    let article = note_with(
+        &k,
+        30023,
+        "body text",
+        T + 1,
+        vec![Tag::identifier("a"), Tag::parse(["title", "Outbox routing explained"]).unwrap()],
+    );
     let profile = note(&k, 0, r#"{"name":"mara","display_name":"Mara Quill","about":"relay operator"}"#, T, vec![]);
     let other = note(&k, 7, "relay", T, vec![]); // reactions aren't indexed
     for e in [&fun, &article, &profile, &other] {
@@ -205,4 +211,3 @@ async fn full_text_search_over_notes_articles_and_profiles() {
 fn note_with(keys: &Keys, kind: u16, content: &str, at: u64, tags: Vec<Tag>) -> Event {
     note(keys, kind, content, at, tags)
 }
-

@@ -298,7 +298,8 @@ impl qobject::Profile {
     }
 
     pub fn save(mut self: Pin<&mut Self>, fields_json: &QString) {
-        let Ok(serde_json::Value::Object(edits)) = serde_json::from_str::<serde_json::Value>(&fields_json.to_string()) else {
+        let Ok(serde_json::Value::Object(edits)) = serde_json::from_str::<serde_json::Value>(&fields_json.to_string())
+        else {
             return;
         };
         let Some(core) = app::core() else { return };

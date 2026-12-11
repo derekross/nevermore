@@ -49,6 +49,9 @@ pub enum Verdict {
 pub struct Policy {
     /// Collapse authors below this rank who aren't in your network (0 = off).
     pub min_rank: u8,
+    /// This column's rank rule follows the "only from my network" setting
+    /// (notifications) instead of always applying.
+    pub network_rule: bool,
 }
 
 /// Everything known about a note when judging it.
@@ -118,7 +121,7 @@ mod tests {
         let e = EventBuilder::new(Kind::TextNote, "x").tags(tags).finalize(&k).unwrap();
         let mut f = facts(&e, Hop::Follow, 100);
         f.flooding = true;
-        assert_eq!(judge(&f, Policy { min_rank: 50 }), Verdict::Show);
+        assert_eq!(judge(&f, Policy { min_rank: 50, network_rule: false }), Verdict::Show);
     }
 
     #[test]
@@ -126,7 +129,10 @@ mod tests {
         let k = Keys::generate();
         let e = EventBuilder::new(Kind::TextNote, "x").finalize(&k).unwrap();
         assert_eq!(judge(&facts(&e, Hop::Unknown, 0), Policy::default()), Verdict::Show);
-        assert_eq!(judge(&facts(&e, Hop::Unknown, 0), Policy { min_rank: 5 }), Verdict::Collapse(Reason::LowTrust));
+        assert_eq!(
+            judge(&facts(&e, Hop::Unknown, 0), Policy { min_rank: 5, network_rule: false }),
+            Verdict::Collapse(Reason::LowTrust)
+        );
         let mut f = facts(&e, Hop::FollowOfFollow, 60);
         f.nspam_flag = true;
         assert_eq!(judge(&f, Policy::default()), Verdict::Collapse(Reason::LikelySpam));
