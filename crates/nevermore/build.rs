@@ -4,10 +4,14 @@ use qt_build_utils::QResourceFile;
 const QML: &[&str] = &[
     "qml/Main.qml",
     "qml/components/Avatar.qml",
+    "qml/components/Chip.qml",
+    "qml/components/ColumnBuilder.qml",
     "qml/components/CommandPalette.qml",
+    "qml/components/ConfirmDialog.qml",
     "qml/components/Composer.qml",
     "qml/components/DeckColumn.qml",
     "qml/components/DetailColumn.qml",
+    "qml/components/Field.qml",
     "qml/components/GlowField.qml",
     "qml/components/Icon.qml",
     "qml/components/IconButton.qml",
@@ -22,6 +26,7 @@ const QML: &[&str] = &[
     "qml/components/ReportDialog.qml",
     "qml/components/SearchBox.qml",
     "qml/components/SettingsPanel.qml",
+    "qml/components/ShareDialog.qml",
     "qml/components/SignIn.qml",
     "qml/components/VouchDialog.qml",
     "qml/components/Toggle.qml",
@@ -61,7 +66,14 @@ fn main() {
         .qt_module("Quick")
         .qt_module("QuickControls2")
         .qt_module("Multimedia")
-        .files(["src/actions.rs", "src/omarchy_theme.rs", "src/profile.rs", "src/session.rs", "src/timeline.rs"])
+        .files([
+            "src/actions.rs",
+            "src/decks.rs",
+            "src/omarchy_theme.rs",
+            "src/profile.rs",
+            "src/session.rs",
+            "src/timeline.rs",
+        ])
         .qrc_resources(QResources::new().resource(fonts))
         .build();
 }

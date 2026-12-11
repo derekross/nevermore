@@ -25,7 +25,7 @@ Popup {
     }
 
     Timer { id: debounce; interval: 250; onTriggered: Actions.searchPeople(input.text) }
-    readonly property var people: JSON.parse(Actions.peopleJson)
+    readonly property var people: Actions.peopleJson.length > 0 ? JSON.parse(Actions.peopleJson) : []
 
     function search() {
         const q = input.text.trim()

@@ -7,6 +7,7 @@ mod badges;
 mod blossom;
 mod bookmarks;
 mod client_tag;
+pub mod colform;
 pub mod decks;
 mod feeds;
 pub mod feedspec;
@@ -186,7 +187,7 @@ impl Core {
             .chain(config.discovery_relays.iter())
             .filter_map(|u| RelayUrl::parse(u).ok())
             .collect();
-        let (events, _) = broadcast::channel(256);
+        let (events, _) = broadcast::channel(1024);
         let accounts = Accounts::load(&data_dir)?;
         let prefs = prefs::Prefs::load(&data_dir);
         let core = Arc::new(Self {
@@ -324,7 +325,14 @@ impl Core {
                     n = notifications.next() => match n {
                         Some(ClientNotification::Event { event, .. }) => batch.push(*event),
                         Some(ClientNotification::Shutdown) | None => break,
-                        Some(_) => {}
+                        // Say why a relay stopped a subscription (columns
+                        // catch up on their own; this is for diagnosis).
+                        Some(ClientNotification::Message { relay_url, message }) => {
+                            if let RelayMessage::Closed { subscription_id, message } = message.as_ref() {
+                                tracing::info!("{relay_url} closed subscription {subscription_id}: {message}");
+                            }
+                        }
+
                     },
                     _ = tick.tick() => {
                         if !batch.is_empty() {

@@ -346,16 +346,16 @@ Popup {
                             { key: "daily", label: "Most per day" },
                             { key: "confirmAbove", label: "Ask before zapping more than" }
                         ]
-                        Text { required property var modelData; Layout.row: 0; text: modelData.label
+                        Text { required property var modelData; required property int index; Layout.row: 0; Layout.column: index; text: modelData.label
                             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
-                    SpinBox { id: zapMax; Layout.row: 1; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                    SpinBox { id: zapMax; Layout.row: 1; Layout.column: 0; from: 1; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
                         value: page.wallet.max || 10000; Accessible.name: "Most sats per zap"
                         onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
-                    SpinBox { id: zapDaily; Layout.row: 1; from: 1; to: 10000000; stepSize: 1000; editable: true; implicitHeight: 28
+                    SpinBox { id: zapDaily; Layout.row: 1; Layout.column: 1; from: 1; to: 10000000; stepSize: 1000; editable: true; implicitHeight: 28
                         value: page.wallet.daily || 50000; Accessible.name: "Most sats per day"
                         onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
-                    SpinBox { id: zapConfirm; Layout.row: 1; from: 0; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
+                    SpinBox { id: zapConfirm; Layout.row: 1; Layout.column: 2; from: 0; to: 10000000; stepSize: 100; editable: true; implicitHeight: 28
                         value: page.wallet.confirmAbove || 1000; Accessible.name: "Ask before zapping more than this many sats"
                         onValueModified: Actions.setZapLimits(zapMax.value, zapDaily.value, zapConfirm.value) }
                 }

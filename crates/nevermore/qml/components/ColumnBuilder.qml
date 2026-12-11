@@ -1,0 +1,453 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import app.nevermore
+
+// Build, edit or import a column. Sources say what to fetch; filters say
+// what to keep. The form round-trips through Rust (Decks.formFor/saveForm),
+// which validates it.
+Popup {
+    id: builder
+    property string columnId: ""        // empty = new column
+    property var form: ({ sources: [] })
+    property string error: ""
+    property int tab: 0                 // 0 = build, 1 = import
+    property string preset: "notes"
+    readonly property bool editing: columnId.length > 0
+    readonly property var preview: Decks.importJson.length > 0 ? JSON.parse(Decks.importJson) : null
+
+    function create() { columnId = ""; tab = 0; usePreset("notes"); importLink.text = ""; open() }
+    function edit(id) { columnId = id; tab = 0; error = ""; form = JSON.parse(Decks.formFor(id)); open() }
+    function startImport(link) { columnId = ""; tab = 1; importLink.text = link || ""; open(); if (link) Decks.previewImport(link) }
+    function usePreset(p) { preset = p; error = ""; form = JSON.parse(Decks.presetForm(p)) }
+    // Changes that show or hide parts of the form re-render it; typing just
+    // writes into the form object.
+    function update(change) { const f = JSON.parse(JSON.stringify(form)); change(f); form = f }
+    function hasKinds(src, kinds) { return kinds.every(k => src.kinds.indexOf(k) >= 0) }
+    function toggleKinds(i, kinds, on) {
+        update(f => {
+            const s = f.sources[i]
+            s.kinds = s.kinds.filter(k => kinds.indexOf(k) < 0)
+            if (on) s.kinds = s.kinds.concat(kinds)
+        })
+    }
+
+    readonly property var kindChoices: [
+        { label: "Notes", kinds: [1] },
+        { label: "Reposts", kinds: [6, 16] },
+        { label: "Comments", kinds: [1111] },
+        { label: "Articles", kinds: [30023] },
+        { label: "Pictures", kinds: [20] },
+        { label: "Videos", kinds: [21, 22, 34235, 34236] },
+        { label: "Highlights", kinds: [9802] }
+    ]
+    readonly property var whoChoices: [
+        { key: "follows", label: "People I follow" },
+        { key: "people", label: "Specific people" },
+        { key: "list", label: "A follow set or follow pack" },
+        { key: "everyone", label: "Everyone" },
+        { key: "mentions", label: "Posts that mention me" },
+        { key: "me", label: "Just me" }
+    ]
+    readonly property var presets: [
+        { key: "notes", label: "Notes" }, { key: "hashtag", label: "Hashtag" }, { key: "people", label: "People" },
+        { key: "list", label: "List or pack" }, { key: "search", label: "Search" }, { key: "pow", label: "Proof of work" },
+        { key: "conversations", label: "Conversations" }, { key: "articles", label: "Articles" },
+        { key: "notifications", label: "Notifications" }
+    ]
+
+    Connections {
+        target: Decks
+        function onFormError(message) { builder.error = message }
+        function onFormSaved() { builder.close() }
+    }
+
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(640, parent.width - 48)
+    height: Math.min(implicitHeight, parent.height - 48)
+    modal: true
+    focus: true
+    padding: 0
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
+    background: Rectangle {
+        color: Skin.chrome === "floatingRail" ? "#120c1e" : Skin.surface
+        radius: Skin.radius
+        border.width: Skin.borderWidth
+        border.color: Skin.lineActive
+    }
+
+    component Label: Text {
+        Layout.fillWidth: true
+        color: Skin.textMuted
+        font.family: Skin.bodyFont
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
+    component Action: Button {
+        id: a
+        property bool primary: false
+        contentItem: Text { text: a.text; color: a.primary ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        background: Rectangle { implicitHeight: 34; implicitWidth: 96; radius: Skin.pill > 0 ? 17 : 0
+            color: a.primary ? (a.enabled ? Skin.accent : Skin.surfaceRaised) : "transparent"
+            border.width: a.visualFocus ? 2 : 1; border.color: a.visualFocus ? Skin.link : (a.primary ? Skin.accent : Skin.line) }
+    }
+    component Picker: ComboBox {
+        id: p
+        implicitHeight: 34
+        font.family: Skin.bodyFont
+        font.pixelSize: 13
+        contentItem: Text { leftPadding: 10; text: p.displayText; color: Skin.text; font: p.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3; border.width: p.visualFocus ? 2 : 1; border.color: p.visualFocus ? Skin.link : Skin.line }
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: 16
+            Text {
+                Layout.fillWidth: true
+                text: builder.editing ? "Edit column" : "New column"
+                color: Skin.text
+                font.family: Skin.displayFont
+                font.pixelSize: Skin.titleSize - 6
+                font.weight: Skin.titleWeight
+                Accessible.role: Accessible.Heading
+            }
+            Chip { visible: !builder.editing; text: "Build"; checked: builder.tab === 0; onClicked: builder.tab = 0; autoExclusive: true }
+            Chip { visible: !builder.editing; text: "Import"; checked: builder.tab === 1; onClicked: builder.tab = 1; autoExclusive: true }
+            IconButton { iconPath: Icons.close; label: "Close"; onClicked: builder.close() }
+        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
+
+        // ---------------------------------------------------------- Build
+        ScrollView {
+            id: scroll
+            visible: builder.tab === 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: buildBody.implicitHeight + 32
+            clip: true
+            contentWidth: availableWidth
+
+            ColumnLayout {
+                id: buildBody
+                width: scroll.availableWidth - 32
+                x: 16
+                y: 16
+                spacing: 10
+
+                Label { visible: !builder.editing; text: "Start from" }
+                Flow {
+                    visible: !builder.editing
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: builder.presets
+                        Chip {
+                            required property var modelData
+                            text: modelData.label
+                            checked: builder.preset === modelData.key
+                            onClicked: builder.usePreset(modelData.key)
+                        }
+                    }
+                }
+
+                Field {
+                    Layout.fillWidth: true
+                    placeholderText: "Column name"
+                    text: builder.form.title || ""
+                    onTextEdited: builder.form.title = text
+                }
+                Field {
+                    Layout.fillWidth: true
+                    placeholderText: "Description (optional)"
+                    text: builder.form.description || ""
+                    onTextEdited: builder.form.description = text
+                }
+
+                Text {
+                    Layout.topMargin: 6
+                    text: builder.form.sources.length > 1 ? "Sources (posts from any of these)" : "Source"
+                    color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 15
+                }
+                Repeater {
+                    model: builder.form.sources.length
+                    Rectangle {
+                        id: srcBox
+                        required property int index
+                        readonly property var src: builder.form.sources[index]
+                        Layout.fillWidth: true
+                        implicitHeight: srcCol.implicitHeight + 24
+                        color: "transparent"
+                        radius: Skin.radius / 2
+                        border.width: 1
+                        border.color: Skin.line
+
+                        ColumnLayout {
+                            id: srcCol
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                            spacing: 8
+
+                            // A source the form can't edit (from an imported column).
+                            RowLayout {
+                                visible: !!srcBox.src.raw
+                                Layout.fillWidth: true
+                                Text { Layout.fillWidth: true; text: srcBox.src.summary || ""; wrapMode: Text.Wrap
+                                    color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                            }
+
+                            RowLayout {
+                                visible: !srcBox.src.raw
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Picker {
+                                    Layout.fillWidth: true
+                                    model: builder.whoChoices
+                                    textRole: "label"
+                                    currentIndex: Math.max(0, builder.whoChoices.findIndex(w => w.key === (srcBox.src.who || "follows")))
+                                    onActivated: (i) => builder.update(f => f.sources[srcBox.index].who = builder.whoChoices[i].key)
+                                    Accessible.name: "Whose posts"
+                                }
+                                Picker {
+                                    Layout.preferredWidth: 130
+                                    model: ["Any time", "Last day", "Last week", "Last month"]
+                                    readonly property var values: ["", "1d", "7d", "30d"]
+                                    currentIndex: Math.max(0, values.indexOf(srcBox.src.since || ""))
+                                    onActivated: (i) => builder.form.sources[srcBox.index].since = values[i]
+                                    Accessible.name: "How far back"
+                                }
+                            }
+                            TextArea {
+                                visible: !srcBox.src.raw && srcBox.src.who === "people"
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 64
+                                placeholderText: "npubs, one per line"
+                                placeholderTextColor: Skin.textMuted
+                                text: srcBox.src.people || ""
+                                onTextChanged: if (activeFocus) builder.form.sources[srcBox.index].people = text
+                                color: Skin.text
+                                font.family: Skin.monoFont
+                                font.pixelSize: 12
+                                wrapMode: TextEdit.WrapAnywhere
+                                background: Rectangle { color: Skin.inset; radius: Skin.radius / 3; border.width: 1; border.color: Skin.line }
+                                Accessible.name: "People"
+                            }
+                            Field {
+                                visible: !srcBox.src.raw && srcBox.src.who === "list"
+                                Layout.fillWidth: true
+                                mono: true
+                                placeholderText: "naddr1… of a follow set or follow pack"
+                                text: srcBox.src.list || ""
+                                onTextEdited: builder.form.sources[srcBox.index].list = text
+                            }
+                            Flow {
+                                visible: !srcBox.src.raw
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: builder.kindChoices
+                                    Chip {
+                                        required property var modelData
+                                        text: modelData.label
+                                        checked: builder.hasKinds(srcBox.src, modelData.kinds)
+                                        onClicked: builder.toggleKinds(srcBox.index, modelData.kinds, checked)
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                visible: !srcBox.src.raw
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Field {
+                                    Layout.fillWidth: true
+                                    placeholderText: "Hashtags, e.g. nostr, rust"
+                                    text: srcBox.src.hashtags || ""
+                                    onTextEdited: builder.form.sources[srcBox.index].hashtags = text
+                                }
+                                Field {
+                                    Layout.fillWidth: true
+                                    placeholderText: "Search words (search relays)"
+                                    text: srcBox.src.search || ""
+                                    onTextEdited: builder.form.sources[srcBox.index].search = text
+                                }
+                            }
+                            Field {
+                                visible: !srcBox.src.raw
+                                Layout.fillWidth: true
+                                mono: true
+                                placeholderText: "Only from this relay (optional, wss://…)"
+                                text: srcBox.src.relay || ""
+                                onTextEdited: builder.form.sources[srcBox.index].relay = text
+                            }
+                            Action {
+                                visible: builder.form.sources.length > 1
+                                Layout.alignment: Qt.AlignRight
+                                text: "Remove source"
+                                onClicked: builder.update(f => f.sources.splice(srcBox.index, 1))
+                            }
+                        }
+                    }
+                }
+                Action {
+                    text: "Add another source"
+                    enabled: builder.form.sources.length < 8
+                    onClicked: builder.update(f => f.sources.push({ kinds: [1], who: "follows" }))
+                }
+
+                Text { Layout.topMargin: 6; text: "Show"; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 15 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Picker {
+                        Layout.preferredWidth: 170
+                        model: ["Replies too", "No replies", "Only replies"]
+                        readonly property var values: ["all", "hide", "only"]
+                        currentIndex: Math.max(0, values.indexOf(builder.form.replies || "all"))
+                        onActivated: (i) => builder.form.replies = values[i]
+                        Accessible.name: "Replies"
+                    }
+                    Toggle { text: "Only posts with media"; checked: !!builder.form.media_only; onToggled: builder.form.media_only = checked }
+                    Toggle { text: "Compact"; checked: !!builder.form.compact; onToggled: builder.form.compact = checked }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Field {
+                        Layout.fillWidth: true
+                        placeholderText: "Hide posts with these words"
+                        text: builder.form.exclude || ""
+                        onTextEdited: builder.form.exclude = text
+                    }
+                    Field {
+                        Layout.fillWidth: true
+                        placeholderText: "Only posts with these words"
+                        text: builder.form.include || ""
+                        onTextEdited: builder.form.include = text
+                    }
+                }
+                RowLayout {
+                    spacing: 8
+                    Label { Layout.fillWidth: false; text: "Strangers need a trust score of at least" }
+                    SpinBox {
+                        from: 0; to: 100
+                        value: builder.form.min_rank || 0
+                        onValueModified: builder.form.min_rank = value
+                        implicitHeight: 28
+                        font.pixelSize: 12
+                        Accessible.name: "Minimum trust score for people you don't follow"
+                    }
+                }
+                RowLayout {
+                    spacing: 8
+                    Label { Layout.fillWidth: false; text: "Proof of work of at least" }
+                    SpinBox {
+                        from: 0; to: 40
+                        value: builder.form.min_pow || 0
+                        onValueModified: builder.form.min_pow = value
+                        implicitHeight: 28
+                        font.pixelSize: 12
+                        Accessible.name: "Minimum proof of work, bits"
+                    }
+                    Label { Layout.fillWidth: false; text: "bits (0 = any)" }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: builder.error.length > 0
+                    text: builder.error
+                    color: Skin.dangerText
+                    font.family: Skin.bodyFont
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 8
+                    Item { Layout.fillWidth: true }
+                    Action { text: "Cancel"; onClicked: builder.close() }
+                    Action {
+                        primary: true
+                        text: builder.editing ? "Save column" : "Add column"
+                        onClicked: { builder.error = ""; Decks.saveForm(builder.columnId, JSON.stringify(builder.form)) }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------- Import
+        ColumnLayout {
+            visible: builder.tab === 1
+            Layout.fillWidth: true
+            Layout.margins: 16
+            spacing: 10
+            Label { text: "Paste a shared column (naddr) or a spell (nevent). You get your own copy to change." }
+            RowLayout {
+                Layout.fillWidth: true
+                Field {
+                    id: importLink
+                    Layout.fillWidth: true
+                    mono: true
+                    placeholderText: "naddr1… or nevent1…"
+                    onAccepted: Decks.previewImport(text)
+                }
+                Action { text: Decks.busy ? "Looking…" : "Look up"; enabled: !Decks.busy && importLink.text.length > 0
+                    onClicked: Decks.previewImport(importLink.text) }
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: !!builder.preview && !builder.preview.ok
+                text: builder.preview && builder.preview.error ? builder.preview.error : ""
+                color: Skin.dangerText
+                font.family: Skin.bodyFont
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+            }
+            Rectangle {
+                visible: !!builder.preview && builder.preview.ok
+                Layout.fillWidth: true
+                implicitHeight: previewCol.implicitHeight + 24
+                color: "transparent"
+                radius: Skin.radius / 2
+                border.width: 1
+                border.color: Skin.line
+                ColumnLayout {
+                    id: previewCol
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                    spacing: 6
+                    Text { Layout.fillWidth: true; text: builder.preview && builder.preview.ok ? builder.preview.title : ""
+                        textFormat: Text.PlainText; color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 17; elide: Text.ElideRight }
+                    Label { text: builder.preview && builder.preview.ok ? "Shared by " + builder.preview.author : ""; textFormat: Text.PlainText }
+                    Label { visible: text.length > 0; text: builder.preview && builder.preview.ok ? builder.preview.description : ""; textFormat: Text.PlainText; color: Skin.text }
+                    Repeater {
+                        model: builder.preview && builder.preview.ok ? builder.preview.sources : []
+                        Text { required property string modelData; Layout.fillWidth: true; text: "• " + modelData; textFormat: Text.PlainText
+                            wrapMode: Text.Wrap; color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 11 }
+                    }
+                    Label {
+                        visible: builder.preview && builder.preview.ok && builder.preview.relays.length > 0
+                        text: builder.preview && builder.preview.ok ? "Connects you to: " + builder.preview.relays.join(", ") : ""
+                        textFormat: Text.PlainText
+                        color: Skin.dangerText
+                    }
+                    Label { text: "“People I follow” in a shared column means your follows, not the author's." }
+                    Toggle { id: keepSync; text: "Keep in sync with the author's changes" }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Action { text: "Cancel"; onClicked: builder.close() }
+                Action {
+                    primary: true
+                    text: "Add column"
+                    enabled: !!builder.preview && builder.preview.ok
+                    onClicked: { Decks.addImported(keepSync.checked); builder.close() }
+                }
+            }
+        }
+    }
+}

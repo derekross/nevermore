@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import app.nevermore
 
@@ -25,15 +26,50 @@ Window {
             if (Session.state === "signedIn") root.lastNpub = Session.npub
             if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
+            if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
             if (Session.state === "signedIn" && /^((profile|thread|search):|bookmarks$)/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
-    readonly property var columns: [
-        { title: "Notes", subtitle: "New posts from people you follow", set: "notes" },
-        { title: "Conversations", subtitle: "Replies from people you follow", set: "conversations" },
-        { title: "Notifications", subtitle: "Replies, zaps and follows", set: "notifications" },
-        { title: "Articles", subtitle: "Long-form from your lists", set: "articles" }
-    ]
+    // The active deck's columns, kept in step with Decks by id: a column
+    // whose feed changed is recreated (fresh timeline); the rest stay put.
+    ListModel { id: deckModel }
+    readonly property var columns: deckModel
+    readonly property var deckList: Decks.decksJson.length > 0 ? JSON.parse(Decks.decksJson) : []
+    function syncDeck() {
+        const deck = root.deckList[Decks.active]
+        const want = deck ? deck.columns : []
+        for (let i = deckModel.count - 1; i >= 0; i--) {
+            const id = deckModel.get(i).columnId
+            const w = want.find(c => c.id === id)
+            if (!w || w.key !== deckModel.get(i).key) deckModel.remove(i)
+        }
+        want.forEach((c, i) => {
+            const row = { columnId: c.id, colTitle: c.title, colSubtitle: c.subtitle, key: c.key, shareable: c.shareable,
+                          shared: c.shared, imported: c.imported, synced: c.synced }
+            let at = -1
+            for (let j = 0; j < deckModel.count; j++) if (deckModel.get(j).columnId === c.id) at = j
+            if (at < 0) deckModel.insert(i, row)
+            else {
+                if (at !== i) deckModel.move(at, i, 1)
+                deckModel.set(i, row)
+            }
+        })
+        root.activeColumn = Math.min(root.activeColumn, Math.max(0, deckModel.count - 1))
+    }
+    Connections {
+        target: Decks
+        function onChanged() {
+            root.syncDeck()
+            if (root.arg("open") === "editcolumn" && !columnBuilder.visible && deckModel.count > 0) columnBuilder.edit(deckModel.get(0).columnId)
+        }
+    }
+    Connections {
+        target: Decks
+        function onShared(ok, text) {
+            if (ok) shareDialog.show(text)
+            else Actions.notify("Couldn't share: " + text)
+        }
+    }
 
     Rectangle { anchors.fill: parent; color: Skin.bg }
 
@@ -61,7 +97,9 @@ Window {
         WorkspaceBar {
             Layout.fillWidth: true
             visible: Skin.chrome === "workspaceBar"
-            decks: ["home", "build", "live", "read"]
+            decks: root.deckList.map(d => d.name.toLowerCase())
+            currentDeck: Decks.active
+            onDeckSelected: (i) => Decks.setActive(i)
             status: OmarchyTheme.themeName.length > 0 ? "theme: " + OmarchyTheme.themeName : ""
             onPaletteRequested: palette.open()
         }
@@ -89,29 +127,80 @@ Window {
                 id: deck
                 // Built once signed in; rebuilt (fresh timelines) when you switch accounts.
                 property string account: Session.state === "signedIn" ? Session.npub : ""
-                onAccountChanged: { model = []; if (account.length > 0) model = root.columns }
+                onAccountChanged: { deckModel.clear(); if (account.length > 0) Decks.reload() }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 orientation: ListView.Horizontal
                 spacing: Skin.gap
                 clip: true
-                model: []
+                model: deckModel
+                // Keep every column alive (and subscribed) even when scrolled out of view.
+                cacheBuffer: 100000
                 boundsBehavior: Flickable.StopAtBounds
                 currentIndex: root.activeColumn
                 highlightFollowsCurrentItem: true
                 highlightMoveDuration: 150
+                footer: Item {
+                    width: deckModel.count > 0 ? 64 : deck.width
+                    height: deck.height
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 10
+                        IconButton { anchors.horizontalCenter: parent.horizontalCenter; iconPath: Icons.plus; label: "Add a column (a)"; onClicked: columnBuilder.create() }
+                        Text {
+                            visible: deckModel.count === 0 && Decks.loaded
+                            text: "This deck is empty. Add a column."
+                            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 14
+                        }
+                    }
+                }
                 delegate: DeckColumn {
                     id: col
                     required property int index
-                    required property var modelData
+                    required property string columnId
+                    required property string colTitle
+                    required property string colSubtitle
+                    required property string key
+                    required property bool shareable
+                    required property bool shared
+                    required property bool imported
+                    required property bool synced
                     width: 380
                     height: ListView.view.height
-                    title: modelData.title
-                    subtitle: modelData.subtitle
+                    title: colTitle
+                    subtitle: colSubtitle
                     active: index === root.activeColumn
-                    model: Timeline { Component.onCompleted: open(col.modelData.set) }
+                    model: Timeline { Component.onCompleted: open(col.key) }
                     onReplyRequested: (note) => composer.replyToNote(note)
                     onLinkActivated: (link) => root.openLink(link)
+                    titleActions: Component {
+                        IconButton {
+                            iconPath: "M5 12h.01M12 12h.01M19 12h.01"
+                            label: "Column options"
+                            onClicked: columnMenu.popup()
+                            Menu {
+                                id: columnMenu
+                                MenuItem { text: "Edit…"; enabled: col.shareable; onTriggered: columnBuilder.edit(col.columnId) }
+                                MenuItem { text: col.shared ? "Share again (update)" : "Share…"; enabled: col.shareable
+                                    onTriggered: shareConfirm.ask(
+                                        col.shared ? "Update the shared copy of “" + col.title + "”?" : "Share “" + col.title + "” publicly?",
+                                        "This publishes the column's settings as a public Nostr event anyone can import. “People I follow” is shared as a rule, not as your list.",
+                                        col.shared ? "Update" : "Share", "", () => Decks.shareColumn(col.columnId)) }
+                                MenuItem { visible: col.imported; height: visible ? implicitHeight : 0
+                                    text: col.synced ? "Stop syncing with the author" : "Keep in sync with the author"
+                                    onTriggered: Decks.setKeepInSync(col.columnId, !col.synced) }
+                                MenuSeparator {}
+                                MenuItem { text: "Move left"; enabled: col.index > 0; onTriggered: Decks.moveColumn(col.columnId, -1) }
+                                MenuItem { text: "Move right"; enabled: col.index < deckModel.count - 1; onTriggered: Decks.moveColumn(col.columnId, 1) }
+                                MenuSeparator {}
+                                MenuItem { text: "Delete column…"
+                                    onTriggered: deleteConfirm.ask("Delete “" + col.title + "”?",
+                                        "The column is removed from this deck. Its posts stay on Nostr.",
+                                        "Delete", col.shared ? "Also delete the shared copy (asks relays to remove it)" : "",
+                                        (unshare) => Decks.removeColumn(col.columnId, unshare)) }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -158,6 +247,10 @@ Window {
     function copyText(text) { clip.text = text; clip.selectAll(); clip.copy(); Actions.notify("Copied") }
     TextEdit { id: clip; visible: false }
     Composer { id: composer }
+    ColumnBuilder { id: columnBuilder }
+    ConfirmDialog { id: deleteConfirm }
+    ConfirmDialog { id: shareConfirm; danger: false }
+    ShareDialog { id: shareDialog }
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
     SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true }
 
@@ -185,14 +278,17 @@ Window {
 
     // Vim-style navigation across the deck.
     function columnAt(i) { return deck.itemAtIndex(i) }
-    Shortcut { sequence: "l"; enabled: root.keysLive; onActivated: root.activeColumn = Math.min(root.activeColumn + 1, root.columns.length - 1) }
+    Shortcut { sequence: "l"; enabled: root.keysLive; onActivated: root.activeColumn = Math.min(root.activeColumn + 1, deckModel.count - 1) }
     Shortcut { sequence: "h"; enabled: root.keysLive; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
     Shortcut { sequence: "j"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
     Shortcut { sequence: "k"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
     // Note actions on the selected note.
-    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !searchBox.visible
+    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
+    Shortcut { sequence: "a"; enabled: root.keysLive; onActivated: columnBuilder.create() }
+    Shortcut { sequence: "e"; enabled: root.keysLive; onActivated: { const c = deckModel.get(root.activeColumn); if (c && c.shareable) columnBuilder.edit(c.columnId) } }
+    Shortcut { sequence: "Ctrl+Tab"; enabled: root.keysLive && root.deckList.length > 1; onActivated: Decks.setActive((Decks.active + 1) % root.deckList.length) }
     Shortcut { sequence: "/"; enabled: root.keysLive; onActivated: searchBox.open() }
     Shortcut { sequence: "r"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) composer.replyToNote(n) } }
     Shortcut { sequence: "f"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.like(n.id) } }

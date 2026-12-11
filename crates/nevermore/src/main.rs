@@ -3,6 +3,7 @@
 mod actions;
 mod app;
 mod content;
+mod decks;
 mod omarchy;
 mod omarchy_theme;
 mod profile;

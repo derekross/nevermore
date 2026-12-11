@@ -1,0 +1,430 @@
+//! `Decks`: the signed-in account's decks and columns for QML — add, edit,
+//! remove, reorder; the column builder's form; share and import columns.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qml_singleton]
+        /// [{id, name, columns: [{id, title, subtitle, key, shareable, shared, synced, imported}]}]
+        #[qproperty(QString, decks_json, cxx_name = "decksJson", READ, NOTIFY = changed)]
+        #[qproperty(i32, active, READ, NOTIFY = changed)]
+        /// True once this account's decks have been read.
+        #[qproperty(bool, loaded, READ, NOTIFY = changed)]
+        #[qproperty(bool, busy, READ, NOTIFY = busy_changed)]
+        /// The last import preview: {ok, error, title, description, author,
+        /// sources: [summary], relays, form}
+        #[qproperty(QString, import_json, cxx_name = "importJson", READ, NOTIFY = busy_changed)]
+        type Decks = super::DecksRust;
+
+        #[qsignal]
+        fn changed(self: Pin<&mut Decks>);
+        #[qsignal]
+        #[cxx_name = "busyChanged"]
+        fn busy_changed(self: Pin<&mut Decks>);
+        /// A share finished: the naddr, or an error message.
+        #[qsignal]
+        fn shared(self: Pin<&mut Decks>, ok: bool, text: QString);
+        /// Saving a column from the builder failed, with why.
+        #[qsignal]
+        #[cxx_name = "formError"]
+        fn form_error(self: Pin<&mut Decks>, message: QString);
+        /// A column was saved (builder can close).
+        #[qsignal]
+        #[cxx_name = "formSaved"]
+        fn form_saved(self: Pin<&mut Decks>);
+
+        /// Read this account's decks (call on sign-in and account switch).
+        #[qinvokable]
+        fn reload(self: Pin<&mut Decks>);
+        #[qinvokable]
+        #[cxx_name = "setActive"]
+        fn set_active(self: Pin<&mut Decks>, index: i32);
+        #[qinvokable]
+        #[cxx_name = "addDeck"]
+        fn add_deck(self: Pin<&mut Decks>, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "renameDeck"]
+        fn rename_deck(self: Pin<&mut Decks>, index: i32, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "removeDeck"]
+        fn remove_deck(self: Pin<&mut Decks>, index: i32);
+        /// Add a built-in column ("notes", "hashtag:rust", "search:…") to the active deck.
+        #[qinvokable]
+        #[cxx_name = "addBuiltin"]
+        fn add_builtin(self: Pin<&mut Decks>, feed: &QString, title: &QString, subtitle: &QString);
+        /// Remove a column; `unshare` also deletes its shared event.
+        #[qinvokable]
+        #[cxx_name = "removeColumn"]
+        fn remove_column(self: Pin<&mut Decks>, id: &QString, unshare: bool);
+        #[qinvokable]
+        #[cxx_name = "moveColumn"]
+        fn move_column(self: Pin<&mut Decks>, id: &QString, delta: i32);
+        /// The builder form for a column (empty id = a new column), as JSON.
+        #[qinvokable]
+        #[cxx_name = "formFor"]
+        fn form_for(self: &Decks, id: &QString) -> QString;
+        /// A preset's form: "notes", "hashtag", "pow", "people", "list", "search".
+        #[qinvokable]
+        #[cxx_name = "presetForm"]
+        fn preset_form(self: &Decks, preset: &QString) -> QString;
+        /// Save the builder form: a new column (empty id) or an edit. Editing
+        /// an imported column stops syncing it.
+        #[qinvokable]
+        #[cxx_name = "saveForm"]
+        fn save_form(self: Pin<&mut Decks>, id: &QString, form_json: &QString);
+        #[qinvokable]
+        #[cxx_name = "shareColumn"]
+        fn share_column(self: Pin<&mut Decks>, id: &QString);
+        /// Fetch a shared column or spell for preview (see importJson).
+        #[qinvokable]
+        #[cxx_name = "previewImport"]
+        fn preview_import(self: Pin<&mut Decks>, link: &QString);
+        /// Add the previewed column to the active deck.
+        #[qinvokable]
+        #[cxx_name = "addImported"]
+        fn add_imported(self: Pin<&mut Decks>, keep_in_sync: bool);
+        #[qinvokable]
+        #[cxx_name = "setKeepInSync"]
+        fn set_keep_in_sync(self: Pin<&mut Decks>, id: &QString, on: bool);
+    }
+
+    impl cxx_qt::Threading for Decks {}
+}
+
+use std::pin::Pin;
+
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
+use nm_core::colform::ColumnForm;
+use nm_core::decks::{Column, Deck, Decks, Imported, builtin_spec, new_id};
+use nm_core::feedspec::presets;
+use serde_json::json;
+
+use crate::app;
+
+#[derive(Default)]
+pub struct DecksRust {
+    decks_json: QString,
+    active: i32,
+    loaded: bool,
+    busy: bool,
+    import_json: QString,
+    state: Option<Decks>,
+    imported: Option<Imported>,
+}
+
+fn decks_json(d: &Decks) -> String {
+    let decks: Vec<_> = d
+        .decks
+        .iter()
+        .map(|deck| {
+            json!({
+                "id": deck.id,
+                "name": deck.name,
+                "columns": deck.columns.iter().map(|c| json!({
+                    "id": c.id,
+                    "title": c.title,
+                    "subtitle": c.subtitle,
+                    "key": c.feed_key(),
+                    "shareable": c.as_spec().is_some(),
+                    "shared": c.shared.is_some(),
+                    "imported": c.origin.is_some(),
+                    "synced": c.origin.as_ref().is_some_and(|o| o.keep_in_sync),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::to_string(&decks).unwrap_or_else(|_| "[]".into())
+}
+
+impl qobject::Decks {
+    fn apply(mut self: Pin<&mut Self>, decks: Decks) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.decks_json = QString::from(&decks_json(&decks));
+            r.active = decks.active as i32;
+            r.loaded = true;
+            r.state = Some(decks);
+        }
+        self.changed();
+    }
+
+    /// Change the decks and save; the UI updates once saved.
+    fn edit(self: Pin<&mut Self>, change: impl FnOnce(&mut Decks) + Send + 'static) {
+        let Some(mut decks) = self.state.clone() else { return };
+        change(&mut decks);
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            match core.save_decks(decks).await {
+                Ok(saved) => {
+                    let _ = qt.queue(move |this| this.apply(saved));
+                }
+                Err(e) => tracing::warn!("couldn't save decks: {e}"),
+            }
+        });
+    }
+
+    pub fn reload(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let decks = core.decks().await;
+            let _ = qt.queue(move |this| this.apply(decks));
+            // Columns kept in sync with their authors.
+            if core.sync_imported_columns().await > 0 {
+                let decks = core.decks().await;
+                let _ = qt.queue(move |this| this.apply(decks));
+            }
+        });
+    }
+
+    pub fn set_active(self: Pin<&mut Self>, index: i32) {
+        self.edit(move |d| d.active = index.max(0) as usize);
+    }
+
+    pub fn add_deck(self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        self.edit(move |d| {
+            d.decks.push(Deck { id: new_id(), name, columns: Vec::new() });
+            d.active = d.decks.len() - 1;
+        });
+    }
+
+    pub fn rename_deck(self: Pin<&mut Self>, index: i32, name: &QString) {
+        let name = name.to_string().trim().to_string();
+        self.edit(move |d| {
+            if let Some(deck) = d.decks.get_mut(index as usize)
+                && !name.is_empty()
+            {
+                deck.name = name;
+            }
+        });
+    }
+
+    pub fn remove_deck(self: Pin<&mut Self>, index: i32) {
+        self.edit(move |d| {
+            if d.decks.len() > 1 && (index as usize) < d.decks.len() {
+                d.decks.remove(index as usize);
+                d.active = d.active.min(d.decks.len() - 1);
+            }
+        });
+    }
+
+    pub fn add_builtin(self: Pin<&mut Self>, feed: &QString, title: &QString, subtitle: &QString) {
+        let column = Column::builtin(&feed.to_string(), &title.to_string(), &subtitle.to_string());
+        self.edit(move |d| {
+            let a = d.active;
+            d.decks[a].columns.push(column);
+        });
+    }
+
+    pub fn remove_column(self: Pin<&mut Self>, id: &QString, unshare: bool) {
+        let id = id.to_string();
+        let shared = self.state.as_ref().and_then(|d| d.column(&id)).and_then(|c| c.shared.clone());
+        if unshare && let (Some(d), Some(core)) = (shared, app::core()) {
+            app::spawn(async move {
+                if let Err(e) = core.unshare_column(&d).await {
+                    tracing::warn!("couldn't delete the shared column: {e}");
+                }
+            });
+        }
+        self.edit(move |d| {
+            for deck in &mut d.decks {
+                deck.columns.retain(|c| c.id != id);
+            }
+        });
+    }
+
+    pub fn move_column(self: Pin<&mut Self>, id: &QString, delta: i32) {
+        let id = id.to_string();
+        self.edit(move |d| {
+            for deck in &mut d.decks {
+                if let Some(i) = deck.columns.iter().position(|c| c.id == id) {
+                    let j = (i as i32 + delta).clamp(0, deck.columns.len() as i32 - 1) as usize;
+                    let c = deck.columns.remove(i);
+                    deck.columns.insert(j, c);
+                }
+            }
+        });
+    }
+
+    pub fn form_for(&self, id: &QString) -> QString {
+        let id = id.to_string();
+        let spec =
+            self.state.as_ref().and_then(|d| d.column(&id)).and_then(Column::as_spec).unwrap_or_else(presets::notes);
+        QString::from(&serde_json::to_string(&ColumnForm::from_spec(&spec)).unwrap_or_default())
+    }
+
+    pub fn preset_form(&self, preset: &QString) -> QString {
+        let mut spec = match preset.to_string().as_str() {
+            "hashtag" => presets::hashtag(""),
+            "pow" => presets::proof_of_work(20),
+            "conversations" => builtin_spec("conversations").unwrap_or_default(),
+            "articles" => builtin_spec("articles").unwrap_or_default(),
+            "notifications" => builtin_spec("notifications").unwrap_or_default(),
+            _ => presets::notes(),
+        };
+        if preset.to_string() == "hashtag" {
+            spec.title = String::new();
+            spec.sources[0].tags.clear();
+        }
+        let mut form = ColumnForm::from_spec(&spec);
+        match preset.to_string().as_str() {
+            "people" => {
+                form.title = String::new();
+                form.description = String::new();
+                form.sources[0].who = "people".into();
+            }
+            "list" => {
+                form.title = String::new();
+                form.description = String::new();
+                form.sources[0].who = "list".into();
+            }
+            "search" => {
+                form.title = String::new();
+                form.description = String::new();
+                form.sources[0].who = "everyone".into();
+                form.replies = "all".into();
+                form.min_rank = 5;
+            }
+            "hashtag" => form.sources[0].who = "everyone".into(),
+            _ => {}
+        }
+        QString::from(&serde_json::to_string(&form).unwrap_or_default())
+    }
+
+    pub fn save_form(mut self: Pin<&mut Self>, id: &QString, form_json: &QString) {
+        let id = id.to_string();
+        let form: ColumnForm = match serde_json::from_str(&form_json.to_string()) {
+            Ok(f) => f,
+            Err(_) => return self.form_error(QString::from("The form couldn't be read")),
+        };
+        let existing = self.state.as_ref().and_then(|d| d.column(&id)).cloned();
+        let ai = existing.as_ref().and_then(|c| c.spec.as_ref()).and_then(|s| s.ai.clone());
+        let spec = match form.to_spec(ai) {
+            Ok(s) => s,
+            Err(e) => return self.form_error(QString::from(&e)),
+        };
+        self.as_mut().edit(move |d| {
+            match d.column_mut(&id) {
+                Some(c) => {
+                    c.title = spec.title.clone();
+                    c.subtitle = spec.description.clone();
+                    c.feed = String::new();
+                    c.spec = Some(spec);
+                    // Your edit wins over the author's later versions.
+                    if let Some(o) = c.origin.as_mut() {
+                        o.keep_in_sync = false;
+                    }
+                }
+                None => {
+                    let a = d.active;
+                    d.decks[a].columns.push(Column::custom(spec));
+                }
+            }
+        });
+        self.form_saved();
+    }
+
+    pub fn share_column(mut self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string();
+        let Some(core) = app::core() else { return };
+        self.as_mut().rust_mut().busy = true;
+        self.as_mut().busy_changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.share_column(&id).await;
+            let decks = core.decks().await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().busy = false;
+                this.as_mut().busy_changed();
+                this.as_mut().apply(decks);
+                match result {
+                    Ok(naddr) => this.shared(true, QString::from(&naddr)),
+                    Err(e) => this.shared(false, QString::from(&e.to_string())),
+                }
+            });
+        });
+    }
+
+    pub fn preview_import(mut self: Pin<&mut Self>, link: &QString) {
+        let link = link.to_string();
+        let Some(core) = app::core() else { return };
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.busy = true;
+            r.imported = None;
+            r.import_json = QString::default();
+        }
+        self.as_mut().busy_changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.import_column(&link).await;
+            let author = match &result {
+                Ok(i) => match nm_core::nostr_sdk::prelude::PublicKey::from_hex(&i.origin.author) {
+                    Ok(pk) => core
+                        .profiles(&[pk])
+                        .await
+                        .first()
+                        .and_then(nm_core::display_name)
+                        .unwrap_or_else(|| format!("{}…", &i.origin.author[..8])),
+                    Err(_) => String::new(),
+                },
+                Err(_) => String::new(),
+            };
+            let _ = qt.queue(move |mut this| {
+                let preview = match &result {
+                    Ok(i) => json!({
+                        "ok": true,
+                        "title": i.spec.title,
+                        "description": i.spec.description,
+                        "author": author,
+                        "sources": i.spec.sources.iter().map(nm_core::colform::summarize).collect::<Vec<_>>(),
+                        "relays": i.relays,
+                        "filters": ColumnForm::from_spec(&i.spec),
+                    }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                };
+                {
+                    let mut r = this.as_mut().rust_mut();
+                    r.busy = false;
+                    r.import_json = QString::from(&preview.to_string());
+                    r.imported = result.ok();
+                }
+                this.busy_changed();
+            });
+        });
+    }
+
+    pub fn add_imported(self: Pin<&mut Self>, keep_in_sync: bool) {
+        let Some(imported) = self.imported.clone() else { return };
+        self.edit(move |d| {
+            let mut c = Column::custom(imported.spec);
+            let mut origin = imported.origin;
+            origin.keep_in_sync = keep_in_sync;
+            c.origin = Some(origin);
+            let a = d.active;
+            d.decks[a].columns.push(c);
+        });
+    }
+
+    pub fn set_keep_in_sync(self: Pin<&mut Self>, id: &QString, on: bool) {
+        let id = id.to_string();
+        self.edit(move |d| {
+            if let Some(o) = d.column_mut(&id).and_then(|c| c.origin.as_mut()) {
+                o.keep_in_sync = on;
+            }
+        });
+    }
+}

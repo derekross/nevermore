@@ -437,7 +437,13 @@ impl qobject::Timeline {
                         continue;
                     }
                     Ok(CoreEvent::SignedOut) | Err(RecvError::Closed) => break,
-                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                    // Fell behind (a burst of events): everything is in the
+                    // store, so pick up the newest page from there.
+                    Err(RecvError::Lagged(n)) => {
+                        tracing::debug!("{kind:?}: skipped {n} updates; reloading from the store");
+                        core.feed_page(&feed, None, 100).await
+                    }
+                    Ok(_) => continue,
                 };
                 let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
                 let matching: Vec<Event> = batch.iter().filter(|e| feed.matches(e)).cloned().collect();

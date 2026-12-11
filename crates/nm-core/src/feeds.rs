@@ -109,7 +109,12 @@ pub struct Feed {
     /// Set once the relay subscriptions are running (they start in the
     /// background, because outbox routing first looks up every author's relay list).
     subscription: Arc<std::sync::Mutex<Vec<SubscriptionId>>>,
+    /// Set when the column closes (stops the catch-up loop).
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// How often an open column asks its relays for anything it missed.
+const CATCH_UP_EVERY: Duration = Duration::from_secs(90);
 
 impl Feed {
     pub fn matches(&self, event: &Event) -> bool {
@@ -354,8 +359,14 @@ impl Core {
             FeedKind::Spec(s) => Some((**s).clone()),
             _ => None,
         };
-        let feed =
-            Feed { kind: kind.clone(), filters: filters.clone(), replies, spec, subscription: Default::default() };
+        let feed = Feed {
+            kind: kind.clone(),
+            filters: filters.clone(),
+            replies,
+            spec,
+            subscription: Default::default(),
+            closed: Default::default(),
+        };
         let since = kind.backfill().map(|d| Timestamp::now() - d);
         // Custom-column sources that name relays are subscribed there; the
         // rest go through outbox routing like any other column.
@@ -385,45 +396,83 @@ impl Core {
         }
         let (core, slot) = (self.clone(), feed.subscription.clone());
         let is_search = matches!(kind, FeedKind::Search(_));
+        let closed = feed.closed.clone();
         tokio::spawn(async move {
             let started = std::time::Instant::now();
             // Sources that name their own relays are asked there only.
-            for (filter, relays) in pinned {
-                for r in &relays {
+            for (filter, relays) in &pinned {
+                for r in relays {
                     let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
                     let _ = core.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
                 }
-                let target = ReqTarget::manual(relays.into_iter().map(|r| (r, vec![filter.clone()])));
+                let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
                 match core.client.subscribe(target).await {
                     Ok(output) => slot.lock().unwrap().push(output.id().clone()),
                     Err(e) => tracing::warn!("couldn't subscribe to a pinned source: {e}"),
                 }
             }
-            if live.is_empty() {
-                return;
-            }
-            let target = if is_search {
-                let relays = core.search_relays().await;
-                for r in &relays {
+            let search_relays = if is_search { core.search_relays().await } else { Vec::new() };
+            if !live.is_empty() {
+                for r in &search_relays {
                     let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
                     let _ = core.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
                 }
-                ReqTarget::manual(relays.into_iter().map(|r| (r, live.clone())))
-            } else {
-                ReqTarget::auto(live)
-            };
-            match core.client.subscribe(target).await {
-                Ok(output) => {
-                    tracing::debug!("{kind:?} subscribed in {:?}", started.elapsed());
-                    slot.lock().unwrap().push(output.id().clone());
+                let target = if is_search {
+                    ReqTarget::manual(search_relays.iter().map(|r| (r.clone(), live.clone())))
+                } else {
+                    ReqTarget::auto(live.clone())
+                };
+                match core.client.subscribe(target).await {
+                    Ok(output) => {
+                        tracing::debug!("{kind:?} subscribed in {:?}", started.elapsed());
+                        slot.lock().unwrap().push(output.id().clone());
+                    }
+                    Err(e) => tracing::warn!("couldn't subscribe to {kind:?}: {e}"),
                 }
-                Err(e) => tracing::warn!("couldn't subscribe to {kind:?}: {e}"),
+            }
+
+            // Catch up regularly. Relays close subscriptions (rate limits,
+            // restarts) and connections die quietly (sleep, network change);
+            // a short "anything newer?" fetch keeps the column current either way.
+            let mut last = Timestamp::now();
+            loop {
+                tokio::time::sleep(CATCH_UP_EVERY).await;
+                if closed.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let since = last - Duration::from_secs(120);
+                last = Timestamp::now();
+                let mut found: Vec<Event> = Vec::new();
+                if !live.is_empty() {
+                    let filters: Vec<Filter> = live.iter().map(|f| f.clone().since(since).limit(200)).collect();
+                    let target = if is_search {
+                        ReqTarget::manual(search_relays.iter().map(|r| (r.clone(), filters.clone())))
+                    } else {
+                        ReqTarget::auto(filters)
+                    };
+                    match core.client.fetch_events(target).timeout(Duration::from_secs(20)).await {
+                        Ok(events) => found.extend(events),
+                        Err(e) => tracing::info!("{kind:?}: catch-up failed: {e}"),
+                    }
+                }
+                for (filter, relays) in &pinned {
+                    let f = filter.clone().since(since).limit(200);
+                    let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])));
+                    if let Ok(events) = core.client.fetch_events(target).timeout(Duration::from_secs(20)).await {
+                        found.extend(events);
+                    }
+                }
+                if !found.is_empty() {
+                    tracing::debug!("{kind:?}: catch-up found {} events", found.len());
+                    core.announce(found);
+                }
             }
         });
         Ok(feed)
     }
 
     pub async fn close_feed(&self, feed: &Feed) {
+        feed.closed.store(true, std::sync::atomic::Ordering::Relaxed);
         let ids = std::mem::take(&mut *feed.subscription.lock().unwrap());
         for id in ids {
             let _ = self.client.unsubscribe(&id).await;
