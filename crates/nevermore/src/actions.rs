@@ -27,6 +27,11 @@ pub mod qobject {
         #[qproperty(f64, hash_rate, cxx_name = "hashRate", READ, NOTIFY = prefs_changed)]
         /// People matching the last searchPeople(): [{pubkey, name, nip05}].
         #[qproperty(QString, people_json, cxx_name = "peopleJson", READ, NOTIFY = prefs_changed)]
+        /// Files attached to the note being written: [{url, mime, size}].
+        #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
+        #[qproperty(bool, uploading, READ, NOTIFY = changed)]
+        /// Your Blossom servers as JSON: {servers: [...], mine: bool}.
+        #[qproperty(QString, blossom_json, cxx_name = "blossomJson", READ, NOTIFY = prefs_changed)]
         /// Your mutes as JSON: [{kind, value, label, private}] (refreshMutes()).
         #[qproperty(QString, mutes_json, cxx_name = "mutesJson", READ, NOTIFY = prefs_changed)]
         type Actions = super::ActionsRust;
@@ -59,6 +64,26 @@ pub mod qobject {
         fn mute(self: Pin<&mut Actions>, kind: &QString, value: &QString, secret: bool);
         #[qinvokable]
         fn unmute(self: Pin<&mut Actions>, kind: &QString, value: &QString);
+        /// Upload a local file (file:// URL) for the note being written.
+        #[qinvokable]
+        fn attach(self: Pin<&mut Actions>, file_url: &QString);
+        #[qinvokable]
+        #[cxx_name = "removeAttachment"]
+        fn remove_attachment(self: Pin<&mut Actions>, index: i32);
+        /// Look up the same file on the author's other Blossom servers;
+        /// answers with fallbacksFound(url, json list).
+        #[qinvokable]
+        #[cxx_name = "findFallbacks"]
+        fn find_fallbacks(self: Pin<&mut Actions>, url: &QString, pubkey: &QString);
+        #[qsignal]
+        #[cxx_name = "fallbacksFound"]
+        fn fallbacks_found(self: Pin<&mut Actions>, url: QString, json: QString);
+        #[qinvokable]
+        #[cxx_name = "refreshBlossom"]
+        fn refresh_blossom(self: Pin<&mut Actions>);
+        #[qinvokable]
+        #[cxx_name = "editBlossom"]
+        fn edit_blossom(self: Pin<&mut Actions>, server: &QString, add: bool);
         #[qinvokable]
         #[cxx_name = "searchPeople"]
         fn search_people(self: Pin<&mut Actions>, text: &QString);
@@ -125,6 +150,10 @@ pub struct ActionsRust {
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
+    attachments_json: QString,
+    uploading: bool,
+    blossom_json: QString,
+    attachments: Vec<nm_core::Uploaded>,
     job: Option<MiningJob>,
 }
 
@@ -213,13 +242,21 @@ impl qobject::Actions {
         });
     }
 
-    pub fn post(self: Pin<&mut Self>, text: &QString, pow: i32) {
+    pub fn post(mut self: Pin<&mut Self>, text: &QString, pow: i32) {
         let text = text.to_string();
-        if text.trim().is_empty() {
+        if text.trim().is_empty() && self.attachments.is_empty() {
             return;
         }
         let choice = pow_choice(pow);
-        self.run("Posted", pow != 0, move |core, job| async move { core.post_note(&text, choice, job).await });
+        let media = std::mem::take(&mut self.as_mut().rust_mut().attachments);
+        self.as_mut().rust_mut().attachments_json = QString::from("[]");
+        self.run("Posted", pow != 0, move |core, job| async move {
+            if media.is_empty() {
+                core.post_note(&text, choice, job).await
+            } else {
+                core.post_note_with_media(&text, &media, choice, job).await
+            }
+        });
     }
 
     pub fn reply(self: Pin<&mut Self>, parent_id: &QString, text: &QString, pow: i32) {
@@ -274,6 +311,95 @@ impl qobject::Actions {
         };
         let verb = if mute { "Muted" } else { "Unmuted" };
         self.as_mut().run(verb, false, move |core, _| async move { core.set_muted(item, mute, private).await });
+    }
+
+    fn attachments_changed(mut self: Pin<&mut Self>) {
+        let list: Vec<serde_json::Value> = self
+            .attachments
+            .iter()
+            .map(|a| serde_json::json!({ "url": a.url, "mime": a.mime, "size": a.size, "mirrors": a.mirrors.len() }))
+            .collect();
+        self.as_mut().rust_mut().attachments_json =
+            QString::from(serde_json::to_string(&list).unwrap_or_default().as_str());
+        self.changed();
+    }
+
+    pub fn attach(mut self: Pin<&mut Self>, file_url: &QString) {
+        let raw = file_url.to_string();
+        let path = raw.strip_prefix("file://").unwrap_or(&raw).to_string();
+        let path = percent_decode(&path);
+        let Some(core) = app::core() else { return };
+        self.as_mut().rust_mut().uploading = true;
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let name =
+                std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let result = match tokio::fs::read(&path).await {
+                Ok(bytes) if bytes.len() <= 100 * 1024 * 1024 => {
+                    core.upload(bytes, &name).await.map_err(|e| e.to_string())
+                }
+                Ok(_) => Err("that file is over 100 MB".to_string()),
+                Err(e) => Err(format!("couldn't read the file: {e}")),
+            };
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().uploading = false;
+                match result {
+                    Ok(up) => {
+                        let mirrors = up.mirrors.len();
+                        this.as_mut().rust_mut().attachments.push(up);
+                        let msg = if mirrors > 0 {
+                            format!("Uploaded and mirrored to {mirrors} more servers")
+                        } else {
+                            "Uploaded".into()
+                        };
+                        this.as_mut().rust_mut().notice = QString::from(msg.as_str());
+                    }
+                    Err(e) => this.as_mut().rust_mut().notice = QString::from(e.as_str()),
+                }
+                this.attachments_changed();
+            });
+        });
+    }
+
+    pub fn remove_attachment(mut self: Pin<&mut Self>, index: i32) {
+        if index >= 0 && (index as usize) < self.attachments.len() {
+            self.as_mut().rust_mut().attachments.remove(index as usize);
+        }
+        self.attachments_changed();
+    }
+
+    pub fn find_fallbacks(self: Pin<&mut Self>, url: &QString, pubkey: &QString) {
+        let (url, pubkey) = (url.to_string(), pubkey.to_string());
+        let Ok(author) = nm_core::nostr_sdk::prelude::PublicKey::from_hex(&pubkey) else { return };
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let list = core.blossom_fallbacks(&url, &author).await;
+            let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+            let _ = qt.queue(move |this| {
+                this.fallbacks_found(QString::from(url.as_str()), QString::from(json.as_str()));
+            });
+        });
+    }
+
+    pub fn refresh_blossom(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let (servers, mine) = core.blossom_servers().await;
+            let json = serde_json::json!({ "servers": servers, "mine": mine }).to_string();
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().blossom_json = QString::from(json.as_str());
+                this.prefs_changed();
+            });
+        });
+    }
+
+    pub fn edit_blossom(mut self: Pin<&mut Self>, server: &QString, add: bool) {
+        let server = server.to_string();
+        let verb = if add { "Added server" } else { "Removed server" };
+        self.as_mut().run(verb, false, move |core, _| async move { core.edit_blossom_servers(&server, add).await });
     }
 
     pub fn search_people(self: Pin<&mut Self>, text: &QString) {
@@ -473,4 +599,24 @@ impl cxx_qt::Initialize for qobject::Actions {
             });
         });
     }
+}
+
+/// Decode %XX escapes in a file path from a file:// URL.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

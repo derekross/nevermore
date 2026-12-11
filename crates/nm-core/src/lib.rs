@@ -3,6 +3,7 @@
 //! feeds. The UI talks to this through the bridge; nothing here knows Qt.
 
 mod accounts;
+mod blossom;
 mod client_tag;
 mod feeds;
 mod lists;
@@ -25,6 +26,7 @@ use nostr_sdk::prelude::*;
 use tokio::sync::{RwLock, broadcast};
 
 pub use accounts::Accounts;
+pub use blossom::{DEFAULT_BLOSSOM_SERVERS, Uploaded, note_with_media};
 pub use client_tag::{CLIENT_NAME, add_client_tag};
 pub use feeds::{Feed, FeedKind, LinkTarget, display_name, is_reply, reply_parents, resolve_link};
 pub use lists::{MuteItem, Mutes, ReportKind};

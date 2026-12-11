@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import app.nevermore
 
 // Write a note, or reply to one. Proof of work is optional per post.
@@ -96,6 +97,50 @@ Popup {
             }
         }
 
+        // Attachments: uploaded to your Blossom servers (metadata removed).
+        Flow {
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.fillWidth: true
+            spacing: 8
+            visible: !composer.replyTo
+            Repeater {
+                model: JSON.parse(Actions.attachmentsJson || "[]")
+                Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: 96; height: 96
+                    radius: Skin.radius / 3
+                    color: Skin.inset
+                    border.width: 1; border.color: Skin.line
+                    clip: true
+                    Image { anchors.fill: parent; anchors.margins: 1; visible: modelData.mime.startsWith("image/")
+                        source: visible ? modelData.url : ""; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 200 }
+                    Text { anchors.centerIn: parent; visible: !modelData.mime.startsWith("image/"); text: modelData.mime.split("/")[0]
+                        color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                    IconButton { anchors.top: parent.top; anchors.right: parent.right; iconPath: Icons.close; label: "Remove attachment"
+                        onClicked: Actions.removeAttachment(index) }
+                }
+            }
+            Button {
+                id: attachButton
+                enabled: !Actions.uploading && !Actions.busy
+                text: Actions.uploading ? "Uploading…" : "Add photo or video"
+                onClicked: fileDialog.open()
+                contentItem: Text { text: attachButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { implicitHeight: 32; implicitWidth: attachButton.contentItem.implicitWidth + 24
+                    radius: Skin.pill > 0 ? 16 : 0; color: "transparent"
+                    border.width: attachButton.visualFocus ? 2 : 1; border.color: attachButton.visualFocus ? Skin.link : Skin.line }
+            }
+        }
+        FileDialog {
+            id: fileDialog
+            title: "Attach a file"
+            nameFilters: ["Photos and videos (*.jpg *.jpeg *.png *.gif *.webp *.avif *.mp4 *.webm *.mov)", "All files (*)"]
+            onAccepted: Actions.attach(selectedFile.toString())
+        }
+
         // Proof of work for this post.
         RowLayout {
             Layout.leftMargin: 20
@@ -164,7 +209,7 @@ Popup {
             }
             Button {
                 id: sendButton
-                enabled: !Actions.busy && editor.text.trim().length > 0
+                enabled: !Actions.busy && !Actions.uploading && (editor.text.trim().length > 0 || (!composer.replyTo && Actions.attachmentsJson !== "[]" && Actions.attachmentsJson !== ""))
                 text: composer.replyTo ? "Reply" : "Post"
                 onClicked: composer.send()
                 contentItem: Text { text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted
@@ -178,7 +223,7 @@ Popup {
     }
 
     function send() {
-        if (Actions.busy || editor.text.trim().length === 0) return
+        if (!sendButton.enabled) return
         if (replyTo) Actions.reply(replyTo.id, editor.text, pow)
         else Actions.post(editor.text, pow)
     }

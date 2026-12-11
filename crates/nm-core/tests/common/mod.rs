@@ -26,9 +26,18 @@ pub fn free_port() -> u16 {
 
 #[allow(clippy::zombie_processes)] // reaped in Relay::drop
 pub fn start_relay() -> Relay {
+    start_relay_with(&[])
+}
+
+/// A relay with extra `nak serve` flags (e.g. `--blossom`).
+#[allow(clippy::zombie_processes)] // reaped in Relay::drop
+pub fn start_relay_with(extra: &[&str]) -> Relay {
     let port = free_port();
+    let mut args =
+        vec!["serve".to_string(), "--hostname".into(), "127.0.0.1".into(), "--port".into(), port.to_string()];
+    args.extend(extra.iter().map(|s| s.to_string()));
     let child = Command::new("nak")
-        .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
+        .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

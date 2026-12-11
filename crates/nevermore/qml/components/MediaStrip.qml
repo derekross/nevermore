@@ -11,6 +11,8 @@ ColumnLayout {
     property var images: []
     property var videos: []
     property bool autoload: false
+    /// Hex pubkey of the note's author, for Blossom fallbacks.
+    property string author: ""
     property bool onScreen: true
     property bool revealed: false
     spacing: 6
@@ -22,9 +24,27 @@ ColumnLayout {
     Repeater {
         model: strip.images
         Item {
+            id: tile
             required property string modelData
+            // The URL in use: the original, or a copy on another of the
+            // author's Blossom servers if the original fails.
+            property string url: modelData
+            property var spares: []
+            property bool asked: false
             Layout.fillWidth: true
             readonly property var shown: gif ? anim : img
+            function failed() {
+                if (spares.length > 0) { url = spares[0]; spares = spares.slice(1) }
+                else if (!asked && strip.author.length > 0) { asked = true; Actions.findFallbacks(modelData, strip.author) }
+            }
+            Connections {
+                target: Actions
+                function onFallbacksFound(url, json) {
+                    if (url !== tile.modelData) return
+                    const list = JSON.parse(json)
+                    if (list.length > 0) { tile.url = list[0]; tile.spares = list.slice(1) }
+                }
+            }
             Layout.preferredHeight: loaded ? Math.min(360, Math.max(120, shown.implicitHeight * (width / Math.max(1, shown.implicitWidth)))) : 56
             readonly property bool loaded: strip.allowed || strip.revealed
             readonly property bool gif: /\.gif$/i.test(modelData.split("?")[0])
@@ -34,7 +54,8 @@ ColumnLayout {
                 id: anim
                 anchors.fill: parent
                 visible: parent.loaded && parent.gif
-                source: parent.loaded && parent.gif ? parent.modelData : ""
+                source: parent.loaded && parent.gif ? parent.url : ""
+                onStatusChanged: if (status === Image.Error) tile.failed()
                 playing: MediaPrefs.autoplayGifs && strip.onScreen
                 asynchronous: true
                 cache: true
@@ -44,7 +65,8 @@ ColumnLayout {
                 id: img
                 anchors.fill: parent
                 visible: parent.loaded && !parent.gif
-                source: parent.loaded && !parent.gif ? parent.modelData : ""
+                source: parent.loaded && !parent.gif ? parent.url : ""
+                onStatusChanged: if (status === Image.Error) tile.failed()
                 asynchronous: true
                 cache: true
                 fillMode: Image.PreserveAspectCrop

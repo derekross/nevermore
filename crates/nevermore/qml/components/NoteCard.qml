@@ -160,6 +160,7 @@ Item {
             images: card.images
             videos: card.videos
             autoload: card.autoload
+            author: card.pubkey
             onScreen: card.onScreen
         }
 

@@ -21,9 +21,9 @@ Popup {
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
-    onOpened: Session.refreshSettings()
+    onOpened: { Session.refreshSettings(); Actions.refreshBlossom() }
     // Relay status changes while the screen is open.
-    Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: Session.refreshSettings() }
+    Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: { Session.refreshSettings(); Actions.refreshBlossom() } }
 
     background: Rectangle {
         color: Skin.chrome === "floatingRail" ? "#120c1e" : Skin.surface
@@ -259,6 +259,42 @@ Popup {
                     text: "Post claim"
                     enabled: oldKeyField.text.trim().length > 0 && !Actions.busy
                     onClicked: Actions.claimMigration(oldKeyField.text, claimText.text)
+                }
+
+                // ---- Media servers
+                SectionTitle { text: "Media servers (Blossom)" }
+                Quiet { text: "Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload." }
+                Repeater {
+                    model: (JSON.parse(Actions.blossomJson || "{}").servers) || []
+                    RowLayout {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
+                            color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                        SmallButton { text: "Remove"; visible: JSON.parse(Actions.blossomJson || "{}").mine === true
+                            onClicked: Actions.editBlossom(modelData, false) }
+                    }
+                }
+                Quiet { visible: JSON.parse(Actions.blossomJson || "{}").mine === false
+                    text: "You haven't chosen servers yet; these defaults are used. Adding one publishes your own list." }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: blossomField
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        placeholderText: "https://…"
+                        placeholderTextColor: Skin.textMuted
+                        color: Skin.text
+                        font.family: Skin.monoFont
+                        font.pixelSize: 12
+                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                            border.width: blossomField.activeFocus ? 2 : 1; border.color: blossomField.activeFocus ? Skin.link : Skin.line }
+                        Accessible.name: "Add media server"
+                        onAccepted: if (text.length > 0) { Actions.editBlossom(text, true); text = "" }
+                    }
+                    SmallButton { text: "Add"; enabled: blossomField.text.length > 0
+                        onClicked: { Actions.editBlossom(blossomField.text, true); blossomField.text = "" } }
                 }
 
                 // ---- Relays

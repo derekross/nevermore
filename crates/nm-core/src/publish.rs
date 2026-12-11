@@ -111,7 +111,7 @@ impl Core {
                 for r in &broadcast {
                     let _ = client.add_relay(r.clone()).capabilities(RelayCapabilities::WRITE).await;
                 }
-                let _ = client.send_event_to(broadcast, &event).await;
+                let _ = client.send_event(&event).to(broadcast).await;
             });
         }
         let accepted_by = match tokio::time::timeout(Duration::from_secs(15), self.client.send_event(&event)).await {
@@ -139,6 +139,18 @@ impl Core {
         job: MiningJob,
     ) -> Result<Published, CoreError> {
         self.publish(EventBuilder::new(Kind::TextNote, text), pow, job).await
+    }
+
+    /// A new note with uploaded media (URLs appended, NIP-92 imeta tags).
+    pub async fn post_note_with_media(
+        self: &Arc<Self>,
+        text: &str,
+        media: &[crate::Uploaded],
+        pow: PowChoice,
+        job: MiningJob,
+    ) -> Result<Published, CoreError> {
+        let (content, tags) = crate::note_with_media(text, media);
+        self.publish(EventBuilder::new(Kind::TextNote, content).tags(tags), pow, job).await
     }
 
     /// Reply to an event. Always a NIP-22 comment (kind 1111), also for kind 1
