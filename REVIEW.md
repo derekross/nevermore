@@ -1,0 +1,125 @@
+# Reviewing Nevermore
+
+A checklist for going through every milestone. Each section says what to
+try and what is known to be missing. Note anything that's wrong, missing or
+needs polish as you go; one combined list afterwards is all that's needed.
+
+## Running it
+
+- Build and run: `cargo run --release -p nevermore`
+- Arch package: `cd packaging/arch && makepkg -si`
+- Sign in with Opal (bunker URI or the QR code). There is no nsec login, by design.
+- Safe to try things: none of the test hooks work outside `--ephemeral`, and
+  every signed action goes through your signer.
+
+### Keys
+
+| Key | Does |
+|---|---|
+| `h` / `l` | previous / next column |
+| `j` / `k` | next / previous note in the column |
+| `r` | reply to the selected note |
+| `f` | like |
+| `b` | repost |
+| `z` | zap |
+| `n` | new note |
+| `a` | add a column (builder) |
+| `e` | edit the current column |
+| `/` | search |
+| `Ctrl+K` | command palette and assistant |
+| `Ctrl+Tab` | next deck |
+| `Ctrl+,` | settings |
+| `Ctrl+Shift+S` | cycle skin (Gothic, Neon, Omarchy) |
+| `Esc` | close the detail column |
+
+## M1 Foundation
+
+- [ ] First run: skin picker, then sign-in (bunker URI and QR code).
+- [ ] Several accounts: add a second, switch, and check columns follow the active one.
+- [ ] Settings › Relays: outbox/inbox (10002), DM inbox (10050), search (10007),
+      broadcast and indexer relays, connected-relay status. Publishing shows a preview first.
+- [ ] The Omarchy skin follows a live theme change (`omarchy-theme-next`).
+- [ ] Quit and relaunch: the first column paints from the local DB at once.
+
+## M2 Social core
+
+- [ ] Home, Notes and Conversations columns (replies by follows show what they reply to).
+- [ ] Threads open with the conversation that led to the note.
+- [ ] Compose: mentions, emoji, photo and video upload (Blossom), GIFs, content
+      warning, proof of work (Settings › Posting), client tag toggle.
+- [ ] Replies are always kind 1111.
+- [ ] Reposts look like retweets; quotes render as embedded cards.
+- [ ] Avatars, GIF autoplay, videos from follows start muted (Settings › Media).
+- [ ] Profiles: banner, Ditto avatar shape and profile theme, badges, edit your own.
+- [ ] Mute and report from the ⋯ menu. **Check your existing mute list,
+      follow list and bookmarks keep every entry after an edit.**
+- [ ] Zaps and wallet (NWC): per-zap cap, daily budget, confirm-above.
+- [ ] Notifications: All and Web of Trust tabs.
+- [ ] Spam: collapsed replies with the reason; Settings › Safety (not-spam list,
+      who was filtered this session); NIP-85 trust providers.
+- [ ] Attestations: the compromised/migrated banner on profiles, warning chips
+      in feeds, attest and revoke from a profile.
+
+## M3 Decks & feeds
+
+- [ ] Ctrl+K: commands, and anything else goes to the assistant.
+- [ ] "Make me a feed of …": the assistant compiles a column form; preview, save, refine.
+- [ ] Column builder by hand (`a`), edit (`e`), ⋯ share / delete / import.
+- [ ] Shared columns (kind 30777): import one from a post or a profile's Curation tab.
+- [ ] Semantic filter on a column (downloads a ~30 MB model on first use).
+- [ ] Decks: create, switch (`Ctrl+Tab`), and they sync to a second device (NIP-78).
+- [ ] Search: local first, then search relays; keep results as a column.
+- [ ] Profile tabs, including the optional ones (Curation, Live & video, Builder, Market & events).
+
+## M4 Long-form & media
+
+- [ ] Article reader with highlights; write an article, save a draft (NIP-37), publish.
+- [ ] Cards: pictures, video, highlights, polls (vote), calendar events (RSVP),
+      listings, git, Zapstore apps, nsites (open in the browser).
+- [ ] Widgets and dashboards: "build me a morning dashboard".
+- [ ] Trending needs posts with `t` tags among your network; it may look empty.
+
+## M5 Messages
+
+- [ ] Conversation list, Requests inbox for strangers, unread badge.
+- [ ] Opal asks the first time Nevermore decrypts. Answering "remember" saves an
+      Opal rule for Nevermore only; delete it in Opal to revoke.
+- [ ] Send a message, a file and a voice message; check they arrive in another client.
+
+## M6 Live
+
+- [ ] A zap.stream stream: play, chat, zap (expect a 6–15 s delay).
+- [ ] Nests: join a live room and listen; raise a hand; get brought up and speak.
+- [ ] Start your own room (palette › "Start an audio room"), invite someone on
+      nostrnests.com, end the room.
+- [ ] Voice notes: record, check the waveform and length in another client.
+
+## M7 Assistant
+
+- [ ] Ask it to follow someone, post or zap: each lands in the approval tray, and
+      nothing is signed until you approve it.
+- [ ] Summaries of a thread, an article and "overnight".
+- [ ] Find people.
+- [ ] "My key was compromised" wizard (try it with a throwaway account).
+
+## M8 Hardening & packaging
+
+- [ ] A long column scrolls smoothly back through thousands of notes.
+- [ ] The Arch package installs and shows up in the launcher.
+- [ ] macOS and Windows: not built yet. CI needs the code on GitHub.
+
+## Tested without you
+
+- Workspace tests (165), clippy and fmt; end-to-end tests against a local relay
+  for lists, mutes, follows, DMs, files, publishing, sync, threads, articles,
+  live, widgets, attestations and performance; fuzzing of the note renderer,
+  markdown and trust parser.
+- Nests against Nests' real servers, both ways with the web client's own audio
+  libraries: `packaging/dev/nests-web-interop/run.sh`.
+- Speakers, microphone, mute and voice-note recording through real PipeWire on a
+  silent virtual device: `packaging/dev/audio-device-test.sh`.
+
+## Not tested yet
+
+- A Nests room with real people, and your own speakers and mic.
+- macOS and Windows builds of the interface.
