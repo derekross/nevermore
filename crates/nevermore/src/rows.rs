@@ -7,7 +7,10 @@ use nm_core::nostr_sdk::prelude::*;
 pub struct Row {
     pub id: EventId,
     pub author: PublicKey,
+    /// Sort order (for reposts: when it was reposted).
     pub created_at: Timestamp,
+    /// When the shown note was posted (for reposts: the original's time).
+    pub posted_at: Timestamp,
     /// What to show under the author line.
     pub text: String,
     /// A short label for non-note kinds ("reacted", "zapped", "article").
@@ -20,6 +23,65 @@ pub struct Row {
     pub reply_to: Option<PublicKey>,
     /// Quoted notes, filled in when they're available: (id, author, text).
     pub quoted: Vec<(EventId, Option<(PublicKey, String)>)>,
+    /// For reposts: who reposted it. The row then shows the original note.
+    pub reposted_by: Option<PublicKey>,
+    /// For reposts: the original's id. Actions (reply, like…) apply to it.
+    /// `None` content with this set means the original is still loading.
+    pub subject: Option<EventId>,
+}
+
+impl Row {
+    /// The event actions apply to: the original for reposts.
+    pub fn target(&self) -> EventId {
+        self.subject.unwrap_or(self.id)
+    }
+}
+
+/// The original inside a repost, if it's embedded and genuine: the signature
+/// verifies and it's the event the `e` tag names.
+pub fn embedded_original(repost: &Event) -> Option<Event> {
+    let inner = Event::from_json(&repost.content).ok()?;
+    inner.verify().ok()?;
+    let named = repost.tags.event_ids().next();
+    if named.is_some_and(|id| id != inner.id) {
+        return None;
+    }
+    Some(inner)
+}
+
+/// The id a repost points at.
+pub fn reposted_id(repost: &Event) -> Option<EventId> {
+    repost.tags.event_ids().next()
+}
+
+/// A repost row: the original rendered in full, credited to the reposter, and
+/// ordered by when it was reposted.
+pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
+    let mut r = match original {
+        Some(o) => row(o),
+        None => Row {
+            id: repost.id,
+            author: repost.pubkey,
+            created_at: repost.created_at,
+            posted_at: repost.created_at,
+            text: "Loading the reposted note…".into(),
+            action: String::new(),
+            content: None,
+            hidden: None,
+            reply_to: None,
+            quoted: Vec::new(),
+            reposted_by: None,
+            subject: None,
+        },
+    };
+    r.subject = original.map(|o| o.id).or_else(|| reposted_id(repost));
+    r.id = repost.id;
+    r.created_at = repost.created_at;
+    r.reposted_by = Some(repost.pubkey);
+    if original.is_none() {
+        r.author = repost.pubkey;
+    }
+    r
 }
 
 /// A short plain-text preview of a quoted note.
@@ -72,6 +134,7 @@ pub fn row(event: &Event) -> Row {
             };
             (String::new(), r)
         }
+        // Reposts are built by `repost_row`; this is the bare fallback.
         Kind::Repost | Kind::GenericRepost => (String::new(), "reposted".into()),
         Kind::ZapReceipt => {
             let action = match zap_sats(event) {
@@ -96,12 +159,15 @@ pub fn row(event: &Event) -> Row {
         id: event.id,
         author,
         created_at: event.created_at,
+        posted_at: event.created_at,
         text,
         action,
         content,
         hidden: None,
         reply_to: reply_target(event),
         quoted,
+        reposted_by: None,
+        subject: None,
     }
 }
 
@@ -175,6 +241,34 @@ mod tests {
         let r = row(&receipt);
         assert_eq!(r.author, zapper.public_key());
         assert_eq!(r.action, "zapped 21 sats");
+    }
+
+    #[test]
+    fn reposts_show_the_original_and_reject_forgeries() {
+        let (author, reposter, forger) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let original = ev(&author, Kind::TextNote, "the original", vec![]);
+        let repost = EventBuilder::new(Kind::Repost, original.as_json())
+            .tags([Tag::event(original.id), Tag::public_key(author.public_key())])
+            .finalize(&reposter)
+            .unwrap();
+        let inner = embedded_original(&repost).expect("genuine embedded event");
+        let r = repost_row(&repost, Some(&inner));
+        assert_eq!(r.author, author.public_key());
+        assert_eq!(r.reposted_by, Some(reposter.public_key()));
+        assert_eq!(r.target(), original.id);
+        assert_eq!(r.id, repost.id);
+
+        // An embedded event that isn't the one the e tag names is refused.
+        let other = ev(&forger, Kind::TextNote, "fake", vec![]);
+        let forged = EventBuilder::new(Kind::Repost, other.as_json())
+            .tags([Tag::event(original.id)])
+            .finalize(&reposter)
+            .unwrap();
+        assert!(embedded_original(&forged).is_none());
+        // Without it the row waits for the original.
+        let waiting = repost_row(&forged, None);
+        assert_eq!(waiting.subject, Some(original.id));
+        assert!(waiting.content.is_none());
     }
 
     #[test]

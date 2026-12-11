@@ -116,6 +116,9 @@ const ROLE_PUBKEY: i32 = 0x0109;
 const ROLE_HIDDEN: i32 = 0x010a;
 const ROLE_QUOTES: i32 = 0x010b;
 const ROLE_REPLY_TO: i32 = 0x010c;
+const ROLE_AVATAR: i32 = 0x010d;
+const ROLE_REPOSTED_BY: i32 = 0x010e;
+const ROLE_VIDEOS: i32 = 0x010f;
 
 pub struct TimelineRust {
     loading: bool,
@@ -124,6 +127,8 @@ pub struct TimelineRust {
     rows: Vec<Row>,
     ids: HashSet<EventId>,
     names: HashMap<PublicKey, String>,
+    /// Profile picture URLs (only loaded for trusted authors, see ROLE_AUTOLOAD).
+    pictures: HashMap<PublicKey, String>,
     /// Media from these authors loads automatically (follows and yourself).
     trusted: HashSet<PublicKey>,
     /// Threads read oldest first.
@@ -139,6 +144,7 @@ impl Default for TimelineRust {
             rows: Vec::new(),
             ids: HashSet::new(),
             names: HashMap::new(),
+            pictures: HashMap::new(),
             trusted: HashSet::new(),
             ascending: false,
         }
@@ -201,6 +207,37 @@ impl qobject::Timeline {
         }
     }
 
+    /// Originals of reposts arrived: show them in place of "Loading…".
+    fn fill_reposts(mut self: Pin<&mut Self>, originals: HashMap<EventId, Event>) {
+        if originals.is_empty() {
+            return;
+        }
+        let mut touched = Vec::new();
+        {
+            let mut r = self.as_mut().rust_mut();
+            for (i, row) in r.rows.iter_mut().enumerate() {
+                if row.reposted_by.is_some()
+                    && row.content.is_none()
+                    && let Some(o) = row.subject.and_then(|s| originals.get(&s))
+                {
+                    let mut filled = crate::rows::row(o);
+                    filled.id = row.id;
+                    filled.created_at = row.created_at;
+                    filled.reposted_by = row.reposted_by;
+                    filled.subject = Some(o.id);
+                    filled.hidden = row.hidden.clone();
+                    *row = filled;
+                    touched.push(i as i32);
+                }
+            }
+        }
+        for i in touched {
+            let idx = self.index(i, 0, &QModelIndex::default());
+            let roles = QVector::<i32>::default(); // empty = all roles
+            self.as_mut().data_changed(&idx, &idx, &roles);
+        }
+    }
+
     /// Quoted notes arrived: fill them into the rows that quote them.
     fn quotes(mut self: Pin<&mut Self>, found: HashMap<EventId, (PublicKey, String)>) {
         if found.is_empty() {
@@ -227,6 +264,8 @@ impl qobject::Timeline {
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_QUOTES);
         roles.append(ROLE_REPLY_TO);
+        roles.append(ROLE_AVATAR);
+        roles.append(ROLE_REPOSTED_BY);
         for i in touched {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -255,13 +294,19 @@ impl qobject::Timeline {
     }
 
     /// New author names: update affected rows in place.
-    fn names(mut self: Pin<&mut Self>, names: HashMap<PublicKey, String>) {
+    fn names(mut self: Pin<&mut Self>, who: HashMap<PublicKey, Who>) {
+        let names: HashMap<PublicKey, String> =
+            who.iter().filter_map(|(k, (n, _))| n.clone().map(|n| (*k, n))).collect();
+        let pictures: HashMap<PublicKey, String> =
+            who.iter().filter_map(|(k, (_, p))| p.clone().map(|p| (*k, p))).collect();
+        self.as_mut().rust_mut().pictures.extend(pictures);
         let touched: Vec<i32> = self
             .rows
             .iter()
             .enumerate()
             .filter(|(_, r)| {
-                names.contains_key(&r.author)
+                who.contains_key(&r.author)
+                    || r.reposted_by.is_some_and(|pk| who.contains_key(&pk))
                     || r.content.as_ref().is_some_and(|c| c.mentions.iter().any(|m| names.contains_key(m)))
                     || r.quoted.iter().any(|(_, q)| q.as_ref().is_some_and(|(pk, _)| names.contains_key(pk)))
                     || r.reply_to.is_some_and(|pk| names.contains_key(&pk))
@@ -274,6 +319,8 @@ impl qobject::Timeline {
         roles.append(ROLE_HTML);
         roles.append(ROLE_QUOTES);
         roles.append(ROLE_REPLY_TO);
+        roles.append(ROLE_AVATAR);
+        roles.append(ROLE_REPOSTED_BY);
         for i in touched {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -431,10 +478,11 @@ impl qobject::Timeline {
         let Some(r) = self.rows.get(index.row() as usize) else { return QVariant::default() };
         let s = |v: &str| QVariant::from(&QString::from(v));
         match role {
-            ROLE_ID => s(&r.id.to_hex()),
+            // Actions apply to the original for reposts.
+            ROLE_ID => s(&r.target().to_hex()),
             ROLE_AUTHOR => s(&self.names.get(&r.author).cloned().unwrap_or_else(|| short_npub(&r.author))),
             ROLE_CONTENT => s(&r.text),
-            ROLE_AGE => s(&age(r.created_at, Timestamp::now())),
+            ROLE_AGE => s(&age(r.posted_at, Timestamp::now())),
             ROLE_ACTION => s(&r.action),
             ROLE_HTML => match &r.content {
                 Some(c) => s(&crate::content::to_styled(
@@ -454,6 +502,18 @@ impl qobject::Timeline {
             ROLE_AUTOLOAD => QVariant::from(&self.trusted.contains(&r.author)),
             ROLE_PUBKEY => s(&r.author.to_hex()),
             ROLE_HIDDEN => s(r.hidden.as_deref().unwrap_or("")),
+            ROLE_VIDEOS => {
+                let mut list = cxx_qt_lib::QStringList::default();
+                for url in r.content.iter().flat_map(|c| c.videos.iter()) {
+                    list.append(QString::from(url.as_str()));
+                }
+                QVariant::from(&list)
+            }
+            ROLE_AVATAR => s(self.pictures.get(&r.author).map(String::as_str).unwrap_or("")),
+            ROLE_REPOSTED_BY => match &r.reposted_by {
+                Some(pk) => s(&self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk))),
+                None => s(""),
+            },
             ROLE_REPLY_TO => match &r.reply_to {
                 Some(pk) => s(&self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk))),
                 None => s(""),
@@ -492,6 +552,9 @@ impl qobject::Timeline {
         roles.insert(ROLE_HIDDEN, QByteArray::from("hidden"));
         roles.insert(ROLE_QUOTES, QByteArray::from("quotes"));
         roles.insert(ROLE_REPLY_TO, QByteArray::from("replyTo"));
+        roles.insert(ROLE_AVATAR, QByteArray::from("avatar"));
+        roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
+        roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));
         roles
     }
 
@@ -516,15 +579,30 @@ async fn judged_rows(core: &nm_core::Core, kind: &FeedKind, events: &[Event]) ->
         } else {
             None
         };
-        match core.judge(e, policy, parent_at).await {
-            Verdict::Hide => continue,
-            Verdict::Show => out.push(row(e)),
-            Verdict::Collapse(reason) => {
-                let mut r = row(e);
-                r.hidden = Some(reason.describe());
-                out.push(r);
+        // Reposts show the original; muting either the reposter or the
+        // original's author hides it.
+        let (shown, original) = if matches!(e.kind, Kind::Repost | Kind::GenericRepost) {
+            let original = crate::rows::embedded_original(e);
+            if let Some(o) = &original
+                && core.mutes().await.hides(o)
+            {
+                continue;
             }
+            (crate::rows::repost_row(e, original.as_ref()), original)
+        } else {
+            (row(e), None)
+        };
+        let judged = original.as_ref().unwrap_or(e);
+        let mut r = shown;
+        match core.judge(judged, policy, parent_at).await {
+            Verdict::Hide => continue,
+            Verdict::Show => {}
+            Verdict::Collapse(reason) => r.hidden = Some(reason.describe()),
         }
+        if original.is_some() && core.judge(e, policy, None).await == Verdict::Hide {
+            continue; // you muted the reposter
+        }
+        out.push(r);
     }
     out
 }
@@ -532,8 +610,15 @@ async fn judged_rows(core: &nm_core::Core, kind: &FeedKind, events: &[Event]) ->
 /// Resolve quoted notes for these rows: from the store now, the rest fetched
 /// in the background (using nevent relay hints) and applied when they land.
 fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread<qobject::Timeline>, rows: &[Row]) {
-    let wanted: Vec<(EventId, Vec<RelayUrl>)> =
+    let mut wanted: Vec<(EventId, Vec<RelayUrl>)> =
         rows.iter().flat_map(|r| r.content.iter().flat_map(|c| c.quotes.iter().cloned())).collect();
+    // Reposts whose original wasn't embedded.
+    let originals: Vec<EventId> = rows
+        .iter()
+        .filter(|r| r.reposted_by.is_some() && r.content.is_none() && r.action.is_empty())
+        .filter_map(|r| r.subject)
+        .collect();
+    wanted.extend(originals.iter().map(|id| (*id, Vec::new())));
     if wanted.is_empty() {
         return;
     }
@@ -547,13 +632,29 @@ fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread
         let names = names_for(&core.profiles(&authors).await);
         let found: HashMap<EventId, (PublicKey, String)> =
             events.iter().map(|e| (e.id, crate::rows::quote_preview(e))).collect();
+        let fetched_originals: HashMap<EventId, Event> =
+            events.into_iter().filter(|e| originals.contains(&e.id)).map(|e| (e.id, e)).collect();
         let _ = qt.queue(move |mut this| {
             this.as_mut().names(names);
+            this.as_mut().fill_reposts(fetched_originals);
             this.quotes(found);
         });
     });
 }
 
-fn names_for(profiles: &[Event]) -> HashMap<PublicKey, String> {
-    profiles.iter().filter_map(|p| display_name(p).map(|n| (p.pubkey, n))).collect()
+/// Name and picture from a profile.
+type Who = (Option<String>, Option<String>);
+
+fn names_for(profiles: &[Event]) -> HashMap<PublicKey, Who> {
+    profiles
+        .iter()
+        .map(|p| {
+            let picture = Metadata::from_json(&p.content)
+                .ok()
+                .and_then(|m| m.picture)
+                .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+            (p.pubkey, (display_name(p), picture))
+        })
+        .filter(|(_, (n, pic))| n.is_some() || pic.is_some())
+        .collect()
 }

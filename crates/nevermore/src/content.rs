@@ -30,6 +30,8 @@ pub struct Content {
     pub segs: Vec<Seg>,
     /// Image URLs pulled out of the text, shown below it.
     pub images: Vec<String>,
+    /// Video URLs pulled out of the text, shown below it.
+    pub videos: Vec<String>,
     /// Pubkeys mentioned, so their names can be looked up.
     pub mentions: Vec<PublicKey>,
     /// Quoted notes, in order, with relay hints from `nevent`s.
@@ -37,6 +39,12 @@ pub struct Content {
 }
 
 const IMAGE_EXT: &[&str] = &[".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"];
+const VIDEO_EXT: &[&str] = &[".mp4", ".webm", ".mov", ".m4v"];
+
+fn is_video(url: &Url) -> bool {
+    let path = url.path().to_ascii_lowercase();
+    VIDEO_EXT.iter().any(|ext| path.ends_with(ext))
+}
 
 fn is_image(url: &Url) -> bool {
     let path = url.path().to_ascii_lowercase();
@@ -106,6 +114,8 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
                 if matches!(url.scheme(), "http" | "https") {
                     if is_image(&url) && c.images.len() < 8 {
                         c.images.push(url.to_string());
+                    } else if is_video(&url) && c.videos.len() < 4 {
+                        c.videos.push(url.to_string());
                     } else {
                         c.segs.push(Seg::Link(url));
                     }
@@ -310,6 +320,13 @@ mod tests {
         assert_eq!(c.quotes[0].1.len(), 1, "relay hint kept");
         let html = to_styled(&c.segs, |_| None, false);
         assert!(!html.contains("nevent"), "the reference becomes a card, not text: {html}");
+    }
+
+    #[test]
+    fn videos_are_pulled_out() {
+        let c = parse("watch https://cdn.example/clip.MP4 now");
+        assert_eq!(c.videos, vec!["https://cdn.example/clip.MP4"]);
+        assert!(!to_styled(&c.segs, |_| None, false).contains("clip"));
     }
 
     #[test]

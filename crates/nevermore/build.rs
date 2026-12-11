@@ -3,6 +3,7 @@ use qt_build_utils::QResourceFile;
 
 const QML: &[&str] = &[
     "qml/Main.qml",
+    "qml/components/Avatar.qml",
     "qml/components/CommandPalette.qml",
     "qml/components/Composer.qml",
     "qml/components/DeckColumn.qml",
@@ -21,10 +22,11 @@ const QML: &[&str] = &[
     "qml/components/SettingsPanel.qml",
     "qml/components/SignIn.qml",
     "qml/components/VouchDialog.qml",
+    "qml/components/VideoPlayer.qml",
     "qml/components/WorkspaceBar.qml",
 ];
 
-const SINGLETONS: &[&str] = &["qml/Skin.qml", "qml/components/Icons.qml"];
+const SINGLETONS: &[&str] = &["qml/Skin.qml", "qml/components/Icons.qml", "qml/components/MediaPrefs.qml"];
 
 const FONTS: &[&str] = &[
     "IMFellDWPica-Regular.ttf",
@@ -54,6 +56,7 @@ fn main() {
     CxxQtBuilder::new_qml_module(module)
         .qt_module("Quick")
         .qt_module("QuickControls2")
+        .qt_module("Multimedia")
         .files(["src/actions.rs", "src/omarchy_theme.rs", "src/profile.rs", "src/session.rs", "src/timeline.rs"])
         .qrc_resources(QResources::new().resource(fonts))
         .build();

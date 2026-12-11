@@ -17,6 +17,10 @@ Item {
     property bool autoload: false
     property string quotes: "[]"
     property string replyTo: ""
+    property string avatar: ""
+    property string repostedBy: ""
+    property var videos: []
+    property bool onScreen: true
     // Why the note is collapsed ("" = not collapsed), and whether you opened it.
     property string hidden: ""
     property bool revealed: false
@@ -25,7 +29,9 @@ Item {
     signal linkActivated(string link)
     property bool current: false
 
-    implicitHeight: collapsed ? collapsedRow.implicitHeight + 20 : body.implicitHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
+    readonly property int headerHeight: repostedBy.length > 0 ? 22 : 0
+    implicitHeight: collapsed ? collapsedRow.implicitHeight + 20
+                              : Math.max(body.implicitHeight, 44) + headerHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
     readonly property bool showActions: card.current || hover.hovered || card.activeFocus
     HoverHandler { id: hover }
     TapHandler {
@@ -81,10 +87,33 @@ Item {
         }
     }
 
+    // "↻ Name reposted" above the original note.
+    Text {
+        visible: card.repostedBy.length > 0 && !card.collapsed
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 66; rightMargin: 16; topMargin: 10 }
+        text: "↻  " + card.repostedBy + " reposted"
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: Skin.textMuted
+        font.family: Skin.bodyFont
+        font.pixelSize: Skin.bodySize - 2
+    }
+
+    Avatar {
+        visible: !card.collapsed
+        x: 16
+        y: 16 + card.headerHeight
+        size: 40
+        url: card.avatar
+        name: card.author
+        allowed: card.autoload || MediaPrefs.strangerMedia
+        TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
+    }
+
     ColumnLayout {
         id: body
         visible: !card.collapsed
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16; topMargin: 16 }
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16; leftMargin: 66; topMargin: 16 + card.headerHeight }
         spacing: 6
 
         Text {
@@ -129,7 +158,9 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 4
             images: card.images
+            videos: card.videos
             autoload: card.autoload
+            onScreen: card.onScreen
         }
 
     }

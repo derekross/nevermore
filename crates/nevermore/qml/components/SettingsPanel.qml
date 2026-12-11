@@ -152,6 +152,35 @@ Popup {
                 }
                 Quiet { text: "Mined on this computer before your signer signs. Applies to notes and replies; you can change it per post." }
 
+                // ---- Media
+                SectionTitle { text: "Media" }
+                Repeater {
+                    model: [
+                        { key: "autoplayGifs", label: "Play GIFs automatically" },
+                        { key: "autoplayVideos", label: "Play videos from people I follow automatically" },
+                        { key: "videoMuted", label: "Start videos muted (changes when you unmute one)" },
+                        { key: "strangerMedia", label: "Load pictures and media from people I don't follow" }
+                    ]
+                    RowLayout {
+                        required property var modelData
+                        spacing: 8
+                        CheckBox {
+                            id: mediaBox
+                            checked: MediaPrefs[modelData.key]
+                            onToggled: MediaPrefs[modelData.key] = checked
+                            Accessible.name: modelData.label
+                        }
+                        Text {
+                            text: modelData.label
+                            color: Skin.text
+                            font.family: Skin.bodyFont
+                            font.pixelSize: Skin.bodySize
+                            TapHandler { onTapped: { mediaBox.toggle(); MediaPrefs[modelData.key] = mediaBox.checked } }
+                        }
+                    }
+                }
+                Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically." }
+
                 // ---- Accounts
                 SectionTitle { text: "Accounts" }
                 Repeater {

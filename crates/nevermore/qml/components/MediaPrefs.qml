@@ -1,0 +1,25 @@
+pragma Singleton
+import QtQuick
+import QtCore
+
+// Media settings (Settings › Media), kept on this machine.
+QtObject {
+    id: prefs
+    property alias autoplayGifs: store.autoplayGifs
+    property alias autoplayVideos: store.autoplayVideos
+    // Videos start muted; unmuting one remembers "start with sound" for next time.
+    property alias videoMuted: store.videoMuted
+    // Load pictures and media from people you don't follow (tells their servers your IP).
+    property alias strangerMedia: store.strangerMedia
+    // The one video allowed to play right now (others pause).
+    property string playing: ""
+
+    property Settings store: Settings {
+        id: store
+        category: "media"
+        property bool autoplayGifs: true
+        property bool autoplayVideos: true
+        property bool videoMuted: true
+        property bool strangerMedia: false
+    }
+}
