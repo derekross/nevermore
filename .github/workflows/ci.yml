@@ -7,6 +7,18 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch replaces a run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Smaller builds: no debug info or incremental caches (the Linux runner ran
+# out of disk with them).
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -47,11 +59,8 @@ jobs:
       - name: Audit
         run: cargo install cargo-audit --locked && cargo audit
 
-  # Experimental until it has passed once: Nevermore is written to be
-  # portable, but only Linux has been built and tested so far.
   macos:
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
@@ -64,7 +73,7 @@ jobs:
       - name: Unit tests
         run: cargo test --locked --workspace --exclude nevermore
 
-  # Experimental until it has passed once (see the macOS job).
+  # Experimental until it has passed once.
   windows:
     runs-on: windows-latest
     continue-on-error: true

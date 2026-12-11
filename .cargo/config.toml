@@ -1,3 +1,8 @@
 [env]
 # The Opus source bundled for Windows/macOS builds predates CMake 4's minimum.
 CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+# Windows: esaxx-rs (the embedding tokenizer's C++ part) asks for the static C
+# runtime (/MT); Qt and everything else use the dynamic one (/MD), and MSVC
+# won't link the two together. cc puts CXXFLAGS after its own flags, and the
+# last runtime flag wins.
+CXXFLAGS_x86_64_pc_windows_msvc = "/MD"
