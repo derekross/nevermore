@@ -1,0 +1,266 @@
+//! Link previews (title, description, picture from a page's OpenGraph tags;
+//! YouTube via its oEmbed endpoint) and YouTube playback in the app.
+//!
+//! Fetching a preview contacts the site, so the app asks only for links in
+//! posts whose media it would load anyway (you and people you follow) or when
+//! you click. Pages are read as text: nothing in them runs.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Core, CoreError};
+
+const MAX_PAGE: usize = 512 * 1024;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinkPreview {
+    pub url: String,
+    pub site: String,
+    pub title: String,
+    pub description: String,
+    /// https only.
+    pub image: String,
+    /// A YouTube video that can play in the app.
+    pub youtube: bool,
+}
+
+fn cache() -> &'static Mutex<HashMap<String, Option<LinkPreview>>> {
+    static C: OnceLock<Mutex<HashMap<String, Option<LinkPreview>>>> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// The video id of a YouTube watch/short/youtu.be link.
+pub fn youtube_id(url: &str) -> Option<String> {
+    let u = nostr_sdk::prelude::Url::parse(url).ok()?;
+    let host = u.host_str()?.trim_start_matches("www.").trim_start_matches("m.");
+    let id = match host {
+        "youtu.be" => u.path_segments()?.next()?.to_string(),
+        "youtube.com" | "music.youtube.com" => {
+            let mut segs = u.path_segments()?;
+            match segs.next()? {
+                "watch" => u.query_pairs().find(|(k, _)| k == "v")?.1.to_string(),
+                "shorts" | "live" | "embed" => segs.next()?.to_string(),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    (id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(id)
+}
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::limited(4))
+        .user_agent("Mozilla/5.0 (compatible; Nevermore link preview)")
+        .https_only(true)
+        .build()
+        .expect("https client")
+}
+
+/// Decode the few HTML entities that show up in meta tags.
+fn unescape(s: &str) -> String {
+    let s = s
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ");
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Attribute value from a single tag's text, e.g. `content="…"`.
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(name) {
+        let at = from + i;
+        from = at + name.len();
+        // Whole attribute name only.
+        if at > 0 && !lower.as_bytes()[at - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let rest = tag[from..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else { continue };
+        let rest = rest.trim_start();
+        let (q, body) = match rest.chars().next()? {
+            '"' => ('"', &rest[1..]),
+            '\'' => ('\'', &rest[1..]),
+            _ => (' ', rest),
+        };
+        let end = body.find([q, '>']).unwrap_or(body.len());
+        return Some(unescape(&body[..end]));
+    }
+    None
+}
+
+/// OpenGraph / Twitter / plain meta tags from a page's HTML.
+pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
+    let mut meta: HashMap<String, String> = HashMap::new();
+    let lower = html.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("<meta") {
+        let start = from + i;
+        let end = lower[start..].find('>').map(|e| start + e).unwrap_or(lower.len());
+        let tag = &html[start..end];
+        from = end;
+        let key = attr(tag, "property").or_else(|| attr(tag, "name"));
+        if let (Some(k), Some(v)) = (key, attr(tag, "content")) {
+            meta.entry(k.to_ascii_lowercase()).or_insert(v);
+        }
+        if lower[..start].contains("</head") {
+            break;
+        }
+    }
+    let title_tag = lower.find("<title").and_then(|i| {
+        let open = i + lower[i..].find('>')? + 1;
+        let close = open + lower[open..].find("</title")?;
+        Some(unescape(&html[open..close]))
+    });
+    let get = |keys: &[&str]| keys.iter().find_map(|k| meta.get(*k).filter(|v| !v.is_empty()).cloned());
+    let host = nostr_sdk::prelude::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()));
+    let image = get(&["og:image", "og:image:url", "twitter:image", "twitter:image:src"])
+        .and_then(|i| nostr_sdk::prelude::Url::parse(url).ok()?.join(&i).ok())
+        .filter(|u| u.scheme() == "https")
+        .map(|u| u.to_string())
+        .unwrap_or_default();
+    LinkPreview {
+        url: url.to_string(),
+        site: get(&["og:site_name"]).or(host).unwrap_or_default(),
+        title: clip(&get(&["og:title", "twitter:title"]).or(title_tag).unwrap_or_default(), 200),
+        description: clip(&get(&["og:description", "twitter:description", "description"]).unwrap_or_default(), 300),
+        image,
+        youtube: youtube_id(url).is_some(),
+    }
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() <= n { s.to_string() } else { s.chars().take(n - 1).collect::<String>() + "…" }
+}
+
+impl Core {
+    /// A preview for an https link, cached for the session.
+    pub async fn link_preview(&self, url: &str) -> Option<LinkPreview> {
+        if !url.starts_with("https://") {
+            return None;
+        }
+        if let Some(hit) = cache().lock().unwrap().get(url) {
+            return hit.clone();
+        }
+        let found = fetch_preview(url).await;
+        cache().lock().unwrap().insert(url.to_string(), found.clone());
+        found
+    }
+
+    /// A direct stream for a YouTube link (via yt-dlp), for the in-app player.
+    pub async fn youtube_stream(&self, url: &str) -> Result<String, CoreError> {
+        let id = youtube_id(url).ok_or_else(|| CoreError::Publish("That isn't a YouTube video link".into()))?;
+        let watch = format!("https://www.youtube.com/watch?v={id}");
+        let out = tokio::time::timeout(
+            Duration::from_secs(40),
+            tokio::process::Command::new("yt-dlp")
+                // One progressive (audio + video) stream the player can open.
+                .args(["--no-playlist", "--no-warnings", "-f", "18/best[vcodec!=none][acodec!=none]", "-g", "--"])
+                .arg(&watch)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .map_err(|_| CoreError::Publish("YouTube took too long to answer".into()))?
+        .map_err(|_| CoreError::Publish("Playing YouTube in the app needs yt-dlp installed".into()))?;
+        let stream = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
+        if !out.status.success() || !stream.starts_with("https://") {
+            return Err(CoreError::Publish("YouTube wouldn't play this video here. Open it in the browser.".into()));
+        }
+        Ok(stream)
+    }
+}
+
+async fn fetch_preview(url: &str) -> Option<LinkPreview> {
+    let client = http();
+    if youtube_id(url).is_some() {
+        #[derive(Deserialize)]
+        struct OEmbed {
+            title: String,
+            #[serde(default)]
+            author_name: String,
+            #[serde(default)]
+            thumbnail_url: String,
+        }
+        let api = nostr_sdk::prelude::Url::parse_with_params(
+            "https://www.youtube.com/oembed",
+            [("url", url), ("format", "json")],
+        )
+        .ok()?;
+        let o: OEmbed = client.get(api).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        return Some(LinkPreview {
+            url: url.to_string(),
+            site: "YouTube".into(),
+            title: clip(&o.title, 200),
+            description: o.author_name,
+            image: if o.thumbnail_url.starts_with("https://") { o.thumbnail_url } else { String::new() },
+            youtube: true,
+        });
+    }
+    let mut res = client.get(url).header("Accept", "text/html").send().await.ok()?.error_for_status().ok()?;
+    let html_type = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t.contains("html"));
+    if !html_type {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = res.chunk().await {
+        body.extend_from_slice(&chunk);
+        if body.len() >= MAX_PAGE {
+            break;
+        }
+    }
+    let page = parse_page(url, &String::from_utf8_lossy(&body));
+    (!page.title.is_empty()).then_some(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn youtube_links() {
+        assert_eq!(youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(youtube_id("https://youtu.be/dQw4w9WgXcQ?si=x").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(youtube_id("https://youtube.com/shorts/dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(youtube_id("https://m.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(youtube_id("https://www.youtube.com/@channel"), None);
+        assert_eq!(youtube_id("https://evil.com/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(youtube_id("https://youtu.be/--rm -rf"), None);
+    }
+
+    #[test]
+    fn reads_open_graph() {
+        let html = r#"<html><head><title>Fallback</title>
+            <meta property="og:title" content="Nostr &amp; you">
+            <meta name='description' content='A protocol.'>
+            <meta property="og:image" content="/img/card.png" />
+            <meta property="og:site_name" content="Example"></head><body>x</body></html>"#;
+        let p = parse_page("https://example.com/post", html);
+        assert_eq!(p.title, "Nostr & you");
+        assert_eq!(p.description, "A protocol.");
+        assert_eq!(p.image, "https://example.com/img/card.png");
+        assert_eq!(p.site, "Example");
+        let bare = parse_page("https://www.plain.org/", "<title>Just a title</title>");
+        assert_eq!((bare.title.as_str(), bare.site.as_str()), ("Just a title", "plain.org"));
+        // Plain-http images are dropped.
+        let http_img = parse_page("https://a.com/", r#"<meta property="og:image" content="http://a.com/x.png">"#);
+        assert_eq!(http_img.image, "");
+    }
+}

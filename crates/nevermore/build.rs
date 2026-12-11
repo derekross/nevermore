@@ -22,6 +22,7 @@ const QML: &[&str] = &[
     "qml/components/Rail.qml",
     "qml/components/ProfileAbout.qml",
     "qml/components/PromptDialog.qml",
+    "qml/components/LinkCard.qml",
     "qml/components/ProfileEditor.qml",
     "qml/components/ProfileHeader.qml",
     "qml/components/QuoteCard.qml",
@@ -72,6 +73,7 @@ fn main() {
         .files([
             "src/actions.rs",
             "src/decks.rs",
+            "src/links.rs",
             "src/omarchy_theme.rs",
             "src/profile.rs",
             "src/session.rs",

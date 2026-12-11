@@ -12,6 +12,7 @@ pub mod colform;
 pub mod decks;
 mod feeds;
 pub mod feedspec;
+pub mod links;
 mod lists;
 pub mod pow;
 mod prefs;

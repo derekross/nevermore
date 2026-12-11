@@ -20,6 +20,8 @@ Item {
     property string avatar: ""
     property string repostedBy: ""
     property var videos: []
+    /// The first web link, shown as a preview card.
+    property string link: ""
     property string shape: ""
     /// Proof of work (bits); a badge shows at or above Settings › Posting.
     property int pow: 0
@@ -140,8 +142,10 @@ Item {
             // Built in Rust from escaped content: only <br> and links we made.
             // Always the parsed form: an image-only note has no text left, and
             // falling back to the raw content would show the image's URL.
-            textFormat: Text.StyledText
-            text: card.html
+            // RichText so links can drop the underline; their color comes from
+            // the skin (Rust writes a placeholder color).
+            textFormat: Text.RichText
+            text: card.html.split("#010203").join(Skin.link.toString())
             linkColor: Skin.link
             color: Skin.text
             font.family: Skin.bodyFont
@@ -160,6 +164,15 @@ Item {
                 note: modelData
                 onOpen: (spec) => card.linkActivated(spec)
             }
+        }
+        LinkCard {
+            id: linkCard
+            visible: card.link.length > 0 && !card.collapsed && available
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            url: card.link
+            trusted: card.autoload
+            onScreen: card.onScreen
         }
         MediaStrip {
             Layout.fillWidth: true

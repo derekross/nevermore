@@ -13,7 +13,8 @@ pub enum Seg {
     Break,
     Mention(PublicKey),
     /// A reference to an address (article etc.), kept as its bech32 for linking.
-    Reference(String),
+    /// A NIP-19 reference that isn't a quote: (bech32, short label).
+    Reference(String, String),
     /// A quoted note, shown as an embedded card below the text.
     Quote(EventId),
     Link(Url),
@@ -144,9 +145,10 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
                     }
                     c.segs.push(Seg::Quote(e.event_id));
                 }
-                other => {
-                    let bech = Nip19::from(other).to_bech32().unwrap_or_default();
-                    c.segs.push(Seg::Reference(bech));
+                Nip21::Coordinate(a) => {
+                    let label = reference_label(a.coordinate.kind.as_u16());
+                    let bech = a.to_bech32().unwrap_or_default();
+                    c.segs.push(Seg::Reference(bech, label));
                 }
             },
         }
@@ -203,6 +205,48 @@ fn link_label(url: &Url) -> String {
 /// Styled text (Qt `Text.StyledText`) for the segments. `name` looks up a
 /// display name for a mention.
 /// `show_images`: load custom emoji images (only for trusted authors).
+// "#010203" is a placeholder the note card replaces with the skin's link color.
+const LINK_STYLE: &str = "color:#010203;text-decoration:none";
+const MENTION_STYLE: &str = "color:#010203;text-decoration:none;font-weight:600";
+
+fn anchor(href: &str, label: &str, style: &str) -> String {
+    format!("<a href=\"{}\" style=\"{style}\">{}</a>", escape(href), escape(label))
+}
+
+/// What an naddr points at, in a few words.
+fn reference_label(kind: u16) -> String {
+    match kind {
+        30023 => "an article",
+        30024 => "a draft",
+        30777 => "a column",
+        30000 => "a follow set",
+        39089 => "a follow pack",
+        30311 => "a live stream",
+        30312 => "a room",
+        30617 => "a git repository",
+        32267 => "an app",
+        35128 => "a site",
+        30402 => "a listing",
+        31922 | 31923 => "an event",
+        34235 | 34236 => "a video",
+        36767 => "a theme",
+        30030 => "an emoji set",
+        _ => "a Nostr post",
+    }
+    .to_string()
+}
+
+/// Every non-media web link, in order (the first gets a preview card).
+pub fn links(c: &Content) -> Vec<String> {
+    c.segs
+        .iter()
+        .filter_map(|s| match s {
+            Seg::Link(u) if u.scheme() == "https" => Some(u.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show_images: bool) -> String {
     let mut out = String::new();
     for seg in segs {
@@ -212,19 +256,18 @@ pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show
             Seg::Mention(pk) => {
                 let npub = pk.to_bech32().unwrap_or_default();
                 let label = name(pk).unwrap_or_else(|| crate::rows::short_npub(pk));
-                out.push_str(&format!("<a href=\"nostr:{npub}\">@{}</a>", escape(&label)));
+                out.push_str(&anchor(&format!("nostr:{npub}"), &format!("@{label}"), MENTION_STYLE));
             }
-            Seg::Reference(bech) => {
-                let short = if bech.len() > 14 { format!("{}…", &bech[..12]) } else { bech.clone() };
-                out.push_str(&format!("<a href=\"nostr:{}\">{}</a>", escape(bech), escape(&short)));
+            Seg::Reference(bech, label) => {
+                out.push_str(&anchor(&format!("nostr:{bech}"), &format!("↗ {label}"), LINK_STYLE));
             }
             // Shown as a card below the text.
             Seg::Quote(_) => {}
             Seg::Link(url) => {
-                out.push_str(&format!("<a href=\"{}\">{}</a>", escape(url.as_str()), escape(&link_label(url))));
+                out.push_str(&anchor(url.as_str(), &link_label(url), LINK_STYLE));
             }
             Seg::Hashtag(h) => {
-                out.push_str(&format!("<a href=\"hashtag:{}\">#{}</a>", escape(h), escape(h)));
+                out.push_str(&anchor(&format!("hashtag:{h}"), &format!("#{h}"), LINK_STYLE));
             }
             Seg::Emoji { code, url } if show_images => out.push_str(&format!(
                 "<img src=\"{}\" width=\"20\" height=\"20\" alt=\":{}:\">",
@@ -268,7 +311,8 @@ mod tests {
         let c = parse(&format!("hi nostr:{npub}!"));
         assert_eq!(c.mentions, vec![pk]);
         let named = to_styled(&c.segs, |_| Some("Mara".into()), false);
-        assert!(named.contains(&format!("href=\"nostr:{npub}\">@Mara</a>")));
+        assert!(named.contains(&format!("href=\"nostr:{npub}\"")) && named.contains(">@Mara</a>"));
+        assert!(named.contains("text-decoration:none"), "no underlines: {named}");
         let unnamed = to_styled(&c.segs, |_| None, false);
         assert!(unnamed.contains("@npub1"));
     }
@@ -278,7 +322,7 @@ mod tests {
         let c = parse("line one\n#nostr rocks");
         let html = to_styled(&c.segs, |_| None, false);
         assert!(html.contains("line one<br>"));
-        assert!(html.contains("<a href=\"hashtag:nostr\">#nostr</a>"));
+        assert!(html.contains("<a href=\"hashtag:nostr\"") && html.contains(">#nostr</a>"));
     }
 
     #[test]

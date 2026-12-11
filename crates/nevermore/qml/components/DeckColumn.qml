@@ -125,6 +125,7 @@ FocusScope {
                 avatar: model.avatar
                 repostedBy: model.repostedBy
                 videos: model.videos
+                link: model.link
                 pow: model.pow
                 shape: model.shape
                 // On screen (with a little margin): videos and GIFs play only then.

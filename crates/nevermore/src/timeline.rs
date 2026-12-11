@@ -121,6 +121,7 @@ const ROLE_REPOSTED_BY: i32 = 0x010e;
 const ROLE_VIDEOS: i32 = 0x010f;
 const ROLE_POW: i32 = 0x0110;
 const ROLE_SHAPE: i32 = 0x0111;
+const ROLE_LINK: i32 = 0x0112;
 
 pub struct TimelineRust {
     loading: bool,
@@ -516,6 +517,9 @@ impl qobject::Timeline {
             ROLE_AUTOLOAD => QVariant::from(&self.trusted.contains(&r.author)),
             ROLE_PUBKEY => s(&r.author.to_hex()),
             ROLE_HIDDEN => s(r.hidden.as_deref().unwrap_or("")),
+            ROLE_LINK => {
+                s(&r.content.as_ref().and_then(|c| crate::content::links(c).into_iter().next()).unwrap_or_default())
+            }
             ROLE_VIDEOS => {
                 let mut list = cxx_qt_lib::QStringList::default();
                 for url in r.content.iter().flat_map(|c| c.videos.iter()) {
@@ -570,6 +574,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_REPLY_TO, QByteArray::from("replyTo"));
         roles.insert(ROLE_AVATAR, QByteArray::from("avatar"));
         roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
+        roles.insert(ROLE_LINK, QByteArray::from("link"));
         roles.insert(ROLE_POW, QByteArray::from("pow"));
         roles.insert(ROLE_SHAPE, QByteArray::from("shape"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));
