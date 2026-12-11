@@ -1,6 +1,7 @@
 target/
 *.png
 !crates/*/assets/**/*.png
+!docs/screenshots/*.png
 .env
 .qmlls.ini
 node_modules
