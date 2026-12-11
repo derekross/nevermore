@@ -46,3 +46,20 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
       - name: Audit
         run: cargo install cargo-audit --locked && cargo audit
+
+  # Experimental until it has passed once: Nevermore is written to be
+  # portable, but only Linux has been built and tested so far.
+  macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: brew install qt opus pkg-config
+      - name: Build
+        run: |
+          export PATH="$(brew --prefix qt)/bin:$PATH"
+          export QMAKE="$(brew --prefix qt)/bin/qmake"
+          cargo build --locked -p nevermore
+      - name: Unit tests
+        run: cargo test --locked --workspace --exclude nevermore
