@@ -18,7 +18,7 @@ qt-build-utils = "=0.10.0"
 nostr = { version = "0.45", default-features = false, features = ["std"] }
 nostr-database = "0.45"
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util"] }
 thiserror = "2"
 notify = "9"
 toml = "1"

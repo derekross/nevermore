@@ -3,6 +3,7 @@
 //! feeds. The UI talks to this through the bridge; nothing here knows Qt.
 
 mod accounts;
+pub mod ai;
 mod badges;
 mod blossom;
 mod bookmarks;

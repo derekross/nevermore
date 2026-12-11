@@ -44,6 +44,11 @@ pub struct Prefs {
     pub profile_tabs_hidden: Vec<String>,
     /// Sync decks and settings between your devices (encrypted, NIP-78).
     pub sync_settings: bool,
+    /// Which assistant builds columns: "claude", "opencode", "off", or ""
+    /// (whichever is installed).
+    pub ai_backend: String,
+    /// Model for the assistant ("" = its default).
+    pub ai_model: String,
 }
 
 impl Default for Prefs {
@@ -65,6 +70,8 @@ impl Default for Prefs {
             profile_tab_order: Vec::new(),
             profile_tabs_hidden: Vec::new(),
             sync_settings: true,
+            ai_backend: String::new(),
+            ai_model: String::new(),
         }
     }
 }
