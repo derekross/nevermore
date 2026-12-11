@@ -12,7 +12,7 @@ use nostr_sdk::prelude::*;
 
 use crate::{Core, CoreError};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FeedKind {
     /// New notes, quotes and reposts from people the account follows (no replies).
     Following,
@@ -32,6 +32,8 @@ pub enum FeedKind {
     Search(String),
     /// Notes you bookmarked (public and private).
     Bookmarks,
+    /// A custom column (sources, post-filters, presentation).
+    Spec(Box<crate::FeedSpec>),
 }
 
 impl FeedKind {
@@ -43,6 +45,7 @@ impl FeedKind {
             "notifications" => Some(Self::Notifications),
             "articles" => Some(Self::Articles),
             "bookmarks" => Some(Self::Bookmarks),
+            _ if s.starts_with("spec:") => crate::FeedSpec::from_json(&s[5..]).map(|f| Self::Spec(Box::new(f))),
             _ => {
                 let (kind, arg) = s.split_once(':')?;
                 match kind {
@@ -67,6 +70,7 @@ impl FeedKind {
             | FeedKind::Bookmarks => 0,
             // Strangers replying, mentioning or tagging: collapse below 5/100.
             FeedKind::Notifications | FeedKind::Thread(_) | FeedKind::Hashtag(_) | FeedKind::Search(_) => 5,
+            FeedKind::Spec(spec) => spec.filters.min_rank,
         };
         // Notifications follow the "only from my network" setting.
         let network_rule = matches!(self, FeedKind::Notifications);
@@ -84,7 +88,7 @@ impl FeedKind {
         match self {
             FeedKind::Following | FeedKind::Conversations => Some(Duration::from_secs(2 * DAY)),
             FeedKind::Notifications | FeedKind::Hashtag(_) => Some(Duration::from_secs(7 * DAY)),
-            FeedKind::Search(_) | FeedKind::Bookmarks => None,
+            FeedKind::Search(_) | FeedKind::Bookmarks | FeedKind::Spec(_) => None,
             FeedKind::Articles => Some(Duration::from_secs(30 * DAY)),
             // A profile or thread wants everything relays have (limit applies).
             FeedKind::Profile(_) | FeedKind::Thread(_) => None,
@@ -100,15 +104,18 @@ pub struct Feed {
     pub filters: Vec<Filter>,
     /// Some(false): no replies (Notes). Some(true): only replies (Conversations).
     pub replies: Option<bool>,
-    /// Set once the relay subscription is running (it starts in the background,
-    /// because outbox routing first looks up every author's relay list).
-    subscription: Arc<std::sync::Mutex<Option<SubscriptionId>>>,
+    /// Custom columns: post-filters applied to everything shown.
+    pub spec: Option<crate::FeedSpec>,
+    /// Set once the relay subscriptions are running (they start in the
+    /// background, because outbox routing first looks up every author's relay list).
+    subscription: Arc<std::sync::Mutex<Vec<SubscriptionId>>>,
 }
 
 impl Feed {
     pub fn matches(&self, event: &Event) -> bool {
         self.filters.iter().any(|f| f.match_event(event, MatchEventOptions::default()))
             && self.replies.is_none_or(|want| is_reply(event) == want)
+            && self.spec.as_ref().is_none_or(|s| s.passes(event))
     }
 }
 
@@ -195,7 +202,7 @@ impl Core {
     }
 
     /// Wait (up to `timeout`) for the account's contact list to arrive.
-    async fn wait_for_follows(&self, account: &PublicKey, timeout: Duration) -> Vec<PublicKey> {
+    pub(crate) async fn wait_for_follows(&self, account: &PublicKey, timeout: Duration) -> Vec<PublicKey> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let follows = self.follows(account).await;
@@ -241,6 +248,12 @@ impl Core {
     /// Open a feed: build its filters and start the relay subscription.
     pub async fn open_feed(self: &Arc<Self>, kind: FeedKind) -> Result<Feed, CoreError> {
         let account = self.account().await.ok_or(CoreError::SignedOut)?;
+        // Custom columns: sources with variables resolved, and the relays
+        // any of them pin.
+        let spec_sources = match &kind {
+            FeedKind::Spec(s) => self.spec_filters(&account, s).await?,
+            _ => Vec::new(),
+        };
         let filters: Vec<Filter> = match &kind {
             FeedKind::Following | FeedKind::Articles => {
                 let mut authors = self.wait_for_follows(&account, Duration::from_secs(8)).await;
@@ -316,6 +329,7 @@ impl Core {
             FeedKind::Search(text) => {
                 vec![Filter::new().search(text).kinds([Kind::TextNote, Kind::Comment, Kind::LongFormTextNote])]
             }
+            FeedKind::Spec(_) => spec_sources.iter().map(|(f, _)| f.clone()).collect(),
             FeedKind::Bookmarks => {
                 let ids: Vec<EventId> = self.bookmarks().await.unwrap_or_default().into_iter().collect();
                 if ids.is_empty() {
@@ -336,10 +350,27 @@ impl Core {
             FeedKind::Conversations => Some(true),
             _ => None,
         };
-        let feed = Feed { kind: kind.clone(), filters: filters.clone(), replies, subscription: Default::default() };
+        let spec = match &kind {
+            FeedKind::Spec(s) => Some((**s).clone()),
+            _ => None,
+        };
+        let feed =
+            Feed { kind: kind.clone(), filters: filters.clone(), replies, spec, subscription: Default::default() };
         let since = kind.backfill().map(|d| Timestamp::now() - d);
+        // Custom-column sources that name relays are subscribed there; the
+        // rest go through outbox routing like any other column.
+        let pinned_at: HashSet<usize> =
+            spec_sources.iter().enumerate().filter(|(_, (_, r))| !r.is_empty()).map(|(i, _)| i).collect();
+        let pinned: Vec<(Filter, Vec<RelayUrl>)> = spec_sources
+            .into_iter()
+            .filter(|(_, relays)| !relays.is_empty())
+            .map(|(f, relays)| (f.limit(500), relays))
+            .collect();
         let live: Vec<Filter> = filters
             .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !pinned_at.contains(i))
+            .map(|(_, f)| f)
             .map(|f| {
                 let f = f.limit(500);
                 match since {
@@ -348,7 +379,7 @@ impl Core {
                 }
             })
             .collect();
-        if live.is_empty() || kind == FeedKind::Bookmarks {
+        if (live.is_empty() && pinned.is_empty()) || kind == FeedKind::Bookmarks {
             // Nothing live to follow (bookmarks are fetched once, by id).
             return Ok(feed);
         }
@@ -356,6 +387,21 @@ impl Core {
         let is_search = matches!(kind, FeedKind::Search(_));
         tokio::spawn(async move {
             let started = std::time::Instant::now();
+            // Sources that name their own relays are asked there only.
+            for (filter, relays) in pinned {
+                for r in &relays {
+                    let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+                    let _ = core.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
+                }
+                let target = ReqTarget::manual(relays.into_iter().map(|r| (r, vec![filter.clone()])));
+                match core.client.subscribe(target).await {
+                    Ok(output) => slot.lock().unwrap().push(output.id().clone()),
+                    Err(e) => tracing::warn!("couldn't subscribe to a pinned source: {e}"),
+                }
+            }
+            if live.is_empty() {
+                return;
+            }
             let target = if is_search {
                 let relays = core.search_relays().await;
                 for r in &relays {
@@ -369,7 +415,7 @@ impl Core {
             match core.client.subscribe(target).await {
                 Ok(output) => {
                     tracing::debug!("{kind:?} subscribed in {:?}", started.elapsed());
-                    *slot.lock().unwrap() = Some(output.id().clone());
+                    slot.lock().unwrap().push(output.id().clone());
                 }
                 Err(e) => tracing::warn!("couldn't subscribe to {kind:?}: {e}"),
             }
@@ -378,8 +424,8 @@ impl Core {
     }
 
     pub async fn close_feed(&self, feed: &Feed) {
-        let id = feed.subscription.lock().unwrap().take();
-        if let Some(id) = id {
+        let ids = std::mem::take(&mut *feed.subscription.lock().unwrap());
+        for id in ids {
             let _ = self.client.unsubscribe(&id).await;
         }
     }
@@ -389,7 +435,7 @@ impl Core {
         let mut seen = HashSet::new();
         let mut out: Vec<Event> = Vec::new();
         // When filtering replies in or out, look further back to fill the page.
-        let fetch = if feed.replies.is_some() { limit * 4 } else { limit };
+        let fetch = if feed.replies.is_some() || feed.spec.is_some() { limit * 4 } else { limit };
         for f in &feed.filters {
             let mut filter = f.clone().limit(fetch);
             if let Some(until) = until {
@@ -400,6 +446,7 @@ impl Core {
                     events
                         .into_iter()
                         .filter(|e| feed.replies.is_none_or(|want| is_reply(e) == want))
+                        .filter(|e| feed.spec.as_ref().is_none_or(|s| s.passes(e)))
                         .filter(|e| seen.insert(e.id)),
                 ),
                 Err(e) => tracing::warn!("store query failed: {e}"),

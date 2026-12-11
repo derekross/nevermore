@@ -1,0 +1,125 @@
+//! Custom columns end to end on a local relay: `$contacts`, a follow-set
+//! variable (spells 2), a pinned-relay source, and post-filters.
+
+mod common;
+
+use std::time::Duration;
+
+use nm_core::feedspec::{FeedSpec, PostFilters, Query, Replies, Variable, presets};
+use nm_core::{Config, Core, FeedKind, Paths};
+use nm_keyring::Keyring;
+use nostr_sdk::prelude::*;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn custom_columns_resolve_variables_and_filter() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let me = Keys::generate();
+    let friend = Keys::generate();
+    let curated = Keys::generate();
+    let stranger = Keys::generate();
+
+    let seeder = common::client(&url).await;
+    let send = |e: Event| {
+        let s = seeder.clone();
+        async move { s.send_event(&e).await.unwrap() }
+    };
+    send(EventBuilder::new(Kind::ContactList, "").tag(Tag::public_key(friend.public_key())).finalize(&me).unwrap())
+        .await;
+    for k in [&friend, &curated, &stranger] {
+        send(EventBuilder::new(Kind::RelayList, "").tag(Tag::parse(["r", url.as_str()]).unwrap()).finalize(k).unwrap())
+            .await;
+    }
+    // My friend's follow set "rustaceans" contains `curated`.
+    send(
+        EventBuilder::new(Kind::FollowSet, "")
+            .tag(Tag::identifier("rustaceans"))
+            .tag(Tag::public_key(curated.public_key()))
+            .finalize(&friend)
+            .unwrap(),
+    )
+    .await;
+    send(EventBuilder::new(Kind::TextNote, "friend: relay news").finalize(&friend).unwrap()).await;
+    send(EventBuilder::new(Kind::TextNote, "friend: free airdrop").finalize(&friend).unwrap()).await;
+    send(
+        EventBuilder::new(Kind::TextNote, "friend: replying")
+            .tag(Tag::parse(["e", &"a".repeat(64), "", "root"]).unwrap())
+            .finalize(&friend)
+            .unwrap(),
+    )
+    .await;
+    send(EventBuilder::new(Kind::TextNote, "curated: borrow checker").finalize(&curated).unwrap()).await;
+    send(EventBuilder::new(Kind::TextNote, "stranger: hello").finalize(&stranger).unwrap()).await;
+
+    let (_bunker, link) = common::start_signer(&me, &url);
+    let dir = std::env::temp_dir().join(format!("nm-feedspec-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir.clone() }, relays: vec![url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    common::sign_in(&core, &link).await;
+
+    // 1. Follows (+ me), no replies, no "airdrop".
+    let mut spec = presets::notes();
+    spec.filters.exclude_words = vec!["airdrop".into()];
+    let feed = core.open_feed(FeedKind::Spec(Box::new(spec.clone()))).await.unwrap();
+    let page = wait_for(&core, &feed, |p| p.iter().any(|e| e.content == "friend: relay news")).await;
+    let texts: Vec<&str> = page.iter().map(|e| e.content.as_str()).collect();
+    assert!(texts.contains(&"friend: relay news"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.contains("airdrop") || t.contains("replying") || t.starts_with("stranger")),
+        "{texts:?}"
+    );
+    core.close_feed(&feed).await;
+
+    // 2. Everyone in my friend's follow set, via a variable; the source pins
+    //    the relay.
+    let set = Coordinate::new(Kind::FollowSet, friend.public_key()).identifier("rustaceans");
+    let mut list = presets::list(&set);
+    list.sources[0].relays = vec![url.to_string()];
+    assert_eq!(
+        list.variables[0],
+        Variable {
+            name: "$list".into(),
+            extract: "p".into(),
+            filter: Query {
+                kinds: vec![30000],
+                authors: vec![friend.public_key().to_hex()],
+                tags: [("d".to_string(), vec!["rustaceans".to_string()])].into_iter().collect(),
+                ..Default::default()
+            },
+        }
+    );
+    let feed = core.open_feed(FeedKind::Spec(Box::new(list))).await.unwrap();
+    let page = wait_for(&core, &feed, |p| p.iter().any(|e| e.content == "curated: borrow checker")).await;
+    assert!(page.iter().all(|e| e.pubkey == curated.public_key()), "only the set's members");
+    core.close_feed(&feed).await;
+
+    // 3. Only replies, from anyone the relay has (no authors at all).
+    let replies = FeedSpec {
+        title: "Replies".into(),
+        sources: vec![Query { kinds: vec![1], ..Default::default() }],
+        filters: PostFilters { replies: Replies::Only, ..Default::default() },
+        ..Default::default()
+    };
+    let feed = core.open_feed(FeedKind::Spec(Box::new(replies))).await.unwrap();
+    let page = wait_for(&core, &feed, |p| !p.is_empty()).await;
+    assert!(
+        page.iter().all(|e| e.content == "friend: replying"),
+        "{:?}",
+        page.iter().map(|e| &e.content).collect::<Vec<_>>()
+    );
+
+    core.shutdown().await;
+}
+
+async fn wait_for(core: &Core, feed: &nm_core::Feed, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+    for _ in 0..60 {
+        let page = core.feed_page(feed, None, 50).await;
+        if done(&page) {
+            return page;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    core.feed_page(feed, None, 50).await
+}
