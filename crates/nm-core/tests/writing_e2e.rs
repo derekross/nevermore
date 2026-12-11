@@ -76,3 +76,44 @@ async fn drafts_travel_and_publishing_clears_them() {
     laptop.shutdown().await;
     desktop.shutdown().await;
 }
+
+/// Highlighting a passage of someone's article: it's tagged to the article
+/// and its author, and shows among the article's highlights; strangers'
+/// highlights don't.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn highlights_on_articles() {
+    let relay = common::start_relay();
+    let (me, author, stranger) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let seed = common::client(&relay.url).await;
+    let article = EventBuilder::new(Kind::LongFormTextNote, "Relays are dumb pipes, and that is fine.")
+        .tags([Tag::identifier("pipes"), Tag::parse(["title", "Pipes"]).unwrap()])
+        .finalize(&author)
+        .unwrap();
+    seed.send_event(&article).await.unwrap();
+    let a = format!("30023:{}:pipes", author.public_key().to_hex());
+    let spam = EventBuilder::new(Kind::Highlight, "and that is fine")
+        .tag(Tag::parse(["a", &a]).unwrap())
+        .finalize(&stranger)
+        .unwrap();
+    seed.send_event(&spam).await.unwrap();
+
+    let dir = std::env::temp_dir().join(format!("nm-highlights-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    common::sign_in(&core, &link).await;
+
+    assert!(core.highlights(&article).await.is_empty(), "a stranger's highlight isn't shown");
+    let p = core.highlight(&article, "  Relays are   dumb pipes ", "agreed").await.unwrap();
+    assert_eq!(p.event.kind, Kind::Highlight);
+    assert_eq!(p.event.content, "Relays are dumb pipes");
+    let has = |k: &str, v: &str| p.event.tags.iter().any(|t| t.kind() == k && t.content() == Some(v));
+    assert!(has("a", &a) && has("p", &author.public_key().to_hex()) && has("comment", "agreed"));
+    let shown = core.highlights(&article).await;
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].mine && shown[0].comment == "agreed");
+    assert!(core.highlight(&article, "   ", "").await.is_err());
+    core.shutdown().await;
+}

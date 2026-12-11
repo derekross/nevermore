@@ -34,12 +34,21 @@ pub mod qobject {
         #[qproperty(bool, trusted, READ, NOTIFY = changed)]
         /// nostr:naddr link for sharing.
         #[qproperty(QString, link, READ, NOTIFY = changed)]
+        /// Highlights from you and your network:
+        /// [{id, pubkey, name, text, comment, mine, inline}]
+        #[qproperty(QString, highlights_json, cxx_name = "highlightsJson", READ, NOTIFY = changed)]
+        #[qproperty(QString, error, READ, NOTIFY = changed)]
         type Article = super::ArticleRust;
 
         #[qsignal]
         fn changed(self: Pin<&mut Article>);
         #[qinvokable]
         fn load(self: Pin<&mut Article>, spec: &QString);
+        /// Highlight a passage (with an optional comment).
+        #[qinvokable]
+        fn highlight(self: Pin<&mut Article>, text: &QString, comment: &QString);
+        #[qsignal]
+        fn highlighted(self: Pin<&mut Article>);
     }
 
     impl cxx_qt::Threading for Article {}
@@ -72,6 +81,9 @@ pub struct ArticleRust {
     hashtags_json: QString,
     trusted: bool,
     link: QString,
+    highlights_json: QString,
+    error: QString,
+    event: Option<Event>,
 }
 
 fn tag(e: &Event, name: &str) -> Option<String> {
@@ -92,9 +104,14 @@ impl qobject::Article {
         };
         let Some(core) = app::core() else { return };
         {
+            // Loading the same article again (after highlighting) keeps it
+            // on screen and where you were.
+            let same = self.spec.to_string() == spec && self.state.to_string() == "ready";
             let mut r = self.as_mut().rust_mut();
             r.spec = QString::from(spec.as_str());
-            r.state = QString::from("loading");
+            if !same {
+                r.state = QString::from("loading");
+            }
         }
         self.as_mut().changed();
         let qt = self.qt_thread();
@@ -122,10 +139,15 @@ impl qobject::Article {
                 Some(m) => core.follows(&m).await.contains(&e.pubkey),
                 None => false,
             };
-            for attempt in 0..4 {
+            {
+                let e = e.clone();
+                let _ = qt.queue(move |mut this| this.as_mut().rust_mut().event = Some(e));
+            }
+            let mut highlights: Option<Vec<nm_core::highlights::Highlight>> = None;
+            for attempt in 0..5 {
                 let profiles = core.profiles(&people).await;
                 let complete = profiles.len() >= people.len();
-                let view = build(&e, &profiles, trusted);
+                let view = build(&e, &profiles, trusted, highlights.as_deref());
                 let at = at.clone();
                 let _ = qt.queue(move |mut this| {
                     if this.spec.to_string() != at.spec() {
@@ -134,7 +156,22 @@ impl qobject::Article {
                     apply(this.as_mut(), view);
                     this.changed();
                 });
-                if complete || attempt == 3 {
+                if highlights.is_none() {
+                    // Then the highlights (relays can take a moment), and
+                    // the names of who made them.
+                    let h = core.highlights(&e).await;
+                    let mut who: Vec<PublicKey> =
+                        h.iter().filter_map(|h| PublicKey::from_hex(&h.pubkey).ok()).collect();
+                    who.sort();
+                    who.dedup();
+                    core.fetch_missing_profiles(who.clone());
+                    people.extend(who);
+                    people.sort();
+                    people.dedup();
+                    highlights = Some(h);
+                    continue;
+                }
+                if complete || attempt == 4 {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
@@ -159,15 +196,46 @@ struct View {
     hashtags: String,
     trusted: bool,
     link: String,
+    highlights: Option<String>,
 }
 
-fn build(e: &Event, profiles: &[Event], trusted: bool) -> View {
+/// Placeholder colour for highlighted passages (the view swaps in the skin's).
+const MARK: &str = "#0b0c0d";
+
+fn build(e: &Event, profiles: &[Event], trusted: bool, highlights: Option<&[nm_core::highlights::Highlight]>) -> View {
     let names: std::collections::HashMap<PublicKey, String> =
         profiles.iter().filter_map(|p| nm_core::display_name(p).map(|n| (p.pubkey, n))).collect();
     let author_profile = profiles.iter().find(|p| p.pubkey == e.pubkey);
     let picture = web(author_profile.and_then(|p| Metadata::from_json(&p.content).ok()).and_then(|m| m.picture));
     let shape = author_profile.and_then(nm_core::avatar_shape).unwrap_or_default();
-    let blocks = crate::markdown::render(&e.content, |pk| names.get(pk).cloned());
+    let mut blocks = crate::markdown::render(&e.content, |pk| names.get(pk).cloned());
+    // Mark highlighted passages where they appear word for word.
+    let passages: Vec<String> = highlights.unwrap_or_default().iter().map(|h| h.text.clone()).collect();
+    let mut inline = vec![false; passages.len()];
+    for b in blocks.iter_mut() {
+        if let crate::markdown::Block::Html { html } = b {
+            for i in nm_core::highlights::mark_passages(html, &passages, MARK) {
+                inline[i] = true;
+            }
+        }
+    }
+    let highlights = highlights.map(|hs| {
+        let list: Vec<serde_json::Value> = hs
+            .iter()
+            .zip(&inline)
+            .map(|(h, shown)| {
+                let name = PublicKey::from_hex(&h.pubkey)
+                    .ok()
+                    .map(|pk| names.get(&pk).cloned().unwrap_or_else(|| crate::rows::short_npub(&pk)))
+                    .unwrap_or_default();
+                serde_json::json!({
+                    "id": h.id, "pubkey": h.pubkey, "name": name, "text": h.text,
+                    "comment": h.comment, "mine": h.mine, "inline": shown,
+                })
+            })
+            .collect();
+        serde_json::to_string(&list).unwrap_or_default()
+    });
     let hashtags: Vec<String> = e.tags.hashtags().take(12).map(str::to_string).collect();
     let link = Coordinate::new(e.kind, e.pubkey)
         .identifier(tag(e, "d").unwrap_or_default())
@@ -189,6 +257,7 @@ fn build(e: &Event, profiles: &[Event], trusted: bool) -> View {
         hashtags: serde_json::to_string(&hashtags).unwrap_or_default(),
         trusted,
         link,
+        highlights,
     }
 }
 
@@ -208,5 +277,32 @@ fn apply(mut this: Pin<&mut qobject::Article>, v: View) {
     r.hashtags_json = QString::from(v.hashtags.as_str());
     r.trusted = v.trusted;
     r.link = QString::from(v.link.as_str());
+    if let Some(h) = v.highlights {
+        r.highlights_json = QString::from(h.as_str());
+    }
     r.state = QString::from("ready");
+}
+
+impl qobject::Article {
+    pub fn highlight(mut self: Pin<&mut Self>, text: &QString, comment: &QString) {
+        let (Some(core), Some(e)) = (app::core(), self.event.clone()) else { return };
+        let (text, comment) = (text.to_string(), comment.to_string());
+        self.as_mut().rust_mut().error = QString::default();
+        let spec = self.spec.clone();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.highlight(&e, &text, &comment).await;
+            let _ = qt.queue(move |mut this| match result {
+                Ok(_) => {
+                    this.as_mut().highlighted();
+                    // Show it: load again (the store has it now).
+                    this.load(&spec);
+                }
+                Err(err) => {
+                    this.as_mut().rust_mut().error = QString::from(err.to_string().as_str());
+                    this.changed();
+                }
+            });
+        });
+    }
 }

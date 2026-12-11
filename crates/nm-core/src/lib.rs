@@ -17,6 +17,7 @@ pub mod dms;
 mod feeds;
 pub mod feedspec;
 pub mod gifs;
+pub mod highlights;
 pub mod links;
 mod lists;
 pub mod live;

@@ -14,7 +14,15 @@ ScrollView {
     clip: true
     contentWidth: availableWidth
 
-    Article { id: article; Component.onCompleted: load(reader.spec) }
+    Article {
+        id: article
+        Component.onCompleted: load(reader.spec)
+        onHighlighted: { reader.selection = ""; noteBox.text = ""; Actions.notify("Highlighted") }
+    }
+    /// Text selected in the article (one block at a time).
+    property string selection: ""
+    readonly property var highlights: JSON.parse(article.highlightsJson || "[]")
+    readonly property color markColor: Qt.tint(Skin.surface, Qt.alpha(Skin.accent, 0.35))
     TextEdit { id: clipboard; visible: false }
     readonly property bool media: article.trusted || MediaPrefs.strangerMedia
     readonly property int measure: Math.min(availableWidth - 40, 680)
@@ -101,18 +109,25 @@ ScrollView {
                 sourceComponent: modelData.type === "image" ? imageBlock : textBlock
                 Component {
                     id: textBlock
-                    Text {
+                    // Selectable (to highlight or copy), not editable.
+                    TextEdit {
                         width: block.width
-                        textFormat: Text.RichText
-                        text: block.modelData.html.split("#010203").join(Skin.link.toString())
+                        readOnly: true
+                        selectByMouse: true
+                        persistentSelection: false
+                        textFormat: TextEdit.RichText
+                        // (TextEdit has no lineHeight: the rich text sets it.)
+                        text: "<div style=\"line-height:130%\">" + block.modelData.html.split("#010203").join(Skin.link.toString())
+                              .split("#0b0c0d").join(reader.markColor.toString()) + "</div>"
                         color: Skin.text
-                        linkColor: Skin.link
-                        wrapMode: Text.Wrap
+                        selectionColor: Qt.alpha(Skin.accent, 0.5)
+                        selectedTextColor: Skin.text
+                        wrapMode: TextEdit.Wrap
                         font.family: Skin.bodyFont
                         font.pixelSize: Skin.bodySize + 1
-                        lineHeight: 1.3
                         onLinkActivated: (link) => reader.linkActivated(link)
-                        HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                        onSelectedTextChanged: if (selectedText.trim().length > 0 || activeFocus) reader.selection = selectedText.trim()
+                        HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor }
                     }
                 }
                 Component {
@@ -146,6 +161,60 @@ ScrollView {
                             width: Math.min(implicitWidth, parent.width - 20)
                         }
                         TapHandler { enabled: !imgItem.show; onTapped: imgItem.show = true }
+                    }
+                }
+            }
+        }
+
+        // Highlights from you and your network.
+        ColumnLayout {
+            visible: article.state === "ready" && reader.highlights.length > 0
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            spacing: 10
+            Text {
+                text: reader.highlights.length === 1 ? "1 highlight" : reader.highlights.length + " highlights"
+                color: Skin.text
+                font.family: Skin.displayFont
+                font.pixelSize: Skin.bodySize + 2
+                font.weight: Skin.titleWeight
+            }
+            Repeater {
+                model: reader.highlights
+                ColumnLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: quote.implicitHeight + 12
+                        color: "transparent"
+                        Rectangle { width: 3; height: parent.height; color: Skin.accent; radius: 1 }
+                        Text {
+                            id: quote
+                            x: 14; y: 6
+                            width: parent.width - 14
+                            text: modelData.text
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 8
+                            elide: Text.ElideRight
+                            color: Skin.text
+                            font.family: Skin.bodyFont
+                            font.pixelSize: Skin.bodySize
+                            font.italic: true
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 14
+                        text: (modelData.mine ? "You" : modelData.name) + (modelData.comment.length > 0 ? ": " + modelData.comment : "")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Skin.textMuted
+                        font.family: Skin.bodyFont
+                        font.pixelSize: 12
+                        TapHandler { onTapped: reader.linkActivated("profile:" + modelData.pubkey) }
                     }
                 }
             }
@@ -196,6 +265,71 @@ ScrollView {
                         else { clipboard.text = article.link; clipboard.selectAll(); clipboard.copy(); Actions.notify("Link copied") }
                     }
                 }
+            }
+        }
+    }
+
+    // Highlight what you selected, with an optional comment.
+    Popup {
+        id: highlightBar
+        parent: reader
+        visible: reader.selection.length > 0 && article.state === "ready"
+        closePolicy: Popup.NoAutoClose
+        modal: false
+        x: 12
+        y: reader.height - height - 12
+        width: reader.width - 24
+        padding: 10
+        background: Rectangle { color: Skin.surfaceRaised; radius: Skin.pill > 0 ? 16 : 2; border.width: 1; border.color: Skin.line }
+        contentItem: ColumnLayout {
+            spacing: 6
+            Text {
+                Layout.fillWidth: true
+                text: "“" + reader.selection + "”"
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                maximumLineCount: 2
+                wrapMode: Text.Wrap
+                color: Skin.textMuted
+                font.family: Skin.bodyFont
+                font.pixelSize: 12
+                font.italic: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TextField {
+                    id: noteBox
+                    Layout.fillWidth: true
+                    placeholderText: "Add a comment (optional)"
+                    placeholderTextColor: Skin.textMuted
+                    color: Skin.text
+                    font.family: Skin.bodyFont
+                    onAccepted: article.highlight(reader.selection, text)
+                    background: Rectangle { implicitHeight: 32; color: Skin.inset; radius: Skin.pill > 0 ? 16 : 2
+                        border.width: noteBox.activeFocus ? 2 : 1; border.color: noteBox.activeFocus ? Skin.link : Skin.line }
+                }
+                Button {
+                    id: hlButton
+                    text: "Highlight"
+                    onClicked: article.highlight(reader.selection, noteBox.text)
+                    contentItem: Text { text: hlButton.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitHeight: 32; implicitWidth: 90; radius: Skin.pill > 0 ? 16 : 0; color: Skin.accent
+                        border.width: hlButton.visualFocus ? 2 : 0; border.color: Skin.link }
+                }
+                IconButton {
+                    iconPath: "M6 6l12 12M18 6L6 18"
+                    label: "Cancel"
+                    onClicked: { reader.selection = ""; noteBox.text = "" }
+                }
+            }
+            Text {
+                visible: article.error.length > 0
+                text: article.error
+                color: Skin.dangerText
+                font.family: Skin.bodyFont
+                font.pixelSize: 12
             }
         }
     }
