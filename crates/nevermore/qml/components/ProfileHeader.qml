@@ -11,6 +11,7 @@ Item {
     implicitHeight: body.implicitHeight + 28
 
     Profile { id: profile; Component.onCompleted: load(header.pubkey) }
+    VouchDialog { id: vouchDialog; profile: profile; personName: profile.attest === "migrated" ? profile.attestOtherName : profile.name }
 
     ColumnLayout {
         id: body
@@ -139,6 +140,8 @@ Item {
                     font.family: Skin.bodyFont
                     font.pixelSize: 12
                 }
+                RowLayout {
+                spacing: 8
                 Button {
                     id: gotoNew
                     visible: profile.attestOther.length > 0 && profile.attest !== "disputed"
@@ -151,6 +154,19 @@ Item {
                         color: profile.attest === "migrated" ? Skin.accent : "transparent"
                         border.width: gotoNew.visualFocus ? 2 : (profile.attest === "migrated" ? 0 : 1)
                         border.color: gotoNew.visualFocus ? Skin.link : Skin.line }
+                }
+                // Vouch (after checking with them), or take a vouch back.
+                Button {
+                    id: vouchToggle
+                    visible: profile.myVouch !== "self" && (profile.attest === "migrated" || profile.attest === "migratedFrom")
+                    enabled: !profile.busy
+                    text: profile.myVouch === "valid" ? "Revoke my vouch" : "Vouch…"
+                    onClicked: profile.myVouch === "valid" ? profile.attestMigration("revoked", "Revoked.") : vouchDialog.open()
+                    contentItem: Text { text: vouchToggle.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 130; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
+                        border.width: vouchToggle.visualFocus ? 2 : 1; border.color: vouchToggle.visualFocus ? Skin.link : Skin.line }
+                }
                 }
             }
         }

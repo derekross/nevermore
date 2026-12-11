@@ -18,6 +18,7 @@ const QML: &[&str] = &[
     "qml/components/RavenMark.qml",
     "qml/components/SettingsPanel.qml",
     "qml/components/SignIn.qml",
+    "qml/components/VouchDialog.qml",
     "qml/components/WorkspaceBar.qml",
 ];
 

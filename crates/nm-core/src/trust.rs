@@ -160,3 +160,56 @@ impl Core {
         attest::status(subject, &claims, &attestations, &weigher, Timestamp::now())
     }
 }
+
+impl Core {
+    /// Find the claim note behind a migration between `old` and `new`.
+    async fn find_claim(&self, old: &PublicKey, new: &PublicKey) -> Option<attest::Claim> {
+        let filter = Filter::new().author(*new).kind(Kind::TextNote).hashtag("key-migration");
+        let claims = self.store.query(filter).await.ok()?;
+        claims.iter().filter_map(attest::Claim::parse).filter(|c| c.old_key == *old).max_by_key(|c| c.created_at)
+    }
+
+    /// Vouch for (or revoke, or dispute) the claim that `old` moved to `new`.
+    /// `note` says how you checked ("met in person at BitFest").
+    pub async fn attest_migration(
+        self: &Arc<Self>,
+        old: &PublicKey,
+        new: &PublicKey,
+        state: attest::State,
+        note: &str,
+    ) -> Result<crate::Published, crate::CoreError> {
+        let me = self.account().await.ok_or(crate::CoreError::SignedOut)?;
+        let claim = self.find_claim(old, new).await.ok_or(crate::CoreError::NotFound)?;
+        let builder =
+            EventBuilder::new(Kind::from(KIND_ATTESTATION), note).tags(attest::vouch_tags(&me, &claim, state));
+        let published = self.publish(builder, crate::PowChoice::Off, crate::pow::MiningJob::new()).await?;
+        let _ = self.events.send(CoreEvent::TrustUpdated);
+        Ok(published)
+    }
+
+    /// From your new key: say your old key was compromised and this is you now.
+    pub async fn claim_migration(
+        self: &Arc<Self>,
+        old: &PublicKey,
+        text: &str,
+        compromised_at: Option<Timestamp>,
+    ) -> Result<crate::Published, crate::CoreError> {
+        let me = self.account().await.ok_or(crate::CoreError::SignedOut)?;
+        if *old == me {
+            return Err(crate::CoreError::Publish(
+                "that's the account you're signed in with; sign in with your new key".into(),
+            ));
+        }
+        let builder = EventBuilder::new(Kind::TextNote, text).tags(attest::claim_tags(old, None, compromised_at));
+        self.publish(builder, crate::PowChoice::Default, crate::pow::MiningJob::new()).await
+    }
+
+    /// Whether I've vouched for the `old` → `new` claim (my newest attestation).
+    pub async fn my_attestation(&self, old: &PublicKey, new: &PublicKey) -> Option<attest::State> {
+        let me = self.account().await?;
+        let claim = self.find_claim(old, new).await?;
+        let filter = Filter::new().author(me).kind(Kind::from(KIND_ATTESTATION)).event(claim.id);
+        let found = self.store.query(filter).await.ok()?;
+        found.iter().filter_map(attest::Attestation::parse).max_by_key(|a| a.created_at).map(|a| a.state)
+    }
+}

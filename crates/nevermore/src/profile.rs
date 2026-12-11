@@ -43,6 +43,9 @@ pub mod qobject {
         /// Names of in-network vouchers, comma separated (first few).
         #[qproperty(QString, attest_names, cxx_name = "attestNames", READ, NOTIFY = changed)]
         #[qproperty(QString, attest_since, cxx_name = "attestSince", READ, NOTIFY = changed)]
+        /// My own attestation on this migration: "", "valid", "revoked",
+        /// "invalid", or "self" (it's my own key change).
+        #[qproperty(QString, my_vouch, cxx_name = "myVouch", READ, NOTIFY = changed)]
         type Profile = super::ProfileRust;
 
         #[qsignal]
@@ -55,6 +58,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "toggleFollow"]
         fn toggle_follow(self: Pin<&mut Profile>);
+
+        /// Attest to this migration: "valid" (vouch), "revoked", or "invalid"
+        /// (the claim is false). `note` says how you checked.
+        #[qinvokable]
+        #[cxx_name = "attestMigration"]
+        fn attest_migration(self: Pin<&mut Profile>, state: &QString, note: &QString);
     }
 
     impl cxx_qt::Threading for Profile {}
@@ -108,6 +117,7 @@ pub struct ProfileRust {
     attest_other_name: QString,
     attest_names: QString,
     attest_since: QString,
+    my_vouch: QString,
     task: Option<tokio::task::AbortHandle>,
 }
 
@@ -147,6 +157,7 @@ impl qobject::Profile {
             r.attest_other_name = QString::from(a.other_name.as_str());
             r.attest_names = QString::from(a.names.as_str());
             r.attest_since = QString::from(a.since.as_str());
+            r.my_vouch = QString::from(a.mine);
         }
         self.changed();
     }
@@ -206,6 +217,35 @@ impl qobject::Profile {
         self.as_mut().rust_mut().task = Some(handle);
     }
 
+    pub fn attest_migration(mut self: Pin<&mut Self>, state: &QString, note: &QString) {
+        use nm_core::nm_trust::attest::State;
+        let state = match state.to_string().as_str() {
+            "valid" => State::Valid,
+            "revoked" => State::Revoked,
+            "invalid" => State::Invalid,
+            _ => return,
+        };
+        let Ok(subject) = PublicKey::from_hex(&self.pubkey.to_string()) else { return };
+        let Ok(other) = PublicKey::from_hex(&self.attest_other.to_string()) else { return };
+        let (old, new) = if self.attest.to_string() == "migratedFrom" { (other, subject) } else { (subject, other) };
+        let note = note.to_string();
+        let Some(core) = app::core() else { return };
+        self.as_mut().rust_mut().busy = true;
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.attest_migration(&old, &new, state, &note).await;
+            if let Err(e) = &result {
+                tracing::warn!("attestation failed: {e}");
+            }
+            let view = attest_view(&core, &subject).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().busy = false;
+                this.apply_attestation(view);
+            });
+        });
+    }
+
     pub fn toggle_follow(mut self: Pin<&mut Self>) {
         if self.busy {
             return;
@@ -245,6 +285,8 @@ struct AttestView {
     other_name: String,
     names: String,
     since: String,
+    /// My own attestation on it.
+    mine: &'static str,
 }
 
 async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> AttestView {
@@ -287,7 +329,14 @@ async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> At
         })
         .unwrap_or_default()
     };
-    match status {
+    use nm_core::nm_trust::attest::State;
+    let word = |s: Option<State>| match s {
+        Some(State::Valid) => "valid",
+        Some(State::Revoked) => "revoked",
+        Some(State::Invalid) => "invalid",
+        _ => "",
+    };
+    let mut view = match status {
         Status::Migrated { to, since, vouchers, .. } => {
             let (count, names) = names(core, &vouchers).await;
             AttestView {
@@ -297,6 +346,7 @@ async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> At
                 other_name: other_name(to).await,
                 names,
                 since: date(since),
+                ..Default::default()
             }
         }
         Status::Compromised { since, vouchers, .. } => {
@@ -321,5 +371,17 @@ async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> At
             ..Default::default()
         },
         Status::None => AttestView::default(),
+    };
+    let (old, new) = match view.kind {
+        "migrated" => (Some(*pk), PublicKey::from_hex(&view.other).ok()),
+        "migratedFrom" => (PublicKey::from_hex(&view.other).ok(), Some(*pk)),
+        _ => (None, None),
+    };
+    if let (Some(old), Some(new)) = (old, new) {
+        let me = core.account().await;
+        // You can't vouch for your own key change.
+        view.mine =
+            if me == Some(old) || me == Some(new) { "self" } else { word(core.my_attestation(&old, &new).await) };
     }
+    view
 }

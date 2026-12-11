@@ -47,6 +47,11 @@ pub mod qobject {
         /// Stop mining the current post.
         #[qinvokable]
         fn cancel(self: Pin<&mut Actions>);
+        /// From your new key: post a claim that `old` (npub or hex) was your
+        /// compromised key. Friends can then vouch for it.
+        #[qinvokable]
+        #[cxx_name = "claimMigration"]
+        fn claim_migration(self: Pin<&mut Actions>, old: &QString, text: &QString);
         /// Mark an author as not spam: their notes stop being collapsed.
         #[qinvokable]
         #[cxx_name = "notSpam"]
@@ -214,6 +219,22 @@ impl qobject::Actions {
         if let Some(job) = &self.job {
             job.cancel();
         }
+    }
+
+    pub fn claim_migration(mut self: Pin<&mut Self>, old: &QString, text: &QString) {
+        use nm_core::nostr_sdk::prelude::{FromBech32, PublicKey};
+        let raw = old.to_string();
+        let raw = raw.trim().trim_start_matches("nostr:");
+        let Ok(old) = PublicKey::from_bech32(raw).or_else(|_| PublicKey::from_hex(raw)) else {
+            self.as_mut().rust_mut().notice = QString::from("That isn't an npub or public key.");
+            return self.changed();
+        };
+        let text = text.to_string();
+        self.run(
+            "Posted your claim",
+            false,
+            move |core, _| async move { core.claim_migration(&old, &text, None).await },
+        );
     }
 
     pub fn not_spam(self: Pin<&mut Self>, pubkey_hex: &QString) {

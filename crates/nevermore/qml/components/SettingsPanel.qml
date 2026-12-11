@@ -165,6 +165,40 @@ Popup {
                 SmallButton { text: "Add another account"; onClicked: { settings.close(); settings.addAccountRequested() } }
                 Quiet { text: "Each account signs through its own signer connection, kept in your system keyring." }
 
+                // ---- Safety
+                SectionTitle { text: "Safety" }
+                Quiet { text: "If your old key was compromised: sign in with your new key, then post a claim naming the old one. People who know you can vouch for it, and their followers see a warning on your old profile." }
+                TextField {
+                    id: oldKeyField
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 38
+                    placeholderText: "Your old (compromised) npub"
+                    placeholderTextColor: Skin.textMuted
+                    color: Skin.text
+                    font.family: Skin.monoFont
+                    font.pixelSize: 13
+                    background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                        border.width: oldKeyField.activeFocus ? 2 : 1; border.color: oldKeyField.activeFocus ? Skin.link : Skin.line }
+                    Accessible.name: "Old npub"
+                }
+                TextField {
+                    id: claimText
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 38
+                    text: "My old key was compromised. This is my new key. Please check with me before you follow."
+                    color: Skin.text
+                    font.family: Skin.bodyFont
+                    font.pixelSize: 13
+                    background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                        border.width: claimText.activeFocus ? 2 : 1; border.color: claimText.activeFocus ? Skin.link : Skin.line }
+                    Accessible.name: "Claim message"
+                }
+                SmallButton {
+                    text: "Post claim"
+                    enabled: oldKeyField.text.trim().length > 0 && !Actions.busy
+                    onClicked: Actions.claimMigration(oldKeyField.text, claimText.text)
+                }
+
                 // ---- Relays
                 SectionTitle { text: "Relays" }
                 Quiet { text: "Your relays are where Nevermore starts looking. It also connects to the relays people you follow post to (outbox), and adds them below as needed." }
