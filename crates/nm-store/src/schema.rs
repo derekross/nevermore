@@ -68,6 +68,14 @@ const MIGRATIONS: &[&str] = &[
                     coalesce(json_extract(json_extract(json, '$.content'), '$.nip05'), '') || ' ' ||
                     coalesce(json_extract(json_extract(json, '$.content'), '$.about'), '')
          FROM events WHERE kind = 0 AND json_valid(json_extract(json, '$.content'));",
+    // 4: small private values (decks, per account), kept inside the
+    // encrypted database rather than in plain files.
+    "CREATE TABLE kv (
+         scope  TEXT NOT NULL,
+         key    TEXT NOT NULL,
+         value  TEXT NOT NULL,
+         PRIMARY KEY (scope, key)
+     ) WITHOUT ROWID;",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

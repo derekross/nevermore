@@ -110,6 +110,39 @@ async fn custom_columns_resolve_variables_and_filter() {
         page.iter().map(|e| &e.content).collect::<Vec<_>>()
     );
 
+    core.close_feed(&feed).await;
+
+    // 4. Decks are saved per account; share a column, import it back, unshare.
+    let mut decks = core.decks().await;
+    let mut col = nm_core::decks::Column::custom(presets::hashtag("rust"));
+    col.title = "Rust".into();
+    let col_id = col.id.clone();
+    decks.decks[0].columns.push(col);
+    core.save_decks(decks).await.unwrap();
+    assert_eq!(core.decks().await.decks[0].columns.len(), 5);
+    let naddr = core.share_column(&col_id).await.unwrap();
+    assert!(naddr.starts_with("naddr1"));
+    let shared_d = core.decks().await.column(&col_id).unwrap().shared.clone().unwrap();
+    let imported = core.import_column(&naddr).await.unwrap();
+    assert_eq!(imported.spec.sources, presets::hashtag("rust").sources);
+    assert_eq!(imported.origin.author, me.public_key().to_hex());
+    assert!(!imported.origin.keep_in_sync);
+    // Sharing again updates the same address.
+    assert_eq!(core.share_column(&col_id).await.unwrap().len(), naddr.len());
+    assert_eq!(core.decks().await.column(&col_id).unwrap().shared.as_deref(), Some(shared_d.as_str()));
+    core.unshare_column(&shared_d).await.unwrap();
+    let checker = common::client(&url).await;
+    let deletions = checker
+        .fetch_events(Filter::new().author(me.public_key()).kind(Kind::EventDeletion))
+        .timeout(Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert!(
+        deletions
+            .iter()
+            .any(|e| e.tags.iter().any(|t| t.kind() == "a" && t.content().is_some_and(|c| c.ends_with(&shared_d))))
+    );
+
     core.shutdown().await;
 }
 

@@ -7,6 +7,7 @@ mod badges;
 mod blossom;
 mod bookmarks;
 mod client_tag;
+pub mod decks;
 mod feeds;
 pub mod feedspec;
 mod lists;

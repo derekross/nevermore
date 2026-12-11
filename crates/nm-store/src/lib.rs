@@ -129,6 +129,33 @@ impl Store {
         .await
     }
 
+    /// A private value (e.g. an account's decks), if set.
+    pub async fn get_value(&self, scope: &str, key: &str) -> Result<Option<String>, DatabaseError> {
+        let (scope, key) = (scope.to_string(), key.to_string());
+        self.blocking(move |c| {
+            use rusqlite::OptionalExtension;
+            c.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", params![scope, key], |r| r.get(0))
+                .optional()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    /// Save a private value.
+    pub async fn set_value(&self, scope: &str, key: &str, value: &str) -> Result<(), DatabaseError> {
+        let (scope, key, value) = (scope.to_string(), key.to_string(), value.to_string());
+        self.blocking(move |c| {
+            c.execute(
+                "INSERT INTO kv (scope, key, value) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (scope, key) DO UPDATE SET value = excluded.value",
+                params![scope, key, value],
+            )
+            .map(|_| ())
+            .map_err(storage)
+        })
+        .await
+    }
+
     /// Newest audit entries first.
     pub async fn audit_log(&self, limit: usize) -> Result<Vec<AuditEntry>, DatabaseError> {
         self.blocking(move |c| {
