@@ -17,6 +17,10 @@ Item {
     property int size: 40
     width: size
     height: size
+    // Layouts size by implicit size: without these the avatar was 0×0 in
+    // the profile header's RowLayout.
+    implicitWidth: size
+    implicitHeight: size
     Accessible.ignored: true
 
     readonly property bool shaped: shape.length > 0
@@ -66,10 +70,15 @@ Item {
             radius: Skin.avatarRound ? width / 2 : Math.max(2, Skin.radius / 6)
             color: "white"
         }
-        Text {
+        // Rebuilt whenever the shape changes: a shape arriving after the
+        // avatar was created (a profile loading) otherwise never reached the
+        // hidden mask layer, and the avatar showed nothing.
+        Repeater {
+            model: avatar.shaped ? [avatar.shape] : []
+            Text {
+            required property string modelData
             anchors.fill: parent
-            visible: avatar.shaped
-            text: avatar.shape
+            text: modelData
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             fontSizeMode: Text.Fit
@@ -78,6 +87,7 @@ Item {
             // Color emoji are bitmap glyphs: the distance-field renderer
             // (QtRendering) can't draw them, which left a faint, useless mask.
             renderType: Text.NativeRendering
+            }
         }
     }
 

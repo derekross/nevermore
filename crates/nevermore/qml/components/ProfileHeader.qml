@@ -11,7 +11,11 @@ Item {
     readonly property alias profileObject: profile
     signal openProfile(string hex)
     signal tabSelected(string key)
-    implicitHeight: body.implicitHeight + 28
+    implicitHeight: body.implicitHeight + 28 + bannerHeight
+
+    // Banner across the top; loads under the same rule as pictures.
+    readonly property bool showBanner: profile.banner.length > 0 && (profile.followed || profile.isMe || MediaPrefs.strangerMedia)
+    readonly property int bannerHeight: showBanner ? Math.round(Math.min(width / 3, 160)) : 0
 
     // Their Ditto profile theme, scoped to this header (Settings › Media).
     readonly property var theme: MediaPrefs.profileThemes && profile.themeJson.length > 0 ? JSON.parse(profile.themeJson) : null
@@ -37,12 +41,41 @@ Item {
     }
 
     Profile { id: profile; Component.onCompleted: load(header.pubkey) }
+
+    Rectangle {
+        id: bannerBox
+        visible: header.showBanner
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: header.bannerHeight
+        color: Skin.inset
+        clip: true
+        Image {
+            id: bannerImg
+            anchors.fill: parent
+            source: header.showBanner ? profile.banner : ""
+            sourceSize.width: 1200
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+            opacity: status === Image.Ready ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+        }
+        // A slight shade at the bottom edge.
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: parent.height / 2
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.35) }
+            }
+        }
+    }
     ProfileEditor { id: profileEditor; profile: profile }
     VouchDialog { id: vouchDialog; profile: profile; personName: profile.attest === "migrated" ? profile.attestOtherName : profile.name }
 
     ColumnLayout {
         id: body
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20; topMargin: 14 }
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20; topMargin: 14 + header.bannerHeight }
         spacing: 8
 
         RowLayout {

@@ -32,6 +32,8 @@ pub mod qobject {
         #[qproperty(QString, name, READ, NOTIFY = changed)]
         #[qproperty(QString, about, READ, NOTIFY = changed)]
         #[qproperty(QString, picture, READ, NOTIFY = changed)]
+        /// Banner image (kind 0 `banner`), or empty.
+        #[qproperty(QString, banner, READ, NOTIFY = changed)]
         /// Ditto avatar shape (an emoji), or empty for the default.
         #[qproperty(QString, shape, READ, NOTIFY = changed)]
         /// Their Ditto profile theme (kind 16767) as JSON, or empty.
@@ -160,6 +162,7 @@ pub struct ProfileRust {
     name: QString,
     about: QString,
     picture: QString,
+    banner: QString,
     shape: QString,
     theme_json: QString,
     badges_json: QString,
@@ -275,6 +278,7 @@ impl qobject::Profile {
                 let about: String = meta.about.unwrap_or_default().chars().take(2000).collect();
                 r.about = QString::from(about.as_str());
                 r.picture = QString::from(web_url(meta.picture).as_str());
+                r.banner = QString::from(web_url(meta.banner).as_str());
                 r.shape = QString::from(nm_core::avatar_shape(&p).unwrap_or_default().as_str());
                 r.website = QString::from(web_url(meta.website).as_str());
                 r.nip05 = QString::from(meta.nip05.unwrap_or_default().chars().take(100).collect::<String>().as_str());
@@ -314,6 +318,7 @@ impl qobject::Profile {
             r.name = QString::default();
             r.about = QString::default();
             r.picture = QString::default();
+            r.banner = QString::default();
             r.shape = QString::default();
             r.theme_json = QString::default();
             r.badges_json = QString::default();
