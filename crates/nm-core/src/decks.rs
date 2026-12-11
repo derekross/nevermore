@@ -430,7 +430,15 @@ impl Core {
         }
     }
 
-    pub async fn save_decks(&self, decks: Decks) -> Result<Decks, CoreError> {
+    /// Save decks and sync them to your other devices.
+    pub async fn save_decks(self: &Arc<Self>, decks: Decks) -> Result<Decks, CoreError> {
+        let saved = self.save_decks_quietly(decks).await?;
+        self.changed_locally(crate::sync::D_DECKS).await;
+        Ok(saved)
+    }
+
+    /// Save decks on this device only (e.g. ones that just arrived by sync).
+    pub(crate) async fn save_decks_quietly(&self, decks: Decks) -> Result<Decks, CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
         let decks = decks.sanitize();
         let json = serde_json::to_string(&decks).map_err(|e| CoreError::Publish(e.to_string()))?;

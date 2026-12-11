@@ -210,7 +210,14 @@ impl Core {
     }
 
     /// Change and save posting preferences.
-    pub async fn set_prefs(&self, prefs: crate::prefs::Prefs) -> Result<(), CoreError> {
+    pub async fn set_prefs(self: &Arc<Self>, prefs: crate::prefs::Prefs) -> Result<(), CoreError> {
+        self.set_prefs_quietly(prefs).await?;
+        self.changed_locally(crate::sync::D_PREFS).await;
+        Ok(())
+    }
+
+    /// Change preferences on this device only (e.g. ones that arrived by sync).
+    pub(crate) async fn set_prefs_quietly(&self, prefs: crate::prefs::Prefs) -> Result<(), CoreError> {
         let prefs = prefs.sanitized();
         prefs.save(&self.data_dir)?;
         *self.prefs.write().await = prefs;

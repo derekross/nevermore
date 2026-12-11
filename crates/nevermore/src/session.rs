@@ -318,7 +318,7 @@ impl cxx_qt::Initialize for qobject::Session {
                 let update = match event {
                     CoreEvent::SignedIn(a) => Some(Some(a)),
                     CoreEvent::SignedOut => Some(None),
-                    CoreEvent::Stored(_) | CoreEvent::TrustUpdated => None,
+                    CoreEvent::Stored(_) | CoreEvent::TrustUpdated | CoreEvent::Synced => None,
                 };
                 if let Some(account) = update
                     && qt.queue(move |this| this.set_account(account)).is_err()

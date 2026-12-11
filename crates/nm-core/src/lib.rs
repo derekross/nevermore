@@ -18,6 +18,7 @@ pub mod profile_tabs;
 mod publish;
 mod relays;
 mod settings;
+pub mod sync;
 mod themes;
 mod trust;
 mod zaps;
@@ -88,6 +89,8 @@ pub enum CoreEvent {
     SignedOut,
     /// The web of trust was rebuilt; verdicts may change.
     TrustUpdated,
+    /// Decks or preferences arrived from another device.
+    Synced,
 }
 
 /// Where Nevermore keeps its files.
@@ -313,6 +316,14 @@ impl Core {
         // Build the web of trust in the background; it fetches a lot.
         let core = self.clone();
         tokio::spawn(async move { core.refresh_trust().await });
+        // Decks and settings from your other devices.
+        let core = self.clone();
+        tokio::spawn(async move {
+            let applied = core.pull_synced().await;
+            if !applied.is_empty() {
+                tracing::info!("synced from another device: {applied:?}");
+            }
+        });
     }
 
     /// Forward newly stored events to the UI in small batches.

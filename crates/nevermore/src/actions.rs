@@ -44,6 +44,8 @@ pub mod qobject {
         #[qproperty(QString, mutes_json, cxx_name = "mutesJson", READ, NOTIFY = prefs_changed)]
         /// Profile tabs in your order: [{key, label, hidden, optional}].
         #[qproperty(QString, profile_tabs_json, cxx_name = "profileTabsJson", READ, NOTIFY = prefs_changed)]
+        /// Sync decks and settings between your devices.
+        #[qproperty(bool, sync_settings, cxx_name = "syncSettings", READ, NOTIFY = prefs_changed)]
         type Actions = super::ActionsRust;
 
         #[qsignal]
@@ -166,6 +168,9 @@ pub mod qobject {
         #[cxx_name = "setProfileTabs"]
         fn set_profile_tabs(self: Pin<&mut Actions>, order_json: &QString, hidden_json: &QString);
         #[qinvokable]
+        #[cxx_name = "setSyncSettings"]
+        fn set_sync_settings(self: Pin<&mut Actions>, on: bool);
+        #[qinvokable]
         #[cxx_name = "setSpamFilter"]
         fn set_spam_filter(self: Pin<&mut Actions>, on: bool, threshold_percent: i32);
         #[qinvokable]
@@ -208,6 +213,7 @@ pub struct ActionsRust {
     spam_filter: bool,
     spam_threshold: i32,
     profile_tabs_json: QString,
+    sync_settings: bool,
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
@@ -265,6 +271,21 @@ fn profile_tabs_json(prefs: &nm_core::Prefs) -> String {
 }
 
 impl qobject::Actions {
+    fn apply_prefs(mut self: Pin<&mut Self>, prefs: &nm_core::Prefs) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.client_tag = prefs.client_tag;
+            r.pow_bits = prefs.pow_bits as i32;
+            r.network_notifications = prefs.notifications_network_only;
+            r.pow_badge_min = prefs.pow_badge_min as i32;
+            r.spam_filter = prefs.nspam_enabled;
+            r.spam_threshold = (prefs.nspam_threshold * 100.0).round() as i32;
+            r.profile_tabs_json = QString::from(&profile_tabs_json(prefs));
+            r.sync_settings = prefs.sync_settings;
+        }
+        self.prefs_changed();
+    }
+
     fn set_state(mut self: Pin<&mut Self>, busy: bool, progress: &str, notice: Option<&str>) {
         {
             let mut r = self.as_mut().rust_mut();
@@ -782,6 +803,27 @@ impl qobject::Actions {
         });
     }
 
+    pub fn set_sync_settings(self: Pin<&mut Self>, on: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.sync_settings = on;
+            let ok = core.set_prefs(prefs).await.is_ok();
+            if ok && on {
+                // Turning it on: bring in what other devices saved, then send ours.
+                core.pull_synced().await;
+                let _ = core.push_synced(nm_core::sync::D_DECKS).await;
+            }
+            let _ = qt.queue(move |mut this| {
+                if ok {
+                    this.as_mut().rust_mut().sync_settings = on;
+                }
+                this.prefs_changed();
+            });
+        });
+    }
+
     pub fn set_spam_filter(self: Pin<&mut Self>, on: bool, threshold_percent: i32) {
         let pct = threshold_percent.clamp(50, 99);
         let Some(core) = app::core() else { return };
@@ -851,19 +893,26 @@ impl cxx_qt::Initialize for qobject::Actions {
         let qt = self.qt_thread();
         app::spawn(async move {
             let prefs = core.prefs().await;
-            let _ = qt.queue(move |mut this| {
-                {
-                    let mut r = this.as_mut().rust_mut();
-                    r.client_tag = prefs.client_tag;
-                    r.pow_bits = prefs.pow_bits as i32;
-                    r.network_notifications = prefs.notifications_network_only;
-                    r.pow_badge_min = prefs.pow_badge_min as i32;
-                    r.spam_filter = prefs.nspam_enabled;
-                    r.spam_threshold = (prefs.nspam_threshold * 100.0).round() as i32;
-                    r.profile_tabs_json = QString::from(&profile_tabs_json(&prefs));
-                }
-                this.prefs_changed();
-            });
+            let _ = qt.queue(move |mut this| this.as_mut().apply_prefs(&prefs));
+            // Preferences that arrive from another device.
+            {
+                let (core, qt) = (core.clone(), qt.clone());
+                tokio::spawn(async move {
+                    let mut events = core.subscribe();
+                    loop {
+                        match events.recv().await {
+                            Ok(nm_core::CoreEvent::Synced) => {
+                                let prefs = core.prefs().await;
+                                if qt.queue(move |mut this| this.as_mut().apply_prefs(&prefs)).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            _ => {}
+                        }
+                    }
+                });
+            }
             // Measure mining speed once, in the background, for time estimates.
             let rate = tokio::task::spawn_blocking(|| pow::measure_rate(400)).await.unwrap_or(0.0);
             let _ = qt.queue(move |mut this| {

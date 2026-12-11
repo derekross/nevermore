@@ -42,6 +42,8 @@ pub struct Prefs {
     pub profile_tab_order: Vec<String>,
     /// Profile tabs you hid.
     pub profile_tabs_hidden: Vec<String>,
+    /// Sync decks and settings between your devices (encrypted, NIP-78).
+    pub sync_settings: bool,
 }
 
 impl Default for Prefs {
@@ -62,6 +64,7 @@ impl Default for Prefs {
             indexer_relays: Vec::new(),
             profile_tab_order: Vec::new(),
             profile_tabs_hidden: Vec::new(),
+            sync_settings: true,
         }
     }
 }

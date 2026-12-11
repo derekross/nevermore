@@ -102,6 +102,7 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for Decks {}
+    impl cxx_qt::Initialize for Decks {}
 }
 
 use std::pin::Pin;
@@ -444,6 +445,29 @@ impl qobject::Decks {
         self.edit(move |d| {
             if let Some(o) = d.column_mut(&id).and_then(|c| c.origin.as_mut()) {
                 o.keep_in_sync = on;
+            }
+        });
+    }
+}
+
+impl cxx_qt::Initialize for qobject::Decks {
+    /// Decks that arrive from another device replace the shown ones.
+    fn initialize(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut events = core.subscribe();
+            loop {
+                match events.recv().await {
+                    Ok(nm_core::CoreEvent::Synced) => {
+                        let decks = core.decks().await;
+                        if qt.queue(move |this| this.apply(decks)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    _ => {}
+                }
             }
         });
     }

@@ -173,6 +173,15 @@ Popup {
                     Text { text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 }
 
+                // ---- Sync
+                SectionTitle { text: "Sync" }
+                Toggle {
+                    text: "Sync decks and settings between my devices"
+                    checked: Actions.syncSettings
+                    onToggled: Actions.setSyncSettings(checked)
+                }
+                Quiet { text: "Saved on your own relays, encrypted so only you can read them (your signer encrypts and decrypts). Each change asks your signer once, a few seconds after you stop changing things." }
+
                 // ---- Profiles
                 SectionTitle { text: "Profiles" }
                 Quiet { text: "Tabs on profiles, in this order. Optional tabs only appear when the person has that kind of content. About always shows: it has trust and safety information." }
