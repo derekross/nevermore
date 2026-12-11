@@ -46,6 +46,12 @@ impl FeedKind {
             "articles" => Some(Self::Articles),
             "bookmarks" => Some(Self::Bookmarks),
             _ if s.starts_with("spec:") => crate::FeedSpec::from_json(&s[5..]).map(|f| Self::Spec(Box::new(f))),
+            // A profile tab: "profile:<hex>/<tab>".
+            _ if s.starts_with("profile:") && s.contains('/') => {
+                let (pk, tab) = s[8..].split_once('/')?;
+                let pk = PublicKey::from_hex(pk).ok()?;
+                crate::profile_tabs::tab_spec(&pk, tab).map(|f| Self::Spec(Box::new(f)))
+            }
             _ => {
                 let (kind, arg) = s.split_once(':')?;
                 match kind {

@@ -60,10 +60,31 @@ pub mod qobject {
         /// My own attestation on this migration: "", "valid", "revoked",
         /// "invalid", or "self" (it's my own key change).
         #[qproperty(QString, my_vouch, cxx_name = "myVouch", READ, NOTIFY = changed)]
+        /// Tabs to show: [{key, label}] (optional ones only if they have content).
+        #[qproperty(QString, tabs_json, cxx_name = "tabsJson", READ, NOTIFY = changed)]
+        /// Following/Followers rows: [{pubkey, name, picture, nip05, you_follow, follows_you, rank}].
+        #[qproperty(QString, people_json, cxx_name = "peopleJson", READ, NOTIFY = people_changed)]
+        /// Followers were capped (there are more).
+        #[qproperty(bool, people_capped, cxx_name = "peopleCapped", READ, NOTIFY = people_changed)]
+        #[qproperty(bool, people_loading, cxx_name = "peopleLoading", READ, NOTIFY = people_changed)]
+        /// The About tab as JSON (see nm_core::profile_tabs::About), empty until loaded.
+        #[qproperty(QString, about_json, cxx_name = "aboutJson", READ, NOTIFY = people_changed)]
         type Profile = super::ProfileRust;
 
         #[qsignal]
         fn changed(self: Pin<&mut Profile>);
+        #[qsignal]
+        #[cxx_name = "peopleChanged"]
+        fn people_changed(self: Pin<&mut Profile>);
+
+        /// Load "following" or "followers" into peopleJson.
+        #[qinvokable]
+        #[cxx_name = "loadPeople"]
+        fn load_people(self: Pin<&mut Profile>, which: &QString);
+        /// Load the About tab into aboutJson.
+        #[qinvokable]
+        #[cxx_name = "loadAbout"]
+        fn load_about(self: Pin<&mut Profile>);
 
         /// Load a profile by hex pubkey and keep it up to date.
         #[qinvokable]
@@ -156,7 +177,18 @@ pub struct ProfileRust {
     attest_names: QString,
     attest_since: QString,
     my_vouch: QString,
+    tabs_json: QString,
+    people_json: QString,
+    people_capped: bool,
+    people_loading: bool,
+    about_json: QString,
     task: Option<tokio::task::AbortHandle>,
+}
+
+fn tabs_json(tabs: &[String]) -> String {
+    let v: Vec<serde_json::Value> =
+        tabs.iter().map(|t| serde_json::json!({ "key": t, "label": nm_core::profile_tabs::label(t) })).collect();
+    serde_json::to_string(&v).unwrap_or_default()
 }
 
 /// Only http(s) URLs reach QML image sources and links.
@@ -165,6 +197,68 @@ fn web_url(s: Option<String>) -> String {
 }
 
 impl qobject::Profile {
+    pub fn load_people(mut self: Pin<&mut Self>, which: &QString) {
+        let Ok(pk) = PublicKey::from_hex(&self.pubkey.to_string()) else { return };
+        let Some(core) = app::core() else { return };
+        let followers = which.to_string() == "followers";
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.people_loading = true;
+            r.people_json = QString::default();
+            r.people_capped = false;
+        }
+        self.as_mut().people_changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            // Twice: names of people whose profiles were just fetched fill in.
+            for pass in 0..2 {
+                if pass == 1 {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                }
+                let (rows, capped) = if followers {
+                    core.profile_followers(&pk).await
+                } else {
+                    (core.profile_following(&pk).await, false)
+                };
+                let json = serde_json::to_string(&rows).unwrap_or_default();
+                let alive = qt.queue(move |mut this| {
+                    if this.pubkey.to_string() != pk.to_hex() || (pass == 1 && this.people_json.to_string() == json) {
+                        return;
+                    }
+                    {
+                        let mut r = this.as_mut().rust_mut();
+                        r.people_loading = false;
+                        r.people_json = QString::from(&json);
+                        r.people_capped = capped;
+                    }
+                    this.people_changed();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    pub fn load_about(self: Pin<&mut Self>) {
+        let Ok(pk) = PublicKey::from_hex(&self.pubkey.to_string()) else { return };
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let about = core.profile_about(&pk).await;
+            let badges = core.profile_badges(&pk).await;
+            let mut v = serde_json::to_value(&about).unwrap_or_default();
+            v["badges"] = serde_json::to_value(&badges).unwrap_or_default();
+            let json = v.to_string();
+            let _ = qt.queue(move |mut this| {
+                if this.pubkey.to_string() == pk.to_hex() {
+                    this.as_mut().rust_mut().about_json = QString::from(&json);
+                    this.people_changed();
+                }
+            });
+        });
+    }
+
     fn apply(mut self: Pin<&mut Self>, profile: Option<Event>, followed: Option<bool>, is_me: bool) {
         {
             let mut r = self.as_mut().rust_mut();
@@ -223,9 +317,31 @@ impl qobject::Profile {
             r.shape = QString::default();
             r.theme_json = QString::default();
             r.badges_json = QString::default();
+            r.people_json = QString::default();
+            r.about_json = QString::default();
+            // The always-on tabs straight away; optional ones once looked up.
+            let basic: Vec<String> = nm_core::profile_tabs::TABS
+                .iter()
+                .filter(|(_, _, optional)| !optional)
+                .map(|(k, _, _)| k.to_string())
+                .collect();
+            r.tabs_json = QString::from(&tabs_json(&basic));
         }
         self.as_mut().changed();
         let qt = self.qt_thread();
+        {
+            let (core, qt) = (core.clone(), qt.clone());
+            app::spawn(async move {
+                core.prefetch_profile(pk);
+                let tabs = core.profile_tabs(&pk).await;
+                let _ = qt.queue(move |mut this| {
+                    if this.pubkey.to_string() == pk.to_hex() {
+                        this.as_mut().rust_mut().tabs_json = QString::from(&tabs_json(&tabs));
+                        this.changed();
+                    }
+                });
+            });
+        }
         let handle = app::spawn(async move {
             let mut events = core.subscribe();
             let me = core.account().await;

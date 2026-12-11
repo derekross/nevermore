@@ -42,6 +42,8 @@ pub mod qobject {
         #[qproperty(QString, wallet_json, cxx_name = "walletJson", READ, NOTIFY = prefs_changed)]
         /// Your mutes as JSON: [{kind, value, label, private}] (refreshMutes()).
         #[qproperty(QString, mutes_json, cxx_name = "mutesJson", READ, NOTIFY = prefs_changed)]
+        /// Profile tabs in your order: [{key, label, hidden, optional}].
+        #[qproperty(QString, profile_tabs_json, cxx_name = "profileTabsJson", READ, NOTIFY = prefs_changed)]
         type Actions = super::ActionsRust;
 
         #[qsignal]
@@ -159,6 +161,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setPowBadgeMin"]
         fn set_pow_badge_min(self: Pin<&mut Actions>, bits: i32);
+        /// Save profile tab order and hidden tabs (JSON arrays of keys).
+        #[qinvokable]
+        #[cxx_name = "setProfileTabs"]
+        fn set_profile_tabs(self: Pin<&mut Actions>, order_json: &QString, hidden_json: &QString);
         #[qinvokable]
         #[cxx_name = "setSpamFilter"]
         fn set_spam_filter(self: Pin<&mut Actions>, on: bool, threshold_percent: i32);
@@ -201,6 +207,7 @@ pub struct ActionsRust {
     pow_badge_min: i32,
     spam_filter: bool,
     spam_threshold: i32,
+    profile_tabs_json: QString,
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
@@ -236,6 +243,25 @@ fn human_hashes(n: u64) -> String {
         10_000..=999_999 => format!("{:.0}k", n as f64 / 1e3),
         _ => format!("{:.1}M", n as f64 / 1e6),
     }
+}
+
+/// Every profile tab in your order, with whether you hid it.
+fn profile_tabs_json(prefs: &nm_core::Prefs) -> String {
+    use nm_core::profile_tabs::{TABS, arrange, label};
+    let all: Vec<String> = TABS.iter().map(|(k, _, _)| k.to_string()).collect();
+    let ordered = arrange(&all, &prefs.profile_tab_order, &[]);
+    let v: Vec<serde_json::Value> = ordered
+        .iter()
+        .map(|k| {
+            serde_json::json!({
+                "key": k,
+                "label": label(k),
+                "hidden": prefs.profile_tabs_hidden.contains(k),
+                "optional": TABS.iter().any(|(t, _, o)| t == k && *o),
+            })
+        })
+        .collect();
+    serde_json::to_string(&v).unwrap_or_default()
 }
 
 impl qobject::Actions {
@@ -735,6 +761,27 @@ impl qobject::Actions {
         });
     }
 
+    pub fn set_profile_tabs(self: Pin<&mut Self>, order_json: &QString, hidden_json: &QString) {
+        let order: Vec<String> = serde_json::from_str(&order_json.to_string()).unwrap_or_default();
+        let hidden: Vec<String> = serde_json::from_str(&hidden_json.to_string()).unwrap_or_default();
+        let known = |t: &String| nm_core::profile_tabs::TABS.iter().any(|(k, _, _)| k == t);
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.profile_tab_order = order.into_iter().filter(known).collect();
+            prefs.profile_tabs_hidden = hidden.into_iter().filter(|t| known(t) && t != "about").collect();
+            let json = profile_tabs_json(&prefs);
+            let ok = core.set_prefs(prefs).await.is_ok();
+            let _ = qt.queue(move |mut this| {
+                if ok {
+                    this.as_mut().rust_mut().profile_tabs_json = QString::from(&json);
+                }
+                this.prefs_changed();
+            });
+        });
+    }
+
     pub fn set_spam_filter(self: Pin<&mut Self>, on: bool, threshold_percent: i32) {
         let pct = threshold_percent.clamp(50, 99);
         let Some(core) = app::core() else { return };
@@ -813,6 +860,7 @@ impl cxx_qt::Initialize for qobject::Actions {
                     r.pow_badge_min = prefs.pow_badge_min as i32;
                     r.spam_filter = prefs.nspam_enabled;
                     r.spam_threshold = (prefs.nspam_threshold * 100.0).round() as i32;
+                    r.profile_tabs_json = QString::from(&profile_tabs_json(&prefs));
                 }
                 this.prefs_changed();
             });

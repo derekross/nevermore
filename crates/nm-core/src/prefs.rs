@@ -38,6 +38,10 @@ pub struct Prefs {
     pub broadcast_relays: Vec<String>,
     /// Where profiles and relay lists are looked up (empty = defaults).
     pub indexer_relays: Vec<String>,
+    /// Profile tabs in your preferred order (empty = default order).
+    pub profile_tab_order: Vec<String>,
+    /// Profile tabs you hid.
+    pub profile_tabs_hidden: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -56,6 +60,8 @@ impl Default for Prefs {
             zap_amounts: vec![21, 100, 500, 1_000, 5_000],
             broadcast_relays: Vec::new(),
             indexer_relays: Vec::new(),
+            profile_tab_order: Vec::new(),
+            profile_tabs_hidden: Vec::new(),
         }
     }
 }

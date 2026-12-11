@@ -14,6 +14,7 @@ pub mod feedspec;
 mod lists;
 pub mod pow;
 mod prefs;
+pub mod profile_tabs;
 mod publish;
 mod relays;
 mod settings;

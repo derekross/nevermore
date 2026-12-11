@@ -173,6 +173,32 @@ Popup {
                     Text { text: "bits"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 }
 
+                // ---- Profiles
+                SectionTitle { text: "Profiles" }
+                Quiet { text: "Tabs on profiles, in this order. Optional tabs only appear when the person has that kind of content. About always shows: it has trust and safety information." }
+                Repeater {
+                    id: tabPrefs
+                    readonly property var tabs: Actions.profileTabsJson.length > 0 ? JSON.parse(Actions.profileTabsJson) : []
+                    function save(list) { Actions.setProfileTabs(JSON.stringify(list.map(t => t.key)), JSON.stringify(list.filter(t => t.hidden).map(t => t.key))) }
+                    function move(i, d) { const l = tabs.slice(); const j = i + d; if (j < 0 || j >= l.length) return; const t = l[i]; l[i] = l[j]; l[j] = t; save(l) }
+                    model: tabs
+                    RowLayout {
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Toggle {
+                            Layout.fillWidth: true
+                            text: modelData.label + (modelData.optional ? "  (when they have it)" : "")
+                            checked: !modelData.hidden
+                            enabled: modelData.key !== "about"
+                            onToggled: { const l = tabPrefs.tabs.slice(); l[index] = Object.assign({}, l[index], { hidden: !checked }); tabPrefs.save(l) }
+                        }
+                        IconButton { iconPath: "M18 15l-6-6-6 6"; label: "Move " + modelData.label + " up"; enabled: index > 0; onClicked: tabPrefs.move(index, -1) }
+                        IconButton { iconPath: "M6 9l6 6 6-6"; label: "Move " + modelData.label + " down"; enabled: index < tabPrefs.tabs.length - 1; onClicked: tabPrefs.move(index, 1) }
+                    }
+                }
+
                 // ---- Spam
                 SectionTitle { text: "Spam" }
                 RowLayout {

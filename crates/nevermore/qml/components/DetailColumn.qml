@@ -7,6 +7,7 @@ import app.nevermore
 Item {
     id: detail
     property var stack: []
+    property var lastTabs: ({})
     readonly property string current: stack.length > 0 ? stack[stack.length - 1] : ""
     signal replyRequested(var note)
     signal linkActivated(string link)
@@ -15,6 +16,9 @@ Item {
     implicitWidth: visible ? 420 : 0
 
     function open(link) {
+        // "profile:<hex>/<tab>" opens that profile on that tab.
+        const m = /^profile:([0-9a-f]{64})\/([a-z]+)$/.exec(link)
+        if (m) { const t = lastTabs; t[m[1]] = m[2]; lastTabs = t; link = "profile:" + m[1] }
         // Specs from the app itself pass straight through; links get resolved.
         const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link === "bookmarks") ? link : Nav.resolve(link)
         if (spec === "secret") {
@@ -45,10 +49,29 @@ Item {
             DeckColumn {
                 id: col
                 readonly property string spec: detail.current
+                readonly property bool isProfile: spec.startsWith("profile:")
+                readonly property string pubkey: isProfile ? spec.slice(8) : ""
+                // Profiles open on the tab you last used for that person
+                // (remembered for this session only).
+                property string tab: isProfile ? (detail.lastTabs[pubkey] || "notes") : ""
+                readonly property bool feedTab: !isProfile || ["following", "followers", "about"].indexOf(tab) < 0
+                property var timeline: null
+                function reopen() {
+                    if (timeline) timeline.destroy()
+                    timeline = null
+                    if (!feedTab) return
+                    timeline = timelineComponent.createObject(col)
+                    timeline.open(isProfile ? spec + "/" + tab : spec)
+                }
+                Component.onCompleted: reopen()
+                onTabChanged: { if (isProfile) { const m = detail.lastTabs; m[pubkey] = tab; detail.lastTabs = m } reopen() }
+                Component { id: timelineComponent; Timeline {} }
+
                 title: detail.titleFor(spec)
                 active: true
-                model: Timeline { Component.onCompleted: open(col.spec) }
-                banner: spec.startsWith("profile:") ? profileBanner : null
+                model: timeline
+                banner: isProfile ? profileBanner : null
+                body: !isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody)
                 titleActions: actionsRow
                 onReplyRequested: (note) => detail.replyRequested(note)
                 onLinkActivated: (link) => detail.linkActivated(link)
@@ -56,8 +79,28 @@ Item {
                 Component {
                     id: profileBanner
                     ProfileHeader {
+                        id: header
                         width: col.width
-                        pubkey: col.spec.slice(8)
+                        pubkey: col.pubkey
+                        tab: col.tab
+                        onTabSelected: (key) => col.tab = key
+                        onOpenProfile: (hex) => detail.open("profile:" + hex)
+                        Component.onCompleted: col.profileObject = header.profileObject
+                    }
+                }
+                property var profileObject: null
+                Component {
+                    id: peopleBody
+                    PeopleList {
+                        profile: col.profileObject
+                        which: col.tab
+                        onOpenProfile: (hex) => detail.open("profile:" + hex)
+                    }
+                }
+                Component {
+                    id: aboutBody
+                    ProfileAbout {
+                        profile: col.profileObject
                         onOpenProfile: (hex) => detail.open("profile:" + hex)
                     }
                 }

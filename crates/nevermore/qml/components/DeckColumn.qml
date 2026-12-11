@@ -14,6 +14,8 @@ FocusScope {
     property Component banner: null
     // Optional buttons in the title bar (e.g. back / close).
     property Component titleActions: null
+    // Optional content shown instead of the feed (e.g. a profile's About tab).
+    property Component body: null
 
     signal replyRequested(var note)
     signal linkActivated(string link)
@@ -91,8 +93,15 @@ FocusScope {
             visible: Skin.chrome !== "floatingRail"
         }
 
+        Loader {
+            id: bodyLoader
+            anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom; bottom: parent.bottom; topMargin: 1 }
+            sourceComponent: column.body
+            active: column.body !== null
+        }
         ListView {
             id: list
+            visible: column.body === null
             anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom; bottom: parent.bottom
                       topMargin: 1; leftMargin: frame.border.width; rightMargin: frame.border.width; bottomMargin: frame.border.width }
             clip: true

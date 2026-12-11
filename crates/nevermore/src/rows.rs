@@ -122,6 +122,28 @@ fn zap_sats(event: &Event) -> Option<u64> {
     Some(msats / 1000)
 }
 
+/// What a kind is, for the row's action line ("" for ordinary posts).
+fn kind_label(kind: u16) -> Option<&'static str> {
+    Some(match kind {
+        20 => "posted a picture",
+        21 | 22 | 34235 | 34236 => "posted a video",
+        9802 => "highlighted",
+        30000 => "made a follow set",
+        39089 => "made a follow pack",
+        30777 => "shared a column",
+        36767 => "made a theme",
+        30311 => "went live",
+        30312 => "opened a room",
+        30617 => "published a git repository",
+        32267 => "published an app",
+        35128 | 15128 => "published a site",
+        30402 => "listed for sale",
+        31922 | 31923 => "is hosting an event",
+        1068 => "asked a poll",
+        _ => return None,
+    })
+}
+
 pub fn row(event: &Event) -> Row {
     let (text, action) = match event.kind {
         Kind::LongFormTextNote => {
@@ -146,7 +168,21 @@ pub fn row(event: &Event) -> Row {
             };
             (String::new(), action)
         }
-        _ => (preview(&event.content, 2000), String::new()),
+        Kind::TextNote | Kind::Comment => (preview(&event.content, 2000), String::new()),
+        // Kinds without their own renderer yet (M4): name and description
+        // from the usual tags, labelled with what they are.
+        k => {
+            let what = kind_label(k.as_u16());
+            let name = ["title", "name", "alt"].iter().find_map(|t| tag_value(event, t));
+            let about = ["summary", "description"].iter().find_map(|t| tag_value(event, t));
+            let body = match (name, about) {
+                (Some(n), Some(a)) => format!("{n}\n{}", preview(&a, 280)),
+                (Some(n), None) => n,
+                (None, Some(a)) => preview(&a, 280),
+                (None, None) => preview(&event.content, 2000),
+            };
+            (body, what.map(String::from).unwrap_or_default())
+        }
     };
     // A zap receipt is signed by the wallet service; the zapper is the `P` tag
     // or the request's author.
@@ -218,6 +254,19 @@ mod tests {
         let r = row(&ev(&k, Kind::TextNote, "hello\n\n  world", vec![]));
         assert_eq!(r.text, "hello world");
         assert_eq!(r.action, "");
+    }
+
+    #[test]
+    fn other_kinds_show_name_and_what_they_are() {
+        let k = Keys::generate();
+        let tags = vec![
+            Tag::identifier("relay"),
+            Tag::parse(["name", "nevermore-relay"]).unwrap(),
+            Tag::parse(["description", "A tiny relay"]).unwrap(),
+        ];
+        let r = row(&ev(&k, Kind::from(30617), "", tags));
+        assert_eq!(r.action, "published a git repository");
+        assert!(r.text.starts_with("nevermore-relay\nA tiny relay"), "{}", r.text);
     }
 
     #[test]
