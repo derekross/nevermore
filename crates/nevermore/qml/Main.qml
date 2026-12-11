@@ -27,6 +27,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "settings") settingsPanel.open()
             if (Session.state === "signedIn" && root.arg("open") === "compose") composer.compose()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
+            if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
             if (Session.state === "signedIn" && /^((profile|thread|search):|bookmarks$)/.test(root.arg("open"))) detail.open(root.arg("open"))
         }
     }
@@ -238,7 +239,39 @@ Window {
         else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
 
-    CommandPalette { id: palette }
+    CommandPalette {
+        id: palette
+        onOpenLink: (link) => root.openLink(link.startsWith("nostr:") ? link : "nostr:" + link)
+        onSearch: (q) => detail.open("search:" + q)
+        // The assistant arrives with the feed compiler; until then, search.
+        onAsk: (q) => root.askAssistant(q)
+        commands: {
+            const cur = deckModel.count > 0 ? deckModel.get(Math.min(root.activeColumn, deckModel.count - 1)) : null
+            const list = [
+                { label: "Write a note", key: "n", run: () => composer.compose() },
+                { label: "Add a column", key: "a", run: () => columnBuilder.create() },
+                { label: "Import a column", key: "", run: () => columnBuilder.startImport("") },
+                { label: "Search", key: "/", run: () => searchBox.open() },
+                { label: "Bookmarks", key: "", run: () => detail.open("bookmarks") },
+                { label: "My profile", key: "", run: () => detail.open("nostr:" + Session.npub) },
+                { label: "Settings", key: "Ctrl+,", run: () => settingsPanel.open() },
+                { label: "New deck", key: "", run: () => prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) },
+                { label: "Rename this deck", key: "", run: () => { const d = root.deckList[Decks.active]; prompt.ask("Rename deck", d ? d.name : "", "Rename", (n) => Decks.renameDeck(Decks.active, n)) } }
+            ]
+            if (cur) {
+                if (cur.shareable) list.push({ label: "Edit column “" + cur.colTitle + "”", key: "e", run: () => columnBuilder.edit(cur.columnId) })
+                if (cur.shareable) list.push({ label: "Share column “" + cur.colTitle + "”", key: "", run: () => Decks.shareColumn(cur.columnId) })
+                list.push({ label: "Move column “" + cur.colTitle + "” left", key: "", run: () => Decks.moveColumn(cur.columnId, -1) })
+                list.push({ label: "Move column “" + cur.colTitle + "” right", key: "", run: () => Decks.moveColumn(cur.columnId, 1) })
+                list.push({ label: "Delete column “" + cur.colTitle + "”", key: "", run: () => deleteConfirm.ask("Delete “" + cur.colTitle + "”?",
+                    "The column is removed from this deck.", "Delete", cur.shared ? "Also delete the shared copy" : "", (u) => Decks.removeColumn(cur.columnId, u)) })
+            }
+            root.deckList.forEach((d, i) => { if (i !== Decks.active) list.push({ label: "Go to deck " + d.name, key: "", run: () => Decks.setActive(i) }) })
+            Skin.available.forEach(n => { if (n !== Skin.active) list.push({ label: "Use the " + n.charAt(0).toUpperCase() + n.slice(1) + " skin", key: "", run: () => Skin.use(n) }) })
+            return list
+        }
+    }
+    function askAssistant(q) { detail.open("search:" + q); Actions.notify("The assistant arrives with the feed builder; searched instead.") }
     SearchBox { id: searchBox; onOpenSpec: (spec) => detail.open(spec) }
     ReportDialog { id: reportDialog }
     ZapDialog { id: zapDialog }
