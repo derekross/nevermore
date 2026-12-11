@@ -49,7 +49,7 @@ pub fn context_of(event: &Event) -> Option<Context> {
     match event.kind {
         Kind::Reaction | Kind::ZapReceipt => {
             // NIP-25 / NIP-57: the last e tag is the target.
-            let tag = event.tags.iter().filter(|t| t.kind() == "e").last()?;
+            let tag = event.tags.iter().rfind(|t| t.kind() == "e")?;
             let s = tag.as_slice();
             let id = EventId::from_hex(s.get(1)?).ok()?;
             let relays = s.get(2).and_then(|r| RelayUrl::parse(r).ok()).into_iter().collect();
