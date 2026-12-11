@@ -1,0 +1,60 @@
+# Maintainer: Derek Ross
+# Builds Nevermore from this repository's checkout (git+file), so it packages
+# exactly what's committed. Set NEVERMORE_REPO to build from somewhere else.
+pkgname=nevermore
+pkgver=0.1.0.r0
+pkgrel=1
+pkgdesc="A Nostr desktop client: columns, a web of trust, and an assistant that organizes what you see"
+arch=('x86_64' 'aarch64')
+# url: set once the repository is published
+license=('MIT')
+depends=(
+  'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg'
+  'opus' 'alsa-lib' 'openssl' 'hicolor-icon-theme' 'gcc-libs' 'glibc'
+)
+makedepends=('cargo' 'git' 'perl' 'qt6-shadertools')
+optdepends=(
+  'gnome-keyring: Secret Service keyring for sign-in secrets and the database key (or any other Secret Service provider)'
+  'kwallet6: alternative Secret Service provider'
+  'pipewire-alsa: audio rooms and voice notes through PipeWire'
+  'claude-code: the assistant (or OpenCode)'
+  'opencode: the assistant with a local model'
+)
+options=('!lto' '!debug')
+source=("$pkgname::git+file://${NEVERMORE_REPO:-$(realpath "$startdir/../..")}")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname"
+  local v
+  v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+  printf '%s.r%s.g%s' "$v" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p nevermore
+}
+
+check() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  # Unit tests only (the end-to-end ones need a local relay and signer).
+  cargo test --frozen --release --workspace --exclude nevermore
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/nevermore "$pkgdir/usr/bin/nevermore"
+  install -Dm644 dist/nevermore.desktop "$pkgdir/usr/share/applications/nevermore.desktop"
+  install -Dm644 dist/nevermore.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/nevermore.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

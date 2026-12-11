@@ -16,7 +16,7 @@ jobs:
       - name: Install build dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel git rustup qt6-base qt6-declarative \
-            qt6-multimedia qt6-svg qt6-shadertools openssl perl go
+            qt6-multimedia qt6-svg qt6-shadertools openssl perl go opus alsa-lib
           rustup default stable
           rustup component add rustfmt clippy
       - uses: actions/checkout@v4
