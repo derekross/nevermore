@@ -297,6 +297,22 @@ mod tests {
     }
 
     #[test]
+    fn image_only_reposts_show_the_image_not_its_url() {
+        let author = Keys::generate();
+        let url = "https://image.nostr.build/abc123.jpg";
+        let original = ev(&author, Kind::TextNote, url, vec![]);
+        let repost = EventBuilder::new(Kind::Repost, original.as_json())
+            .tags([Tag::event(original.id), Tag::public_key(author.public_key())])
+            .finalize(&Keys::generate())
+            .unwrap();
+        let r = repost_row(&repost, embedded_original(&repost).as_ref());
+        let c = r.content.expect("parsed");
+        assert_eq!(c.images, vec![url.to_string()]);
+        let html = crate::content::to_styled(&c.segs, |_| None, true);
+        assert!(!html.contains("nostr.build"), "{html}");
+    }
+
+    #[test]
     fn reposts_show_the_original_and_reject_forgeries() {
         let (author, reposter, forger) = (Keys::generate(), Keys::generate(), Keys::generate());
         let original = ev(&author, Kind::TextNote, "the original", vec![]);

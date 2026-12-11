@@ -138,8 +138,10 @@ Item {
             Layout.fillWidth: true
             visible: text.length > 0
             // Built in Rust from escaped content: only <br> and links we made.
+            // Always the parsed form: an image-only note has no text left, and
+            // falling back to the raw content would show the image's URL.
             textFormat: Text.StyledText
-            text: card.html.length > 0 ? card.html : card.content
+            text: card.html
             linkColor: Skin.link
             color: Skin.text
             font.family: Skin.bodyFont
