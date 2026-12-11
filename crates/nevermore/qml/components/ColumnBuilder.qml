@@ -19,6 +19,8 @@ Popup {
     function create() { columnId = ""; tab = 0; usePreset("notes"); importLink.text = ""; open() }
     function edit(id) { columnId = id; tab = 0; error = ""; form = JSON.parse(Decks.formFor(id)); open() }
     function startImport(link) { columnId = ""; tab = 1; importLink.text = link || ""; open(); if (link) Decks.previewImport(link) }
+    onTabChanged: if (tab === 1) Decks.loadShared()
+    readonly property var shared: Decks.sharedJson.length > 0 ? JSON.parse(Decks.sharedJson) : []
     function usePreset(p) { preset = p; error = ""; form = JSON.parse(Decks.presetForm(p)) }
     // Changes that show or hide parts of the form re-render it; typing just
     // writes into the form object.
@@ -435,6 +437,34 @@ Popup {
                     }
                     Label { text: "“People I follow” in a shared column means your follows, not the author's." }
                     Toggle { id: keepSync; text: "Keep in sync with the author's changes" }
+                }
+            }
+            Text {
+                visible: builder.shared.length > 0 && !(builder.preview && builder.preview.ok)
+                Layout.topMargin: 6
+                text: "Columns from your network"
+                color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 15
+            }
+            ListView {
+                visible: builder.shared.length > 0 && !(builder.preview && builder.preview.ok)
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 260)
+                clip: true
+                model: builder.shared
+                delegate: ItemDelegate {
+                    required property var modelData
+                    width: ListView.view.width
+                    leftPadding: 8
+                    onClicked: { importLink.text = modelData.naddr; Decks.previewImport(modelData.naddr) }
+                    background: Rectangle { color: parent.hovered || parent.visualFocus ? Skin.surfaceRaised : "transparent"; radius: Skin.radius / 3 }
+                    Accessible.name: modelData.title + " by " + modelData.author_name
+                    contentItem: ColumnLayout {
+                        spacing: 1
+                        Text { Layout.fillWidth: true; text: modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
+                            color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14 }
+                        Text { Layout.fillWidth: true; text: modelData.author_name + (modelData.summary.length > 0 ? " · " + modelData.summary : "")
+                            textFormat: Text.PlainText; elide: Text.ElideRight; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                    }
                 }
             }
             RowLayout {

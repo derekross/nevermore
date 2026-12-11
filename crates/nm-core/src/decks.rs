@@ -94,10 +94,11 @@ impl Column {
             Some(s) => s.clone(),
             None => builtin_spec(&self.feed)?,
         };
-        if spec.title.is_empty() {
+        // The column's own name and description are what you see; they win.
+        if !self.title.trim().is_empty() {
             spec.title = self.title.clone();
         }
-        if spec.description.is_empty() {
+        if !self.subtitle.trim().is_empty() {
             spec.description = self.subtitle.clone();
         }
         Some(spec)
@@ -508,6 +509,13 @@ impl Core {
             .and_then(|events| events.into_iter().filter(|e| e.verify().is_ok()).max_by_key(|e| e.created_at))
             .ok_or_else(|| err("couldn't find that column on its relays"))?;
         let spec = spec_from_event(&event).map_err(|e| err(&e))?;
+        // However it was linked, a shared column is followed by its address.
+        let address = if event.kind.as_u16() == KIND_COLUMN {
+            let d = event.tags.identifier().unwrap_or_default().to_string();
+            Coordinate::new(event.kind, event.pubkey).identifier(d).to_string()
+        } else {
+            address
+        };
         let mut relays: Vec<String> = spec.sources.iter().flat_map(|q| q.relays.clone()).collect();
         relays.sort();
         relays.dedup();
@@ -550,6 +558,68 @@ impl Core {
             let _ = self.save_decks(decks).await;
         }
         changed
+    }
+}
+
+/// A shared column found on the network, for the builder's list.
+#[derive(Debug, Clone, Serialize)]
+pub struct Listed {
+    pub naddr: String,
+    pub title: String,
+    pub summary: String,
+    pub author: String,
+    pub author_name: String,
+    pub at: u64,
+}
+
+impl Core {
+    /// Columns shared by people you follow (or by one person), newest first.
+    pub async fn shared_columns(self: &Arc<Self>, author: Option<PublicKey>) -> Vec<Listed> {
+        use nm_store::nostr_database::NostrDatabase;
+        let authors: Vec<PublicKey> = match (author, self.account().await) {
+            (Some(a), _) => vec![a],
+            (None, Some(me)) => {
+                let mut f = self.follows(&me).await;
+                f.push(me);
+                f
+            }
+            (None, None) => return Vec::new(),
+        };
+        let filter = Filter::new().authors(authors).kind(Kind::from(KIND_COLUMN)).limit(200);
+        if let Ok(events) = self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)).await {
+            self.announce(events.into_iter().collect());
+        }
+        let events: Vec<Event> = self.store.query(filter).await.map(|s| s.into_iter().collect()).unwrap_or_default();
+        let pks: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
+        let names: std::collections::HashMap<PublicKey, String> = self
+            .profiles(&pks)
+            .await
+            .into_iter()
+            .filter_map(|e| crate::display_name(&e).map(|n| (e.pubkey, n)))
+            .collect();
+        let mut out: Vec<Listed> = events
+            .iter()
+            .filter(|e| spec_from_event(e).is_ok())
+            .filter_map(|e| {
+                let d = e.tags.identifier()?.to_string();
+                let coord = Coordinate::new(e.kind, e.pubkey).identifier(d);
+                let tag =
+                    |n: &str| e.tags.iter().find(|t| t.kind() == n).and_then(|t| t.content()).unwrap_or("").to_string();
+                Some(Listed {
+                    naddr: Nip19Coordinate::new(coord, Vec::<RelayUrl>::new()).to_bech32().ok()?,
+                    title: clip(&tag("title"), 80),
+                    summary: clip(&tag("summary"), 200),
+                    author: e.pubkey.to_hex(),
+                    author_name: names
+                        .get(&e.pubkey)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{}…", &e.pubkey.to_hex()[..8])),
+                    at: e.created_at.as_secs(),
+                })
+            })
+            .collect();
+        out.sort_by_key(|l| std::cmp::Reverse(l.at));
+        out
     }
 }
 

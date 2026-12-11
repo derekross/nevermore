@@ -127,6 +127,15 @@ async fn custom_columns_resolve_variables_and_filter() {
     assert_eq!(imported.spec.sources, presets::hashtag("rust").sources);
     assert_eq!(imported.origin.author, me.public_key().to_hex());
     assert!(!imported.origin.keep_in_sync);
+    let listed = core.shared_columns(None).await;
+    assert!(
+        listed.iter().any(|l| l.title == "Rust" && l.naddr.starts_with("naddr1")),
+        "my own shared column is listed"
+    );
+    // Importing by event id still follows the column's address.
+    let by_id = nostr_sdk::prelude::Nip19Event::new(checker_id(&url, &me.public_key()).await).to_bech32().unwrap();
+    let again = core.import_column(&by_id).await.unwrap();
+    assert!(again.origin.address.starts_with("30777:"), "{}", again.origin.address);
     // Sharing again updates the same address.
     assert_eq!(core.share_column(&col_id).await.unwrap().len(), naddr.len());
     assert_eq!(core.decks().await.column(&col_id).unwrap().shared.as_deref(), Some(shared_d.as_str()));
@@ -144,6 +153,16 @@ async fn custom_columns_resolve_variables_and_filter() {
     );
 
     core.shutdown().await;
+}
+
+async fn checker_id(url: &str, me: &PublicKey) -> EventId {
+    let c = common::client(url).await;
+    let found = c
+        .fetch_events(Filter::new().author(*me).kind(Kind::from(30777)))
+        .timeout(Duration::from_secs(5))
+        .await
+        .unwrap();
+    found.iter().max_by_key(|e| e.created_at).unwrap().id
 }
 
 async fn wait_for(core: &Core, feed: &nm_core::Feed, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {

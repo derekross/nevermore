@@ -21,6 +21,8 @@ pub mod qobject {
         /// The last import preview: {ok, error, title, description, author,
         /// sources: [summary], relays, form}
         #[qproperty(QString, import_json, cxx_name = "importJson", READ, NOTIFY = busy_changed)]
+        /// Columns shared by people you follow: [{naddr, title, summary, author_name, at}].
+        #[qproperty(QString, shared_json, cxx_name = "sharedJson", READ, NOTIFY = busy_changed)]
         type Decks = super::DecksRust;
 
         #[qsignal]
@@ -87,6 +89,10 @@ pub mod qobject {
         #[cxx_name = "previewImport"]
         fn preview_import(self: Pin<&mut Decks>, link: &QString);
         /// Add the previewed column to the active deck.
+        /// Load columns shared by people you follow into sharedJson.
+        #[qinvokable]
+        #[cxx_name = "loadShared"]
+        fn load_shared(self: Pin<&mut Decks>);
         #[qinvokable]
         #[cxx_name = "addImported"]
         fn add_imported(self: Pin<&mut Decks>, keep_in_sync: bool);
@@ -116,6 +122,7 @@ pub struct DecksRust {
     loaded: bool,
     busy: bool,
     import_json: QString,
+    shared_json: QString,
     state: Option<Decks>,
     imported: Option<Imported>,
 }
@@ -402,6 +409,19 @@ impl qobject::Decks {
                     r.import_json = QString::from(&preview.to_string());
                     r.imported = result.ok();
                 }
+                this.busy_changed();
+            });
+        });
+    }
+
+    pub fn load_shared(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let listed = core.shared_columns(None).await;
+            let json = serde_json::to_string(&listed).unwrap_or_default();
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().shared_json = QString::from(&json);
                 this.busy_changed();
             });
         });

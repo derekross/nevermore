@@ -120,6 +120,7 @@ Window {
                     else if (target === "profile") detail.open("nostr:" + Session.npub)
                     else if (target === "search") searchBox.open()
                     else if (target === "bookmarks") detail.open("bookmarks")
+                    else if (target === "decks") deckMenu.popup()
                 }
             }
 
@@ -244,10 +245,34 @@ Window {
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
     function openZap(pubkey, eventId, name) { zapDialog.openFor(pubkey, eventId, name) }
+    function importColumn(link) { columnBuilder.startImport(link) }
     function copyText(text) { clip.text = text; clip.selectAll(); clip.copy(); Actions.notify("Copied") }
     TextEdit { id: clip; visible: false }
     Composer { id: composer }
     ColumnBuilder { id: columnBuilder }
+    PromptDialog { id: prompt }
+    Menu {
+        id: deckMenu
+        Repeater {
+            model: root.deckList
+            MenuItem {
+                required property var modelData
+                required property int index
+                text: modelData.name + " (" + modelData.columns.length + ")"
+                checkable: true
+                checked: index === Decks.active
+                onTriggered: Decks.setActive(index)
+            }
+        }
+        MenuSeparator {}
+        MenuItem { text: "Add a column…"; onTriggered: columnBuilder.create() }
+        MenuItem { text: "New deck…"; onTriggered: prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) }
+        MenuItem { text: "Rename this deck…"
+            onTriggered: { const d = root.deckList[Decks.active]; prompt.ask("Rename deck", d ? d.name : "", "Rename", (name) => Decks.renameDeck(Decks.active, name)) } }
+        MenuItem { text: "Delete this deck…"; enabled: root.deckList.length > 1
+            onTriggered: { const d = root.deckList[Decks.active]; deleteConfirm.ask("Delete the “" + (d ? d.name : "") + "” deck?",
+                "Its columns are removed. Columns you shared stay shared.", "Delete", "", () => Decks.removeDeck(Decks.active)) } }
+    }
     ConfirmDialog { id: deleteConfirm }
     ConfirmDialog { id: shareConfirm; danger: false }
     ShareDialog { id: shareDialog }

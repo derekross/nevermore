@@ -213,6 +213,8 @@ Item {
                 MenuSeparator {}
                 MenuItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
                 MenuItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
+                MenuItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
+                    text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
                 MenuItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
                 MenuItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
             }
