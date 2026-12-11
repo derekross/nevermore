@@ -98,6 +98,7 @@ The form:
 - include / exclude: comma-separated words a post must / must not contain. Use include sparingly: it drops everything without the words.
 - min_rank: 0-100 trust rank for people the user doesn't follow (5 hides most spam). min_pow: proof-of-work bits, usually 0.
 - compact: false.
+- about: for a topic that hashtags and words can't pin down ("thoughtful posts about running a small business", "Rust, not the game"), a plain-language description of what posts should be about; posts are then kept only if a small local model finds them close to it. Use it together with broad sources (follows, or everyone with since "1d"). Leave it "" when hashtags or people already capture the request. closeness: 0, unless the user asks for strict (0.4) or loose (0.2).
 
 Prefer hashtags and the user's own network. For a topic, a good default is two sources: people the user follows posting about it (who "follows" + hashtags), and everyone using the hashtags since "7d" with min_rank 5. Use a follow list or shared column from the context when it fits the request well.
 
@@ -127,7 +128,8 @@ fn schema() -> serde_json::Value {
                     "min_pow": {"type": "integer"}, "min_rank": {"type": "integer"},
                     "media_only": {"type": "boolean"},
                     "include": {"type": "string"}, "exclude": {"type": "string"},
-                    "compact": {"type": "boolean"}
+                    "compact": {"type": "boolean"},
+                    "about": {"type": "string"}, "closeness": {"type": "number"}
                 },
                 "required": ["title", "sources"]
             },

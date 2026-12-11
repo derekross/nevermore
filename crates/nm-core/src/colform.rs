@@ -44,6 +44,11 @@ pub struct ColumnForm {
     pub include: String,
     pub exclude: String,
     pub compact: bool,
+    /// Semantic filter: what the posts should be about, in plain words
+    /// ("" = none). Checked on this computer by a small local model.
+    pub about: String,
+    /// How close a post must be to `about` (0.1 loose – 0.6 strict; 0 = default).
+    pub closeness: f32,
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -83,6 +88,8 @@ impl ColumnForm {
             include: f.include_words.join(", "),
             exclude: f.exclude_words.join(", "),
             compact: spec.compact,
+            about: spec.ai.as_ref().map(|a| a.description.clone()).unwrap_or_default(),
+            closeness: spec.ai.as_ref().map(|a| a.threshold).unwrap_or(0.0),
         }
     }
 
@@ -111,7 +118,15 @@ impl ColumnForm {
                 exclude_words: words(&self.exclude),
             },
             compact: self.compact,
-            ai,
+            // The form's "about" decides; examples saved before are kept.
+            ai: {
+                let about = self.about.trim();
+                (!about.is_empty()).then(|| crate::feedspec::AiFilter {
+                    description: about.chars().take(500).collect(),
+                    examples: ai.map(|a| a.examples).unwrap_or_default(),
+                    threshold: if self.closeness > 0.0 { self.closeness.clamp(0.1, 0.8) } else { 0.0 },
+                })
+            },
             ..Default::default()
         };
         for (i, s) in self.sources.iter().enumerate() {

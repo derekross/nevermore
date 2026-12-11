@@ -28,6 +28,7 @@ mod prefs;
 pub mod profile_tabs;
 mod publish;
 mod relays;
+pub mod semantic;
 mod settings;
 pub mod sync;
 mod themes;
@@ -129,6 +130,8 @@ pub enum CoreEvent {
     SignedOut,
     /// The web of trust was rebuilt; verdicts may change.
     TrustUpdated,
+    /// The semantic model is ready: columns with a semantic filter apply it.
+    SemanticReady,
     /// Decks or preferences arrived from another device.
     Synced,
     /// Private messages changed (new ones opened, or one sent). While
@@ -190,6 +193,10 @@ pub struct Core {
     lists_loaded: RwLock<bool>,
     /// Actions the assistant proposed, waiting for your approval.
     proposals: RwLock<assistant::Queue>,
+    /// The semantic filters' embedding model, once loaded.
+    embedder: RwLock<Option<semantic::Embedder>>,
+    /// One model download at a time.
+    embedder_download: tokio::sync::Mutex<()>,
 }
 
 impl Core {
@@ -267,6 +274,8 @@ impl Core {
             trust: RwLock::new(Default::default()),
             lists_loaded: RwLock::new(false),
             proposals: RwLock::new(Default::default()),
+            embedder: RwLock::new(None),
+            embedder_download: tokio::sync::Mutex::new(()),
         });
         core.load_safelist().await;
         core.clone().spawn_notification_pump();

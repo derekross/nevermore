@@ -117,6 +117,9 @@ pub struct Feed {
     subscription: Arc<std::sync::Mutex<Vec<SubscriptionId>>>,
     /// Set when the column closes (stops the catch-up loop).
     closed: Arc<std::sync::atomic::AtomicBool>,
+    /// The column's semantic filter, once the model is ready (until then
+    /// everything passes).
+    pub semantic: Arc<std::sync::RwLock<Option<Arc<crate::semantic::SemanticFilter>>>>,
 }
 
 /// How often an open column asks its relays for anything it missed.
@@ -127,6 +130,16 @@ impl Feed {
         self.filters.iter().any(|f| f.match_event(event, MatchEventOptions::default()))
             && self.replies.is_none_or(|want| is_reply(event) == want)
             && self.spec.as_ref().is_none_or(|s| s.passes(event))
+            && self.passes_semantic(event)
+    }
+
+    pub fn passes_semantic(&self, event: &Event) -> bool {
+        self.semantic.read().ok().and_then(|s| s.clone()).is_none_or(|s| s.passes(event))
+    }
+
+    /// Whether the column has a semantic filter (applied or waiting for the model).
+    pub fn wants_semantic(&self) -> bool {
+        self.spec.as_ref().is_some_and(|s| s.ai.is_some())
     }
 }
 
@@ -440,7 +453,33 @@ impl Core {
             spec,
             subscription: Default::default(),
             closed: Default::default(),
+            semantic: Default::default(),
         };
+        // A semantic filter: right away if the model is here, else after it
+        // downloads (the first time only).
+        if let Some(ai) = feed.spec.as_ref().and_then(|s| s.ai.clone()) {
+            let slot = feed.semantic.clone();
+            let core = self.clone();
+            let set = move |m: crate::semantic::Embedder| {
+                if let Ok(mut s) = slot.write() {
+                    *s = crate::semantic::SemanticFilter::new(m, &ai).map(Arc::new);
+                }
+            };
+            match self.embedder().await {
+                Some(m) => set(m),
+                None => {
+                    tokio::spawn(async move {
+                        match core.ensure_embedder().await {
+                            Ok(m) => {
+                                set(m);
+                                let _ = core.events.send(crate::CoreEvent::SemanticReady);
+                            }
+                            Err(e) => tracing::warn!("semantic filter unavailable: {e}"),
+                        }
+                    });
+                }
+            }
+        }
         let since = kind.backfill().map(|d| Timestamp::now() - d);
         // Custom-column sources that name relays are subscribed there; the
         // rest go through outbox routing like any other column.
@@ -558,7 +597,13 @@ impl Core {
         let mut seen = HashSet::new();
         let mut out: Vec<Event> = Vec::new();
         // When filtering replies in or out, look further back to fill the page.
-        let fetch = if feed.replies.is_some() || feed.spec.is_some() { limit * 4 } else { limit };
+        let fetch = if feed.wants_semantic() {
+            limit * 10
+        } else if feed.replies.is_some() || feed.spec.is_some() {
+            limit * 4
+        } else {
+            limit
+        };
         for f in &feed.filters {
             let mut filter = f.clone().limit(fetch);
             if let Some(until) = until {
@@ -570,6 +615,7 @@ impl Core {
                         .into_iter()
                         .filter(|e| feed.replies.is_none_or(|want| is_reply(e) == want))
                         .filter(|e| feed.spec.as_ref().is_none_or(|s| s.passes(e)))
+                        .filter(|e| feed.passes_semantic(e))
                         .filter(|e| seen.insert(e.id)),
                 ),
                 Err(e) => tracing::warn!("store query failed: {e}"),

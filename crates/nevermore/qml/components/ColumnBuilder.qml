@@ -380,6 +380,28 @@ Popup {
                         onTextEdited: builder.form.include = text
                     }
                 }
+                // Semantic filter: checked on this computer by a small model.
+                Field {
+                    Layout.fillWidth: true
+                    placeholderText: "Only posts about… (e.g. “thoughtful posts about running a small business”)"
+                    text: builder.form.about || ""
+                    onTextEdited: builder.form.about = text
+                    Accessible.description: "Keeps posts close in meaning to this description. A small model on this computer checks each post; the first time, it downloads (about 30 MB)."
+                }
+                RowLayout {
+                    visible: (builder.form.about || "").trim().length > 0
+                    spacing: 8
+                    Label { Layout.fillWidth: false; text: "How closely" }
+                    Picker {
+                        Layout.preferredWidth: 150
+                        model: ["Loosely", "Normal", "Strictly"]
+                        readonly property var values: [0.2, 0, 0.4]
+                        currentIndex: { const c = builder.form.closeness || 0; return c === 0 ? 1 : c < 0.3 ? 0 : 2 }
+                        onActivated: (i) => builder.form.closeness = values[i]
+                        Accessible.name: "How closely posts must match"
+                    }
+                    Label { Layout.fillWidth: true; text: "Checked on this computer; nothing is sent anywhere."; color: Skin.textMuted; font.pixelSize: 12 }
+                }
                 RowLayout {
                     spacing: 8
                     Label { Layout.fillWidth: false; text: "Strangers need a trust score of at least" }

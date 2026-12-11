@@ -461,6 +461,22 @@ impl qobject::Timeline {
                         }
                         continue;
                     }
+                    // The semantic model arrived: rows that aren't on topic go.
+                    Ok(CoreEvent::SemanticReady) => {
+                        if !feed.wants_semantic() {
+                            continue;
+                        }
+                        let mut removed: HashSet<EventId> = HashSet::new();
+                        for f in &feed.filters {
+                            if let Ok(evs) = core.store().query(f.clone().limit(1000)).await {
+                                removed.extend(evs.into_iter().filter(|e| !feed.passes_semantic(e)).map(|e| e.id));
+                            }
+                        }
+                        if qt.queue(move |mut this| this.as_mut().remove_rows(&removed)).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     Ok(CoreEvent::SignedOut) | Err(RecvError::Closed) => break,
                     // Fell behind (a burst of events): everything is in the
                     // store, so pick up the newest page from there.

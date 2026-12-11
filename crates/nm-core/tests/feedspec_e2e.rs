@@ -175,3 +175,87 @@ async fn wait_for(core: &Core, feed: &nm_core::Feed, done: impl Fn(&[Event]) -> 
     }
     core.feed_page(feed, None, 50).await
 }
+
+/// A column with a semantic filter keeps on-topic notes only. Needs the
+/// model files: NEVERMORE_MODEL_DIR (skipped without).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn semantic_column() {
+    let Some(model) = std::env::var_os("NEVERMORE_MODEL_DIR") else { return };
+    let relay = common::start_relay();
+    let (me, friend) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&relay.url).await;
+    for t in [
+        "Finally understood lifetimes, the borrow checker was right all along",
+        "Sunset over the lake tonight, gorgeous",
+        "cargo clippy caught a real bug in my async code today",
+        "Sourdough attempt number four",
+    ] {
+        seed.send_event(&EventBuilder::new(Kind::TextNote, t).finalize(&friend).unwrap()).await.unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nm-semantic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // The model, as if downloaded before.
+    let mdir = dir.join("models").join("potion-base-8M-bf8b056");
+    std::fs::create_dir_all(&mdir).unwrap();
+    for f in ["config.json", "tokenizer.json", "model.safetensors"] {
+        std::fs::copy(std::path::Path::new(&model).join(f), mdir.join(f)).unwrap();
+    }
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    common::sign_in(&core, &link).await;
+
+    let form = nm_core::colform::ColumnForm {
+        title: "Rust".into(),
+        sources: vec![nm_core::colform::SourceForm {
+            kinds: vec![1],
+            who: "people".into(),
+            people: friend.public_key().to_bech32().unwrap(),
+            ..Default::default()
+        }],
+        about: "Rust programming: the borrow checker, cargo, async".into(),
+        ..Default::default()
+    };
+    let spec = form.to_spec(None).unwrap();
+    assert!(spec.ai.is_some());
+    assert_eq!(nm_core::colform::ColumnForm::from_spec(&spec).about, form.about, "round trip");
+    let feed = core.open_feed(FeedKind::Spec(Box::new(spec))).await.unwrap();
+    let page = wait_for(&core, &feed, |p| p.len() >= 2).await;
+    let texts: Vec<&str> = page.iter().map(|e| e.content.as_str()).collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts.iter().all(|t| t.contains("borrow") || t.contains("cargo")), "{texts:?}");
+    core.shutdown().await;
+}
+
+/// The model downloads once, matches its pinned hashes and loads.
+/// Downloads ~30 MB: only with NEVERMORE_TEST_DOWNLOAD=1.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "downloads the model; run with --ignored"]
+async fn semantic_model_downloads() {
+    if std::env::var_os("NEVERMORE_TEST_DOWNLOAD").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("nm-model-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir.clone() }, relays: vec![], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    assert!(core.embedder().await.is_none());
+    let m = core.ensure_embedder().await.expect("downloaded and verified");
+    assert_eq!(m.dim(), 256);
+    core.shutdown().await;
+    // Tampering is noticed: a changed model isn't used.
+    let other = dir.with_extension("tampered");
+    let mdir = other.join("models").join("potion-base-8M-bf8b056");
+    std::fs::create_dir_all(&mdir).unwrap();
+    for f in ["config.json", "tokenizer.json", "model.safetensors"] {
+        std::fs::copy(dir.join("models").join("potion-base-8M-bf8b056").join(f), mdir.join(f)).unwrap();
+    }
+    std::fs::write(mdir.join("config.json"), b"{}").unwrap();
+    let config = Config { paths: Paths { data: other.clone() }, relays: vec![], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    assert!(core.embedder().await.is_none(), "a changed file isn't loaded");
+    core.shutdown().await;
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&other).ok();
+}
