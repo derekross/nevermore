@@ -21,6 +21,8 @@ pub mod qobject {
         #[qproperty(QString, notice, READ, NOTIFY = changed)]
         #[qproperty(bool, client_tag, cxx_name = "clientTag", READ, NOTIFY = prefs_changed)]
         #[qproperty(i32, pow_bits, cxx_name = "powBits", READ, NOTIFY = prefs_changed)]
+        /// Show the ⛏ badge on notes with at least this many bits.
+        #[qproperty(i32, pow_badge_min, cxx_name = "powBadgeMin", READ, NOTIFY = prefs_changed)]
         /// Notifications only from people in your network.
         #[qproperty(bool, network_notifications, cxx_name = "networkNotifications", READ, NOTIFY = prefs_changed)]
         /// Measured hashes per second on this machine (0 until measured).
@@ -112,6 +114,9 @@ pub mod qobject {
         #[cxx_name = "setClientTag"]
         fn set_client_tag_pref(self: Pin<&mut Actions>, on: bool);
         #[qinvokable]
+        #[cxx_name = "setPowBadgeMin"]
+        fn set_pow_badge_min(self: Pin<&mut Actions>, bits: i32);
+        #[qinvokable]
         #[cxx_name = "setNetworkNotifications"]
         fn set_network_notifications(self: Pin<&mut Actions>, on: bool);
         #[qinvokable]
@@ -147,6 +152,7 @@ pub struct ActionsRust {
     client_tag: bool,
     pow_bits: i32,
     network_notifications: bool,
+    pow_badge_min: i32,
     hash_rate: f64,
     mutes_json: QString,
     people_json: QString,
@@ -532,6 +538,23 @@ impl qobject::Actions {
         });
     }
 
+    pub fn set_pow_badge_min(self: Pin<&mut Self>, bits: i32) {
+        let bits = bits.clamp(1, 64);
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.pow_badge_min = bits as u8;
+            let result = core.set_prefs(prefs).await;
+            let _ = qt.queue(move |mut this| {
+                if result.is_ok() {
+                    this.as_mut().rust_mut().pow_badge_min = bits;
+                }
+                this.prefs_changed();
+            });
+        });
+    }
+
     pub fn set_network_notifications(self: Pin<&mut Self>, on: bool) {
         let Some(core) = app::core() else { return };
         let qt = self.qt_thread();
@@ -588,6 +611,7 @@ impl cxx_qt::Initialize for qobject::Actions {
                     r.client_tag = prefs.client_tag;
                     r.pow_bits = prefs.pow_bits as i32;
                     r.network_notifications = prefs.notifications_network_only;
+                    r.pow_badge_min = prefs.pow_badge_min as i32;
                 }
                 this.prefs_changed();
             });

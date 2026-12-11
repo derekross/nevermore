@@ -151,6 +151,17 @@ Popup {
                         color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
                 }
                 Quiet { text: "Mined on this computer before your signer signs. Applies to notes and replies; you can change it per post." }
+                RowLayout {
+                    spacing: 10
+                    Text { text: "Show ⛏ on notes with at least"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize }
+                    SpinBox {
+                        from: 1; to: 64
+                        value: Math.max(1, Actions.powBadgeMin)
+                        onValueModified: Actions.setPowBadgeMin(value)
+                        Accessible.name: "Proof of work badge threshold, bits"
+                    }
+                    Text { text: "bits of proof of work"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                }
 
                 // ---- Notifications
                 SectionTitle { text: "Notifications" }

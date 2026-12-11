@@ -119,6 +119,7 @@ const ROLE_REPLY_TO: i32 = 0x010c;
 const ROLE_AVATAR: i32 = 0x010d;
 const ROLE_REPOSTED_BY: i32 = 0x010e;
 const ROLE_VIDEOS: i32 = 0x010f;
+const ROLE_POW: i32 = 0x0110;
 
 pub struct TimelineRust {
     loading: bool,
@@ -509,6 +510,7 @@ impl qobject::Timeline {
                 }
                 QVariant::from(&list)
             }
+            ROLE_POW => QVariant::from(&(r.pow as i32)),
             ROLE_AVATAR => s(self.pictures.get(&r.author).map(String::as_str).unwrap_or("")),
             ROLE_REPOSTED_BY => match &r.reposted_by {
                 Some(pk) => s(&self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk))),
@@ -554,6 +556,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_REPLY_TO, QByteArray::from("replyTo"));
         roles.insert(ROLE_AVATAR, QByteArray::from("avatar"));
         roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
+        roles.insert(ROLE_POW, QByteArray::from("pow"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));
         roles
     }

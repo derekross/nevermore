@@ -28,6 +28,8 @@ pub struct Row {
     /// For reposts: the original's id. Actions (reply, like…) apply to it.
     /// `None` content with this set means the original is still loading.
     pub subject: Option<EventId>,
+    /// NIP-13 proof of work of the shown note, in committed bits.
+    pub pow: u8,
 }
 
 impl Row {
@@ -72,6 +74,7 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             quoted: Vec::new(),
             reposted_by: None,
             subject: None,
+            pow: 0,
         },
     };
     r.subject = original.map(|o| o.id).or_else(|| reposted_id(repost));
@@ -168,6 +171,7 @@ pub fn row(event: &Event) -> Row {
         quoted,
         reposted_by: None,
         subject: None,
+        pow: nm_core::pow::pow_of(event),
     }
 }
 

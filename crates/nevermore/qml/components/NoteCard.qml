@@ -20,6 +20,8 @@ Item {
     property string avatar: ""
     property string repostedBy: ""
     property var videos: []
+    /// Proof of work (bits); a badge shows at or above Settings › Posting.
+    property int pow: 0
     property bool onScreen: true
     // Why the note is collapsed ("" = not collapsed), and whether you opened it.
     property string hidden: ""
@@ -121,6 +123,7 @@ Item {
             textFormat: Text.PlainText
             text: card.author + (card.action.length > 0 ? " " + card.action : "")
                   + (card.replyTo.length > 0 ? "  ↳ replying to " + card.replyTo : "") + "  ·  " + card.age
+                  + (card.pow > 0 && card.pow >= Math.max(1, Actions.powBadgeMin) ? "  ·  ⛏ " + card.pow : "")
             // Author opens their profile.
             TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
             HoverHandler { cursorShape: card.pubkey.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
