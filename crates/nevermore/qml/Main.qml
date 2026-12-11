@@ -40,6 +40,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
             if (Session.state === "signedIn" && root.arg("open") === "gifs") { composer.compose(); gifTimer.start() }
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
+            if (Session.state === "signedIn" && root.arg("switchdecks").length > 0) Qt.callLater(() => root.startSwitchTest())
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
             if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
@@ -70,6 +71,81 @@ Window {
             Actions.checkNotifications(seenStore.seenAt)
         }
     }
+    // Columns' timelines outlive the deck view: switching decks only swaps
+    // which columns are shown, so a deck you come back to is already loaded
+    // (and kept current by its live subscriptions). The decks used most
+    // recently keep theirs; older ones are let go.
+    readonly property int keepDecks: 4
+    property var timelines: ({})      // "columnId|key" -> Timeline
+    property var scrollAt: ({})       // "columnId|key" -> first visible row
+    property var recentDecks: []      // deck names, most recent first
+    Component { id: timelineComponent; Timeline {} }
+    function timelineFor(id, key) {
+        if (key.startsWith("widget:")) return null
+        const k = id + "|" + key
+        let t = timelines[k]
+        if (!t) {
+            t = timelineComponent.createObject(root)
+            t.open(key)
+            timelines[k] = t
+        }
+        return t
+    }
+    function dropTimelines(keep) {
+        for (const k in timelines) {
+            if (keep && keep.has(k)) continue
+            timelines[k].destroy()
+            delete timelines[k]
+            delete scrollAt[k]
+        }
+    }
+    function noteDeckShown() {
+        const deck = root.deckList[Decks.active]
+        if (!deck) return
+        recentDecks = [deck.name].concat(recentDecks.filter(n => n !== deck.name)).slice(0, keepDecks)
+        const keep = new Set()
+        root.deckList.filter(d => recentDecks.indexOf(d.name) >= 0)
+            .forEach(d => d.columns.forEach(c => keep.add(c.id + "|" + c.key)))
+        dropTimelines(keep)
+    }
+    // Test mode (--switchdecks): make a second deck, flip between the two
+    // and log how long until every column shows rows again.
+    property real switchStarted: 0
+    property int switchesLeft: 0
+    Timer {
+        id: switchFlip; interval: 4000; repeat: true
+        onTriggered: {
+            if (root.switchesLeft-- <= 0) { stop(); return }
+            if (root.deckList.length < 2) {
+                Decks.addDashboard("Content", JSON.stringify([{ feed: "hashtag:nostr", title: "#nostr", subtitle: "" },
+                                                              { feed: "articles", title: "Articles", subtitle: "" }]))
+                return
+            }
+            root.switchStarted = Date.now()
+            Decks.setActive(Decks.active === 0 ? 1 : 0)
+            switchWatch.restart()
+        }
+    }
+    Timer {
+        id: switchWatch; interval: 5; repeat: true
+        onTriggered: {
+            let ready = deckModel.count > 0
+            for (let i = 0; i < deckModel.count && ready; i++) {
+                const it = deck.itemAtIndex(i)
+                if (!it) { ready = false; break }
+                if (!deckModel.get(i).key.startsWith("widget:") && (!it.listView || it.listView.count === 0)) ready = false
+            }
+            const ms = Date.now() - root.switchStarted
+            if (ready || ms > 8000) {
+                stop()
+                console.log("deck switch to " + (root.deckList[Decks.active] || {}).name + ": rows shown after " + ms + " ms" + (ready ? "" : " (timed out)"))
+            }
+        }
+    }
+    function startSwitchTest() {
+        root.switchesLeft = 7
+        switchFlip.start()
+    }
     function syncDeck() {
         const deck = root.deckList[Decks.active]
         const want = deck ? deck.columns : []
@@ -90,6 +166,7 @@ Window {
             }
         })
         root.activeColumn = Math.min(root.activeColumn, Math.max(0, deckModel.count - 1))
+        root.noteDeckShown()
     }
     Connections {
         target: Decks
@@ -167,7 +244,7 @@ Window {
                 id: deck
                 // Built once signed in; rebuilt (fresh timelines) when you switch accounts.
                 property string account: Session.state === "signedIn" ? Session.npub : ""
-                onAccountChanged: { deckModel.clear(); if (account.length > 0) Decks.reload() }
+                onAccountChanged: { deckModel.clear(); root.dropTimelines(null); root.recentDecks = []; if (account.length > 0) Decks.reload() }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 orientation: ListView.Horizontal
@@ -211,7 +288,19 @@ Window {
                     title: colTitle
                     subtitle: colSubtitle
                     active: index === root.activeColumn
-                    model: Timeline { Component.onCompleted: if (!col.key.startsWith("widget:")) open(col.key) }
+                    readonly property string cacheKey: columnId + "|" + key
+                    model: root.timelineFor(columnId, key)
+                    // Back on this deck: pick up where you were.
+                    Component.onCompleted: {
+                        const at = root.scrollAt[cacheKey]
+                        if (at !== undefined && at > 0) Qt.callLater(() => { if (col.listView) col.listView.positionViewAtIndex(at, ListView.Beginning) })
+                    }
+                    Component.onDestruction: {
+                        if (!col.listView || !root.timelines[cacheKey]) return
+                        const lv = col.listView
+                        const at = lv.indexAt(10, lv.contentY + 10)
+                        root.scrollAt[cacheKey] = at
+                    }
                     // Widgets draw their own body instead of a timeline.
                     body: col.key.startsWith("widget:") ? widgetBody : null
                     Component {

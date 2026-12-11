@@ -211,6 +211,9 @@ pub struct Core {
     embedder: RwLock<Option<semantic::Embedder>>,
     /// One model download at a time.
     embedder_download: tokio::sync::Mutex<()>,
+    /// Authors waiting for an nspam score (scored in the background, so
+    /// judging a note never waits on the model).
+    nspam_jobs: tokio::sync::mpsc::UnboundedSender<PublicKey>,
 }
 
 impl Core {
@@ -272,6 +275,7 @@ impl Core {
         let (events, _) = broadcast::channel(1024);
         let accounts = Accounts::load(&data_dir)?;
         let prefs = prefs::Prefs::load(&data_dir);
+        let (nspam_jobs, nspam_queue) = tokio::sync::mpsc::unbounded_channel();
         let core = Arc::new(Self {
             client,
             blocked_relays,
@@ -290,7 +294,9 @@ impl Core {
             proposals: RwLock::new(Default::default()),
             embedder: RwLock::new(None),
             embedder_download: tokio::sync::Mutex::new(()),
+            nspam_jobs,
         });
+        tokio::spawn(trust::nspam_worker(Arc::downgrade(&core), nspam_queue));
         core.load_safelist().await;
         core.clone().spawn_notification_pump();
         Ok(core)

@@ -74,7 +74,42 @@ const FONTS: &[&str] = &[
     "IBMPlexSans-Variable.ttf",
 ];
 
+/// Build info for Settings › About: the commit the binary was built from
+/// (with "-modified" if there were uncommitted changes) and the build date.
+/// Packagers without git can set NEVERMORE_BUILD instead.
+fn build_info() {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let commit = std::env::var("NEVERMORE_BUILD").ok().or_else(|| {
+        git(&["rev-parse", "--short=10", "HEAD"]).map(|c| {
+            let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+            if dirty { format!("{c}-modified") } else { c }
+        })
+    });
+    println!("cargo:rustc-env=NEVERMORE_COMMIT={}", commit.unwrap_or_else(|| "unknown".into()));
+    let date = std::process::Command::new("date")
+        .args(["-u", "+%Y-%m-%d"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    println!("cargo:rustc-env=NEVERMORE_BUILD_DATE={date}");
+    // Rebuild the info when the commit changes.
+    if let Some(dir) = git(&["rev-parse", "--git-dir"]) {
+        println!("cargo:rerun-if-changed={dir}/HEAD");
+        println!("cargo:rerun-if-changed={dir}/index");
+    }
+    println!("cargo:rerun-if-env-changed=NEVERMORE_BUILD");
+}
+
 fn main() {
+    build_info();
     let mut module = QmlModule::new("app.nevermore").depend("QtQuick");
     for f in QML {
         module = module.qml_file(*f);

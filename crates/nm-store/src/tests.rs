@@ -258,3 +258,47 @@ async fn several_authors_kinds_and_since_together() {
     let found = query::run(&s.conn.lock().unwrap(), &f).unwrap();
     assert_eq!(found.len(), 2);
 }
+
+/// A file-backed store: reads go to their own connections, saves are
+/// batched by the writer thread, and every save is visible to reads as
+/// soon as it's acknowledged. Tag queries keep working across a reopen.
+#[tokio::test(flavor = "multi_thread")]
+async fn file_store_readers_and_batched_saves() {
+    let dir = std::env::temp_dir().join(format!("nm-store-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("events.db");
+    let key = [9u8; 32];
+    let s = Store::open(&path, &key).unwrap();
+    assert_eq!(s.readers.len(), READERS);
+    let k = Keys::generate();
+    let target = note(&k, 1, "target", T, vec![]);
+    s.save_event(&target).await.unwrap();
+    // Many saves at once: batched, each answered, each readable at once.
+    let mut set = tokio::task::JoinSet::new();
+    for i in 0..300u64 {
+        let (s, k) = (s.clone(), k.clone());
+        let tags = vec![Tag::event(target.id)];
+        set.spawn(async move {
+            let e = note(&k, 7, "+", T + 1 + i, tags);
+            assert!(s.save_event(&e).await.unwrap().is_success());
+            assert!(s.event_by_id(&e.id).await.unwrap().is_some(), "readable once saved");
+        });
+    }
+    while let Some(r) = set.join_next().await {
+        r.unwrap();
+    }
+    let dup = s.save_event(&target).await.unwrap();
+    assert_eq!(dup, SaveEventStatus::Rejected(RejectedReason::Duplicate), "a rejected event in a batch");
+    let reactions = s.query(Filter::new().event(target.id).kind(Kind::Reaction)).await.unwrap();
+    assert_eq!(reactions.len(), 300);
+    let page = s.query(Filter::new().event(target.id).kind(Kind::Reaction).limit(10)).await.unwrap();
+    assert_eq!(page.len(), 10);
+    assert_eq!(page.iter().map(|e| e.created_at.as_secs()).max(), Some(T + 300), "newest first");
+    drop(s);
+    // Reopened (and with the wrong key, refused).
+    assert!(matches!(Store::open(&path, &[1u8; 32]), Err(OpenError::WrongKeyOrCorrupt)));
+    let s = Store::open(&path, &key).unwrap();
+    assert_eq!(s.query(Filter::new().event(target.id).kind(Kind::Reaction)).await.unwrap().len(), 300);
+    let _ = std::fs::remove_dir_all(&dir);
+}

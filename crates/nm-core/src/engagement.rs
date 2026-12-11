@@ -43,6 +43,7 @@ fn target(e: &Event) -> Option<EventId> {
         .and_then(|h| EventId::from_hex(h).ok())
 }
 
+/// Everything that counts as engagement (for fetching it from relays).
 const KINDS: [Kind; 7] = [
     Kind::TextNote,
     Kind::Comment,
@@ -60,77 +61,99 @@ impl Core {
         if ids.is_empty() {
             return out;
         }
-        let Ok(events) = self.store.query(Filter::new().events(ids.iter().copied()).kinds(KINDS)).await else {
-            return out;
-        };
         let me = self.account().await;
         let mutes = self.mutes().await;
-        let mut faces: HashMap<EventId, HashMap<String, u32>> = HashMap::new();
-        // One reaction and one repost per person per note.
-        let mut seen: std::collections::HashSet<(EventId, PublicKey, u8)> = Default::default();
+
+        // Reactions and reposts: counted from the store's engagement table,
+        // without muted or spammy people.
+        let excluded = self.engagement_excluded(&mutes, me).await;
+        let targets: Vec<[u8; 32]> = ids.iter().map(|id| id.to_bytes()).collect();
+        if let Ok(counts) = self.store.reactions(targets, me.map(|m| m.to_bytes()), excluded).await {
+            for (target, r) in counts {
+                let Some(n) = out.get_mut(&EventId::from_byte_array(target)) else { continue };
+                n.reactions = r.reactions;
+                n.reposts = r.reposts;
+                n.reposted = r.reposted;
+                n.mine = r.mine.and_then(|(face, id)| Some((reaction_face(&face)?, EventId::from_byte_array(id))));
+                // "" and "+" are both a like.
+                let mut faces: HashMap<String, u32> = HashMap::new();
+                for (face, count) in r.faces {
+                    if let Some(f) = reaction_face(&face) {
+                        *faces.entry(f).or_default() += count;
+                    }
+                }
+                let mut top: Vec<(String, u32)> = faces.into_iter().collect();
+                top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                top.truncate(3);
+                n.top = top;
+            }
+        }
+
+        // Replies (judged like any reply) and zaps (verified).
+        let filter = Filter::new().events(ids.iter().copied()).kinds([
+            Kind::TextNote,
+            Kind::Comment,
+            Kind::ZapReceipt,
+            Kind::Custom(crate::feeds::KIND_VOICE_REPLY),
+        ]);
+        let Ok(events) = self.store.query(filter).await else { return out };
         for e in events.into_iter() {
             let mine = Some(e.pubkey) == me;
             if !mine && (mutes.people.contains(&e.pubkey) || self.spammy(&e).await) {
                 continue;
             }
-            match e.kind {
-                Kind::Reaction => {
-                    let (Some(id), Some(face)) = (target(&e), reaction_face(&e.content)) else { continue };
-                    let Some(n) = out.get_mut(&id) else { continue };
-                    if !seen.insert((id, e.pubkey, 0)) {
-                        continue;
-                    }
-                    n.reactions += 1;
-                    *faces.entry(id).or_default().entry(face.clone()).or_default() += 1;
-                    if mine {
-                        n.mine = Some((face, e.id));
-                    }
+            if e.kind == Kind::ZapReceipt {
+                let Some(id) = target(&e) else { continue };
+                if !out.contains_key(&id) {
+                    continue;
                 }
-                Kind::Repost | Kind::GenericRepost => {
-                    let Some(id) = target(&e) else { continue };
-                    let Some(n) = out.get_mut(&id) else { continue };
-                    if !seen.insert((id, e.pubkey, 1)) {
-                        continue;
-                    }
-                    n.reposts += 1;
-                    n.reposted |= mine;
+                if let Some((zapper, msats)) = self.zap_counts(&e).await
+                    && !mutes.people.contains(&zapper)
+                    && let Some(n) = out.get_mut(&id)
+                {
+                    n.zap_sats += msats / 1000;
                 }
-                Kind::ZapReceipt => {
-                    let Some(id) = target(&e) else { continue };
-                    if !out.contains_key(&id) {
-                        continue;
-                    }
-                    if let Some((zapper, msats)) = self.zap_counts(&e).await
-                        && !mutes.people.contains(&zapper)
-                        && let Some(n) = out.get_mut(&id)
-                    {
-                        n.zap_sats += msats / 1000;
-                    }
-                }
-                _ => {
-                    // A direct reply (NIP-10 or NIP-22).
-                    if let Some(p) = reply_parent(&e)
-                        && let Some(n) = out.get_mut(&p.id)
-                        && !mutes.threads.contains(&e.id)
-                    {
-                        n.replies += 1;
-                    }
-                }
-            }
-        }
-        for (id, f) in faces {
-            let mut top: Vec<(String, u32)> = f.into_iter().collect();
-            top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            top.truncate(3);
-            if let Some(n) = out.get_mut(&id) {
-                n.top = top;
+            } else if let Some(p) = reply_parent(&e)
+                && let Some(n) = out.get_mut(&p.id)
+                && !mutes.threads.contains(&e.id)
+            {
+                n.replies += 1;
             }
         }
         out
     }
 
-    /// Likely spam, judged cheaply: flooding, or already scored as spam by
-    /// nspam. Replies get the full judgement threads use.
+    /// People whose reactions and reposts aren't counted: muted, flooding,
+    /// or scored as spam by nspam (unless you marked them "not spam").
+    async fn engagement_excluded(
+        &self,
+        mutes: &crate::Mutes,
+        me: Option<PublicKey>,
+    ) -> std::collections::HashSet<[u8; 32]> {
+        let (enabled, threshold) = {
+            let p = self.prefs.read().await;
+            (p.nspam_enabled, p.nspam_threshold)
+        };
+        let t = self.trust.read().await;
+        let mut out: std::collections::HashSet<[u8; 32]> = mutes.people.iter().map(|p| p.to_bytes()).collect();
+        for pk in t.duplicates.flooding() {
+            if !t.safelist.contains(pk) {
+                out.insert(pk.to_bytes());
+            }
+        }
+        if enabled {
+            for (pk, (score, _)) in &t.nspam {
+                if *score >= threshold && !t.safelist.contains(pk) {
+                    out.insert(pk.to_bytes());
+                }
+            }
+        }
+        if let Some(me) = me {
+            out.remove(&me.to_bytes());
+        }
+        out
+    }
+
     async fn spammy(self: &Arc<Self>, e: &Event) -> bool {
         if matches!(e.kind, Kind::TextNote | Kind::Comment) || e.kind.as_u16() == crate::feeds::KIND_VOICE_REPLY {
             return match self.judge(e, Default::default(), None).await {

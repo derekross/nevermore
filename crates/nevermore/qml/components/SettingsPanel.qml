@@ -32,8 +32,10 @@ Popup {
         { key: "relays", label: "Relays" },
         { key: "wallet", label: "Wallet" },
         { key: "safety", label: "Safety & spam" },
-        { key: "compromised", label: "Compromised key" }
+        { key: "compromised", label: "Compromised key" },
+        { key: "about", label: "About" }
     ]
+    readonly property var about: JSON.parse(Actions.buildInfoJson())
     readonly property var safety: Actions.safetyJson.length > 0 ? JSON.parse(Actions.safetyJson) : ({})
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
@@ -552,6 +554,63 @@ Popup {
                     SmallButton { text: "Add another account"; onClicked: { settings.close(); settings.addAccountRequested() } }
                     Quiet { text: "Each account signs through its own signer connection, kept in your system keyring." }
 
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "about"
+                    // ---- About
+                    RowLayout {
+                        spacing: 14
+                        RavenMark { size: 56 }
+                        ColumnLayout {
+                            spacing: 2
+                            Text { textFormat: Text.PlainText; text: settings.about.name; color: Skin.text; font.family: Skin.displayFont
+                                font.pixelSize: Skin.bodySize + 10; font.weight: Skin.titleWeight }
+                            Quiet { text: "A Nostr client that never holds your key." }
+                        }
+                    }
+                    GridLayout {
+                        columns: 2
+                        columnSpacing: 18
+                        rowSpacing: 6
+                        Layout.topMargin: 6
+                        Repeater {
+                            model: [
+                                ["Version", settings.about.version],
+                                ["Build", settings.about.build + (settings.about.date ? "  (" + settings.about.date + ")" : "")],
+                                ["Platform", settings.about.platform],
+                                ["License", settings.about.license],
+                                ["Your data", settings.about.data]
+                            ]
+                            delegate: Item {
+                                required property var modelData
+                                required property int index
+                                Layout.columnSpan: 2
+                                Layout.fillWidth: true
+                                implicitHeight: aboutRow.implicitHeight
+                                RowLayout {
+                                    id: aboutRow
+                                    anchors.left: parent.left; anchors.right: parent.right
+                                    spacing: 18
+                                    Text { Layout.preferredWidth: 90; textFormat: Text.PlainText; text: modelData[0]; color: Skin.textMuted
+                                        font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 }
+                                    TextEdit { Layout.fillWidth: true; textFormat: TextEdit.PlainText; text: modelData[1]; readOnly: true; selectByMouse: true
+                                        wrapMode: TextEdit.WrapAnywhere; color: Skin.text; font.family: index < 2 ? Skin.monoFont : Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 }
+                                }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Layout.topMargin: 6
+                        SmallButton { text: "Source on GitHub"; onClicked: Qt.openUrlExternally(settings.about.repo) }
+                        SmallButton { text: "Report a problem"; onClicked: Qt.openUrlExternally(settings.about.repo + "/issues") }
+                        SmallButton { text: "Copy version info"
+                            onClicked: { settings.Window.window.copyText(settings.about.name + " " + settings.about.version + " (build " + settings.about.build
+                                + ", " + settings.about.date + ") on " + settings.about.platform); Actions.notify("Version info copied") } }
+                    }
+                    Quiet { Layout.topMargin: 10; text: "Built with Rust, Qt and rust-nostr. Icons from Lucide (ISC). Version info contains nothing about your account, so it's safe to paste into a bug report." }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

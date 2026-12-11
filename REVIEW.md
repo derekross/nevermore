@@ -108,6 +108,16 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] The Arch package installs and shows up in the launcher.
 - [ ] macOS and Windows: not built yet. CI needs the code on GitHub.
 
+## Next up (from your review, 2026-12-11)
+
+- [ ] **Performance** (plan in `docs/PERFORMANCE.md`): keep decks alive between switches, store
+  readers that don't wait on writers, counts kept as a table, a parsed-event cache, faster
+  first paint.
+- [ ] Relay rows in Settings show NIP-11 info: an icon, a name and badges; click a row to expand its details.
+  Fetched when the Relays tab opens and cached for a day.
+- [ ] Assistant: NIP-50 `search_nostr`, `draft_column` with a preview card, approve → create,
+  add to the deck, publish.
+
 ## Tested without you
 
 - Workspace tests (165), clippy and fmt; end-to-end tests against a local relay

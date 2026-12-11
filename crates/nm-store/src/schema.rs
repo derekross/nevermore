@@ -97,6 +97,42 @@ const MIGRATIONS: &[&str] = &[
          account  BLOB NOT NULL,
          reason   TEXT NOT NULL
      ) WITHOUT ROWID;",
+    // 6: tag rows carry their event's kind and time, so "events tagging X"
+    // (notifications, replies, reactions, hashtags) is answered from one
+    // index without reading (and decrypting) every event of a kind.
+    "ALTER TABLE tags ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tags ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE tags SET kind = e.kind, created_at = e.created_at FROM events e WHERE e.id = tags.event_id;
+     DROP INDEX tags_lookup;
+     CREATE INDEX tags_find ON tags (name, value, created_at DESC, kind, event_id);",
+    // 7: newest first, with kind and author in the index: a column of many
+    // authors (Following) walks back from now and stops once the page is
+    // full, instead of gathering everything they ever wrote and sorting.
+    "DROP INDEX events_created;
+     CREATE INDEX events_time ON events (created_at DESC, kind, pubkey);",
+    // 8: reactions and reposts as small rows (the note they're on, who,
+    // which emoji), so counting them never parses the events. The target is
+    // the last `e` tag, as NIP-25 says. Rows go when their event does.
+    "CREATE TABLE engagement (
+         event_id  BLOB PRIMARY KEY,
+         target    BLOB NOT NULL,
+         kind      INTEGER NOT NULL,
+         author    BLOB NOT NULL,
+         face      TEXT NOT NULL DEFAULT '',
+         created_at INTEGER NOT NULL
+     ) WITHOUT ROWID;
+     CREATE INDEX engagement_target ON engagement (target, created_at, kind, author, face);
+     CREATE TRIGGER engagement_delete AFTER DELETE ON events BEGIN
+         DELETE FROM engagement WHERE event_id = old.id;
+     END;
+     INSERT OR IGNORE INTO engagement (event_id, target, kind, author, face, created_at)
+         SELECT id, target, kind, pubkey, face, created_at FROM (
+             SELECT e.id, e.kind, e.pubkey, e.created_at,
+                    CASE WHEN e.kind = 7 THEN substr(trim(json_extract(e.json, '$.content')), 1, 64) ELSE '' END AS face,
+                    unhex((SELECT json_extract(j.value, '$[1]') FROM json_each(e.json, '$.tags') j
+                           WHERE json_extract(j.value, '$[0]') = 'e' ORDER BY j.key DESC LIMIT 1)) AS target
+             FROM events e WHERE e.kind IN (6, 7, 16)
+         ) WHERE target IS NOT NULL AND length(target) = 32;",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -108,4 +144,32 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A store from before migration 6: its tag rows get their event's
+    /// kind and time, and tag lookups use the new index.
+    #[test]
+    fn tags_gain_kind_and_time() {
+        let conn = Connection::open_in_memory().unwrap();
+        for (i, sql) in MIGRATIONS.iter().take(5).enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO events (id, pubkey, kind, created_at, json) VALUES (x'01', x'02', 7, 1234, '{}');
+             INSERT INTO tags (event_id, name, value) VALUES (x'01', 'e', 'abc');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let (kind, at): (i64, i64) = conn
+            .query_row("SELECT kind, created_at FROM tags WHERE value = 'abc'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((kind, at), (7, 1234));
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len());
+    }
 }

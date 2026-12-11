@@ -118,6 +118,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "loadCustomEmoji"]
         fn load_custom_emoji(self: Pin<&mut Actions>);
+        /// Version, build and links for Settings › About.
+        #[qinvokable]
+        #[cxx_name = "buildInfoJson"]
+        fn build_info_json(self: &Actions) -> QString;
         /// The time zone this computer is set to (IANA name), for events.
         #[qinvokable]
         #[cxx_name = "localTimeZone"]
@@ -612,6 +616,21 @@ impl qobject::Actions {
                 this.changed();
             });
         });
+    }
+
+    pub fn build_info_json(&self) -> QString {
+        let data = nm_core::Paths::default_for_user().map(|p| p.data.display().to_string()).unwrap_or_default();
+        let json = serde_json::json!({
+            "name": "Nevermore",
+            "version": env!("CARGO_PKG_VERSION"),
+            "build": env!("NEVERMORE_COMMIT"),
+            "date": env!("NEVERMORE_BUILD_DATE"),
+            "platform": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+            "license": env!("CARGO_PKG_LICENSE"),
+            "repo": "https://github.com/derekross/nevermore",
+            "data": data,
+        });
+        QString::from(json.to_string().as_str())
     }
 
     pub fn local_time_zone(&self) -> QString {

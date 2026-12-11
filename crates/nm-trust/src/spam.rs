@@ -60,6 +60,11 @@ impl Duplicates {
         }
     }
 
+    /// Everyone who's flooding (see [`Self::is_flooding`]).
+    pub fn flooding(&self) -> impl Iterator<Item = &PublicKey> {
+        self.count.iter().filter(|(_, n)| **n >= DUPLICATE_LIMIT).map(|(pk, _)| pk)
+    }
+
     /// Posted at least [`DUPLICATE_LIMIT`] duplicates this session.
     pub fn is_flooding(&self, pk: &PublicKey) -> bool {
         self.count.get(pk).copied().unwrap_or(0) >= DUPLICATE_LIMIT

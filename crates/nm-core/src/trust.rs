@@ -28,6 +28,9 @@ pub(crate) struct TrustState {
     pub mutes: crate::lists::Mutes,
     /// nspam raw scores by author, with how many notes they were scored on.
     pub nspam: std::collections::HashMap<PublicKey, (f32, usize)>,
+    /// Authors queued for (re)scoring, and when each was last scored.
+    pub nspam_pending: HashSet<PublicKey>,
+    pub nspam_checked: std::collections::HashMap<PublicKey, std::time::Instant>,
     /// Keys your network says were compromised, with since when (if known).
     pub compromised: std::collections::HashMap<PublicKey, Option<Timestamp>>,
     /// Authors collapsed this session: (why, how many of their posts).
@@ -234,42 +237,24 @@ impl Core {
             }
             t.nspam.get(&event.pubkey).copied()
         };
-        let notes: Vec<Event> = self
-            .store
-            .query(Filter::new().author(event.pubkey).kinds([Kind::TextNote, Kind::Comment]).limit(10))
-            .await
-            .map(|s| s.into_iter().collect())
-            .unwrap_or_default();
-        if notes.is_empty() {
-            return false;
-        }
+        // Scored from five or more notes: settled, no need to look again.
         if let Some((score, n)) = cached
-            && !(n < 5 && notes.len() >= 5)
+            && n >= 5
         {
             return score >= threshold;
         }
-        let inputs: Vec<nm_trust::nspam::NoteInput> = notes
-            .iter()
-            .map(|e| nm_trust::nspam::NoteInput {
-                content: e.content.clone(),
-                tags: e.tags.iter().map(|t| t.as_slice().to_vec()).collect(),
-                created_at: e.created_at.as_secs() as i64,
-            })
-            .collect();
-        let count = inputs.len();
-        let score = tokio::task::spawn_blocking(move || {
-            nm_trust::nspam::Classifier::bundled().and_then(|c| c.raw_score(&inputs))
-        })
-        .await
-        .ok()
-        .flatten();
-        let Some(score) = score else { return false };
-        let mut t = self.trust.write().await;
-        if t.nspam.len() > 5000 {
-            t.nspam.clear();
+        // Not scored yet, or scored on too few notes: score in the
+        // background. Until then the note isn't flagged; once the score is
+        // in, columns re-judge (TrustUpdated).
+        let fresh = {
+            let mut t = self.trust.write().await;
+            let recent = t.nspam_checked.get(&event.pubkey).is_some_and(|at| at.elapsed().as_secs() < 600);
+            !recent && t.nspam_pending.insert(event.pubkey)
+        };
+        if fresh {
+            let _ = self.nspam_jobs.send(event.pubkey);
         }
-        t.nspam.insert(event.pubkey, (score, count));
-        score >= threshold
+        cached.is_some_and(|(score, _)| score >= threshold)
     }
 
     /// Mark an author as "not spam" (kept, and synced with your settings).
@@ -471,5 +456,71 @@ impl Core {
         let filter = Filter::new().author(me).kind(Kind::from(KIND_ATTESTATION)).event(claim.id);
         let found = self.store.query(filter).await.ok()?;
         found.iter().filter_map(attest::Attestation::parse).max_by_key(|a| a.created_at).map(|a| a.state)
+    }
+}
+
+/// Scores authors for nspam from their last 1–10 notes on this computer,
+/// a batch at a time, then tells columns to re-judge (once per batch).
+pub(crate) async fn nspam_worker(
+    core: std::sync::Weak<Core>,
+    mut queue: tokio::sync::mpsc::UnboundedReceiver<PublicKey>,
+) {
+    while let Some(first) = queue.recv().await {
+        let mut batch = vec![first];
+        while let Ok(pk) = queue.try_recv() {
+            batch.push(pk);
+            if batch.len() >= 64 {
+                break;
+            }
+        }
+        let Some(core) = core.upgrade() else { return };
+        let mut changed = false;
+        for pk in batch {
+            let notes: Vec<Event> = core
+                .store
+                .query(Filter::new().author(pk).kinds([Kind::TextNote, Kind::Comment]).limit(10))
+                .await
+                .map(|s| s.into_iter().collect())
+                .unwrap_or_default();
+            let cached = core.trust.read().await.nspam.get(&pk).copied();
+            // Nothing to score, or already scored on as many notes as there are.
+            if notes.is_empty() || cached.is_some_and(|(_, n)| n >= notes.len()) {
+                let mut t = core.trust.write().await;
+                t.nspam_pending.remove(&pk);
+                t.nspam_checked.insert(pk, std::time::Instant::now());
+                continue;
+            }
+            let inputs: Vec<nm_trust::nspam::NoteInput> = notes
+                .iter()
+                .map(|e| nm_trust::nspam::NoteInput {
+                    content: e.content.clone(),
+                    tags: e.tags.iter().map(|t| t.as_slice().to_vec()).collect(),
+                    created_at: e.created_at.as_secs() as i64,
+                })
+                .collect();
+            let count = inputs.len();
+            let score = tokio::task::spawn_blocking(move || {
+                nm_trust::nspam::Classifier::bundled().and_then(|c| c.raw_score(&inputs))
+            })
+            .await
+            .ok()
+            .flatten();
+            let mut t = core.trust.write().await;
+            t.nspam_pending.remove(&pk);
+            if t.nspam_checked.len() > 20_000 {
+                t.nspam_checked.clear();
+            }
+            t.nspam_checked.insert(pk, std::time::Instant::now());
+            if let Some(score) = score {
+                if t.nspam.len() > 5000 {
+                    t.nspam.clear();
+                }
+                let before = t.nspam.insert(pk, (score, count));
+                changed |= before.is_none_or(|(s, _)| s != score);
+            }
+        }
+        if changed {
+            let _ = core.events.send(CoreEvent::TrustUpdated);
+        }
     }
 }

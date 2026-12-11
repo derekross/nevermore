@@ -16,7 +16,8 @@ mod schema;
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 
 use nostr::prelude::Coordinate;
 use nostr::prelude::{Event, EventId, Filter, Kind, Timestamp};
@@ -39,10 +40,25 @@ pub enum OpenError {
     Sqlite(#[from] rusqlite::Error),
 }
 
+/// How many read connections a file-backed store keeps.
+const READERS: usize = 4;
+/// Most events saved in one transaction.
+const BATCH: usize = 500;
+
+type SaveReply = tokio::sync::oneshot::Sender<Result<SaveEventStatus, DatabaseError>>;
+
 /// The encrypted event store. Cheap to clone.
+///
+/// One connection writes; a few others only read, so feeds, counts and
+/// profiles never wait behind relays saving events (WAL lets readers see
+/// every committed write). Events from relays are queued to a writer thread
+/// that saves whatever has piled up in one transaction.
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
+    readers: Arc<Vec<Mutex<Connection>>>,
+    next_reader: Arc<AtomicUsize>,
+    saves: mpsc::Sender<(Event, SaveReply)>,
 }
 
 impl std::fmt::Debug for Store {
@@ -55,7 +71,19 @@ impl Store {
     /// Open (or create) the database at `path`, encrypted with `key`.
     pub fn open(path: &Path, key: &[u8; 32]) -> Result<Self, OpenError> {
         let conn = Connection::open(path)?;
-        Self::init(conn, key)
+        let mut store = Self::init(conn, key)?;
+        let mut readers = Vec::with_capacity(READERS);
+        for _ in 0..READERS {
+            let c = Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            unlock(&c, key)?;
+            c.execute_batch("PRAGMA query_only = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -24000;")?;
+            readers.push(Mutex::new(c));
+        }
+        store.readers = Arc::new(readers);
+        Ok(store)
     }
 
     /// An encrypted in-memory store, for tests.
@@ -64,21 +92,49 @@ impl Store {
     }
 
     fn init(conn: Connection, key: &[u8; 32]) -> Result<Self, OpenError> {
-        // Raw 256-bit key: SQLCipher skips its passphrase KDF for x'..' keys.
-        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
-        // The first real read fails if the key is wrong.
-        if conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err() {
-            return Err(OpenError::WrongKeyOrCorrupt);
-        }
+        unlock(&conn, key)?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;",
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -64000;",
         )?;
         schema::migrate(&conn)?;
-        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+        let conn = Arc::new(Mutex::new(conn));
+        let (saves, queue) = mpsc::channel::<(Event, SaveReply)>();
+        let writer = conn.clone();
+        std::thread::Builder::new()
+            .name("nm-store-writer".into())
+            .spawn(move || write_batches(&writer, &queue))
+            .map_err(|_| OpenError::WrongKeyOrCorrupt)?;
+        Ok(Self { conn, readers: Arc::new(Vec::new()), next_reader: Arc::new(AtomicUsize::new(0)), saves })
+    }
+
+    /// Run a read on a reader connection (the writer's, for in-memory stores).
+    async fn reading<T, F>(&self, f: F) -> Result<T, DatabaseError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, DatabaseError> + Send + 'static,
+    {
+        if self.readers.is_empty() {
+            return self.blocking(move |c| f(c)).await;
+        }
+        let (readers, next) = (self.readers.clone(), self.next_reader.clone());
+        tokio::task::spawn_blocking(move || {
+            // An idle reader if there is one, else wait for the next in turn.
+            let n = readers.len();
+            let start = next.fetch_add(1, Ordering::Relaxed);
+            for i in 0..n {
+                if let Ok(guard) = readers[(start + i) % n].try_lock() {
+                    return f(&guard);
+                }
+            }
+            let guard = readers[start % n].lock().map_err(|_| DatabaseError::storage("store lock poisoned"))?;
+            f(&guard)
+        })
+        .await
+        .map_err(DatabaseError::storage)?
     }
 
     async fn blocking<T, F>(&self, f: F) -> Result<T, DatabaseError>
@@ -157,7 +213,7 @@ impl Store {
     /// A private value (e.g. an account's decks), if set.
     pub async fn get_value(&self, scope: &str, key: &str) -> Result<Option<String>, DatabaseError> {
         let (scope, key) = (scope.to_string(), key.to_string());
-        self.blocking(move |c| {
+        self.reading(move |c| {
             use rusqlite::OptionalExtension;
             c.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", params![scope, key], |r| r.get(0))
                 .optional()
@@ -184,7 +240,7 @@ impl Store {
     /// Every value in a scope, as (key, value), by key.
     pub async fn values(&self, scope: &str) -> Result<Vec<(String, String)>, DatabaseError> {
         let scope = scope.to_string();
-        self.blocking(move |c| {
+        self.reading(move |c| {
             let mut st = c.prepare("SELECT key, value FROM kv WHERE scope = ?1 ORDER BY key").map_err(storage)?;
             let rows = st.query_map(params![scope], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(storage)
@@ -360,7 +416,9 @@ fn stored_wins(stored_created: Timestamp, stored_id: &EventId, incoming: &Event)
     }
 }
 
-fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, DatabaseError> {
+/// Save one event as a savepoint of `outer`: a rejected or failed event
+/// leaves the rest of the batch alone.
+fn save_in(outer: &mut rusqlite::Transaction<'_>, event: &Event) -> Result<SaveEventStatus, DatabaseError> {
     use RejectedReason::*;
     let reject = |r| Ok(SaveEventStatus::Rejected(r));
 
@@ -371,7 +429,7 @@ fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, Databas
         return reject(Expired);
     }
 
-    let tx = conn.transaction().map_err(storage)?;
+    let tx = outer.savepoint().map_err(storage)?;
     let id = event.id.as_bytes().to_vec();
     let author = event.pubkey.to_bytes().to_vec();
     let kind = event.kind.as_u16() as i64;
@@ -489,12 +547,21 @@ fn save(conn: &mut Connection, event: &Event) -> Result<SaveEventStatus, Databas
     if let Some(text) = search_text(event) {
         tx.execute("INSERT INTO events_fts (id, text) VALUES (?1, ?2)", params![id, text]).map_err(storage)?;
     }
+    if let Some((target, face)) = engagement_target(event) {
+        tx.execute(
+            "INSERT OR IGNORE INTO engagement (event_id, target, kind, author, face, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, target.to_vec(), kind, author, face, created],
+        )
+        .map_err(storage)?;
+    }
     {
-        let mut stmt =
-            tx.prepare_cached("INSERT INTO tags (event_id, name, value) VALUES (?1, ?2, ?3)").map_err(storage)?;
+        let mut stmt = tx
+            .prepare_cached("INSERT INTO tags (event_id, name, value, kind, created_at) VALUES (?1, ?2, ?3, ?4, ?5)")
+            .map_err(storage)?;
         for tag in event.tags.iter() {
             if let (Some(letter), Some(value)) = (tag.single_letter_tag(), tag.content()) {
-                stmt.execute(params![id, letter.to_string(), value]).map_err(storage)?;
+                stmt.execute(params![id, letter.to_string(), value, kind, created]).map_err(storage)?;
             }
         }
     }
@@ -542,6 +609,165 @@ pub fn fts_query(input: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
+/// For reactions and reposts: the note they're on (the last `e` tag) and,
+/// for reactions, the emoji as written (trimmed, at most 64 characters).
+fn engagement_target(event: &Event) -> Option<([u8; 32], String)> {
+    if !matches!(event.kind.as_u16(), 6 | 7 | 16) {
+        return None;
+    }
+    let hex = event
+        .tags
+        .iter()
+        .rev()
+        .find(|t| t.as_slice().first().map(String::as_str) == Some("e"))
+        .and_then(|t| t.as_slice().get(1))?;
+    let target = EventId::from_hex(hex).ok()?;
+    let face =
+        if event.kind == Kind::Reaction { event.content.trim().chars().take(64).collect() } else { String::new() };
+    Some((target.to_bytes(), face))
+}
+
+/// Reactions and reposts on one note, from the engagement table.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reactions {
+    /// People who reacted (each once; dislikes, "-", aren't counted).
+    pub reactions: u32,
+    /// (emoji as written, how many people), most first.
+    pub faces: Vec<(String, u32)>,
+    /// People who reposted.
+    pub reposts: u32,
+    /// Your own reaction: (emoji, its event id).
+    pub mine: Option<(String, [u8; 32])>,
+    pub reposted: bool,
+}
+
+impl Store {
+    /// Reaction and repost counts for `targets`, leaving out `excluded`
+    /// authors (muted, spammy; never `me`). `me` gets their own reaction.
+    pub async fn reactions(
+        &self,
+        targets: Vec<[u8; 32]>,
+        me: Option<[u8; 32]>,
+        excluded: std::collections::HashSet<[u8; 32]>,
+    ) -> Result<std::collections::HashMap<[u8; 32], Reactions>, DatabaseError> {
+        use rusqlite::types::Value;
+        use std::collections::{HashMap, HashSet};
+        if targets.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.reading(move |c| {
+            let marks = vec!["?"; targets.len()].join(",");
+            let blobs = || targets.iter().map(|t| Value::Blob(t.to_vec())).collect::<Vec<_>>();
+            let sql = format!(
+                "SELECT target, kind, author, face, event_id FROM engagement
+                 WHERE target IN ({marks}) ORDER BY created_at ASC"
+            );
+            let mut st = c.prepare(&sql).map_err(storage)?;
+            let rows = st
+                .query_map(rusqlite::params_from_iter(blobs()), |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Vec<u8>>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Vec<u8>>(4)?,
+                    ))
+                })
+                .map_err(storage)?;
+            let mut out: HashMap<[u8; 32], Reactions> = HashMap::new();
+            let mut seen: HashSet<([u8; 32], [u8; 32], bool)> = HashSet::new();
+            let mut faces: HashMap<[u8; 32], HashMap<String, u32>> = HashMap::new();
+            for row in rows {
+                let (target, kind, author, face, id) = row.map_err(storage)?;
+                let (Ok(target), Ok(author), Ok(id)) =
+                    (<[u8; 32]>::try_from(target), <[u8; 32]>::try_from(author), <[u8; 32]>::try_from(id))
+                else {
+                    continue;
+                };
+                let mine = Some(author) == me;
+                if !mine && excluded.contains(&author) {
+                    continue;
+                }
+                let n = out.entry(target).or_default();
+                if kind == 7 {
+                    if face == "-" {
+                        continue;
+                    }
+                    // Oldest first, so your newest reaction is the one kept.
+                    if mine {
+                        n.mine = Some((face.clone(), id));
+                    }
+                    if !seen.insert((target, author, true)) {
+                        continue;
+                    }
+                    n.reactions += 1;
+                    *faces.entry(target).or_default().entry(face).or_default() += 1;
+                } else if seen.insert((target, author, false)) {
+                    n.reposts += 1;
+                    n.reposted |= mine;
+                }
+            }
+            for (target, f) in faces {
+                let mut list: Vec<(String, u32)> = f.into_iter().collect();
+                list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                if let Some(n) = out.get_mut(&target) {
+                    n.faces = list;
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+}
+
+/// Unlock a connection with the raw 256-bit key (SQLCipher skips its
+/// passphrase KDF for x'..' keys) and check it's the right one.
+fn unlock(conn: &Connection, key: &[u8; 32]) -> Result<(), OpenError> {
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
+    // The first real read fails if the key is wrong.
+    if conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err() {
+        return Err(OpenError::WrongKeyOrCorrupt);
+    }
+    Ok(())
+}
+
+/// The writer thread: wait for an event, take whatever else is already
+/// queued (no waiting, so a lone event isn't delayed), save them in one
+/// transaction, answer each. Ends when every `Store` is gone.
+fn write_batches(conn: &Mutex<Connection>, queue: &mpsc::Receiver<(Event, SaveReply)>) {
+    while let Ok(first) = queue.recv() {
+        let mut batch = vec![first];
+        while batch.len() < BATCH {
+            match queue.try_recv() {
+                Ok(next) => batch.push(next),
+                Err(_) => break,
+            }
+        }
+        let Ok(mut guard) = conn.lock() else { return };
+        let results: Vec<Result<SaveEventStatus, DatabaseError>> = match guard.transaction() {
+            Ok(mut tx) => {
+                let r: Vec<_> = batch.iter().map(|(e, _)| save_in(&mut tx, e)).collect();
+                match tx.commit() {
+                    Ok(()) => r,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        batch.iter().map(|_| Err(DatabaseError::storage(msg.clone()))).collect()
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                batch.iter().map(|_| Err(DatabaseError::storage(msg.clone()))).collect()
+            }
+        };
+        drop(guard);
+        for ((_, reply), result) in batch.into_iter().zip(results) {
+            let _ = reply.send(result);
+        }
+    }
+}
+
 fn decode(json: String) -> Result<Event, DatabaseError> {
     Event::from_json(json).map_err(DatabaseError::storage)
 }
@@ -557,13 +783,17 @@ impl NostrDatabase for Store {
 
     fn save_event<'a>(&'a self, event: &'a Event) -> BoxedFuture<'a, Result<SaveEventStatus, DatabaseError>> {
         let event = event.clone();
-        Box::pin(async move { self.blocking(move |c| save(c, &event)).await })
+        Box::pin(async move {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            self.saves.send((event, tx)).map_err(|_| DatabaseError::storage("the store's writer stopped"))?;
+            rx.await.map_err(|_| DatabaseError::storage("the store's writer stopped"))?
+        })
     }
 
     fn check_id<'a>(&'a self, event_id: &'a EventId) -> BoxedFuture<'a, Result<DatabaseEventStatus, DatabaseError>> {
         let id = event_id.as_bytes().to_vec();
         Box::pin(async move {
-            self.blocking(move |c| {
+            self.reading(move |c| {
                 let saved =
                     c.query_row("SELECT 1 FROM events WHERE id = ?1", [&id], |_| Ok(())).optional().map_err(storage)?;
                 if saved.is_some() {
@@ -582,7 +812,7 @@ impl NostrDatabase for Store {
     fn event_by_id<'a>(&'a self, event_id: &'a EventId) -> BoxedFuture<'a, Result<Option<Event>, DatabaseError>> {
         let id = event_id.as_bytes().to_vec();
         Box::pin(async move {
-            self.blocking(move |c| {
+            self.reading(move |c| {
                 let json: Option<String> = c
                     .query_row("SELECT json FROM events WHERE id = ?1", [&id], |r| r.get(0))
                     .optional()
@@ -599,7 +829,7 @@ impl NostrDatabase for Store {
 
     fn query(&self, filter: Filter) -> BoxedFuture<'_, Result<BTreeSet<Event>, DatabaseError>> {
         Box::pin(async move {
-            let found: Vec<Event> = self.blocking(move |c| query::run(c, &filter)).await?;
+            let found: Vec<Event> = self.reading(move |c| query::run(c, &filter)).await?;
             Ok(found.into_iter().collect())
         })
     }
