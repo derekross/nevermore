@@ -31,6 +31,8 @@ pub mod qobject {
         #[qproperty(QString, relay_pending, cxx_name = "relayPending", READ, NOTIFY = changed)]
         /// The last relay-list change that failed: "<list>|<why>", or "".
         #[qproperty(QString, relay_error, cxx_name = "relayError", READ, NOTIFY = changed)]
+        /// NIP-11 information by relay URL (Settings › Relays).
+        #[qproperty(QString, relay_details_json, cxx_name = "relayDetailsJson", READ, NOTIFY = settings_changed)]
         /// Says a relay-list change worked (shown briefly).
         #[qproperty(QString, relay_done, cxx_name = "relayDone", READ, NOTIFY = changed)]
         type Session = super::SessionRust;
@@ -50,6 +52,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "switchAccount"]
         fn switch_account(self: Pin<&mut Session>, pubkey_hex: &QString);
+
+        /// Fetch (or read from the day-old cache) what your relays say about
+        /// themselves (NIP-11). `refresh` skips the cache.
+        #[qinvokable]
+        #[cxx_name = "loadRelayDetails"]
+        fn load_relay_details(self: Pin<&mut Session>, refresh: bool);
 
         #[qinvokable]
         #[cxx_name = "addRelay"]
@@ -108,6 +116,7 @@ pub struct SessionRust {
     relays_json: QString,
     relay_config_json: QString,
     relay_pending: QString,
+    relay_details_json: QString,
     relay_error: QString,
     relay_done: QString,
 }
@@ -127,6 +136,7 @@ impl Default for SessionRust {
             relays_json: QString::from("[]"),
             relay_config_json: QString::from("{}"),
             relay_pending: QString::default(),
+            relay_details_json: QString::from("{}"),
             relay_error: QString::default(),
             relay_done: QString::default(),
         }
@@ -221,6 +231,26 @@ impl qobject::Session {
                     r.relays_json = QString::from(relays.as_str());
                     r.relay_config_json = QString::from(config.as_str());
                 }
+                this.settings_changed();
+            });
+        });
+    }
+
+    pub fn load_relay_details(self: Pin<&mut Self>, refresh: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            // Your lists (not blocked relays: those are never contacted) and
+            // the relays you connect to on purpose.
+            let c = core.relay_config().await;
+            let mut urls: Vec<String> =
+                [c.outbox, c.inbox, c.dm, c.search, c.broadcast, c.indexer].into_iter().flatten().collect();
+            urls.extend(core.relay_list().await.into_iter().filter(|r| r.role != "outbox").map(|r| r.url));
+            urls.retain(|u| !c.blocked.contains(u));
+            let details = core.relay_info(&urls, refresh).await;
+            let json = serde_json::to_string(&details).unwrap_or_else(|_| "{}".into());
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().relay_details_json = QString::from(json.as_str());
                 this.settings_changed();
             });
         });

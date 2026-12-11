@@ -23,7 +23,7 @@ Popup {
     property string tab: "appearance"
     /// Open the compromised-key steps for an old key.
     function startMigration(key) { tab = "compromised"; oldKeyField.text = key; migration.load(key) }
-    onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety() }
+    onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false) }
     readonly property var tabs: [
         { key: "appearance", label: "Appearance" },
         { key: "account", label: "Account & sync" },
@@ -40,7 +40,7 @@ Popup {
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
-    onOpened: { if (tab === "safety") Actions.refreshSafety(); Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
+    onOpened: { if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
     // Relay status changes while the screen is open.
     Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: { Session.refreshSettings(); Actions.refreshBlossom() } }
 
@@ -77,6 +77,132 @@ Popup {
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         background: Rectangle { implicitHeight: 34; implicitWidth: 84; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
             border.width: b.visualFocus ? 2 : 1; border.color: b.visualFocus ? Skin.link : (b.danger ? Skin.danger : Skin.line) }
+    }
+
+    // The app window (a Popup has no Window attached property of its own).
+    readonly property var win: scroller.Window.window
+    // NIP-11: what each relay says about itself, by URL.
+    readonly property var relayDetails: JSON.parse(Session.relayDetailsJson || "{}")
+    function detailsFor(url) {
+        const u = (url || "").trim()
+        return relayDetails[u] || relayDetails[u.replace(/\/+$/, "")] || relayDetails[u + "/"] || null
+    }
+    function hostOf(url) { const m = /^[a-z]+:\/\/([^/:]+)/i.exec(url || ""); return m ? m[1].toLowerCase() : "" }
+    // A relay row: icon, name, badges; click to see the rest.
+    component RelayRow: ColumnLayout {
+        id: rr
+        property string url: ""
+        property string statusColor: ""       // a dot for connected relays
+        property string note: ""              // e.g. "outbox · connected"
+        property bool pending: false
+        property string pendingText: ""
+        property bool removable: false
+        property string removeLabel: ""
+        signal remove()
+        readonly property var d: settings.detailsFor(url)
+        // Test mode: --relayopen=1 starts rows expanded (screenshots).
+        property bool open: settings.win && settings.win.arg ? settings.win.arg("relayopen").length > 0 : false
+        Layout.fillWidth: true
+        spacing: 4
+        readonly property var badges: {
+            if (!d) return []
+            if (d.error && d.error.length > 0) return [{ t: "No info", tip: "No relay information: " + d.error, warn: true }]
+            const b = []
+            if (d.payment_required) b.push({ t: "Paid", tip: "Only paying members can use it", warn: true })
+            if (d.auth_required) b.push({ t: "Auth", tip: "Asks you to sign in (NIP-42) before use", warn: true })
+            if (d.restricted_writes) b.push({ t: "Restricted", tip: "Only some people can post here", warn: true })
+            if (d.supported_nips.indexOf(50) >= 0) b.push({ t: "Search", tip: "Supports search (NIP-50)" })
+            if (d.supported_nips.indexOf(77) >= 0) b.push({ t: "Sync", tip: "Supports fast sync (NIP-77)" })
+            if (d.min_pow > 0) b.push({ t: "PoW " + d.min_pow, tip: "Needs " + d.min_pow + " bits of proof of work" })
+            return b
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Rectangle {
+                visible: rr.statusColor.length > 0
+                width: 9; height: 9; radius: 4.5; color: rr.statusColor || "transparent"
+            }
+            Rectangle {
+                width: 26; height: 26; radius: Skin.pill > 0 ? 13 : 3; color: Skin.inset; clip: true
+                Text { anchors.centerIn: parent; textFormat: Text.PlainText; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
+                    text: ((rr.d && rr.d.name) || settings.hostOf(rr.url)).charAt(0).toUpperCase() }
+                // The icon is the operator's choice of host: loaded when it's
+                // on the relay's own host, or if you load strangers' pictures.
+                Image {
+                    anchors.fill: parent; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 52
+                    source: rr.d && rr.d.icon && (MediaPrefs.strangerMedia || settings.hostOf(rr.d.icon) === settings.hostOf(rr.url)) ? rr.d.icon : ""
+                }
+            }
+            MouseArea {
+                Layout.fillWidth: true
+                implicitHeight: nameCol.implicitHeight
+                cursorShape: rr.d ? Qt.PointingHandCursor : Qt.ArrowCursor
+                enabled: rr.d !== null
+                onClicked: rr.open = !rr.open
+                Accessible.role: Accessible.Button
+                Accessible.name: (rr.open ? "Hide" : "Show") + " details for " + rr.url
+                ColumnLayout {
+                    id: nameCol
+                    anchors.left: parent.left; anchors.right: parent.right
+                    spacing: 2
+                    RowLayout {
+                        spacing: 6
+                        Layout.fillWidth: true
+                        Text { textFormat: Text.PlainText; visible: text.length > 0; text: rr.d && rr.d.name ? rr.d.name : ""; elide: Text.ElideRight
+                            Layout.maximumWidth: 220; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                        Repeater {
+                            model: rr.badges
+                            Rectangle {
+                                required property var modelData
+                                implicitWidth: bt.implicitWidth + 12; implicitHeight: 18; radius: Skin.pill > 0 ? 9 : 2
+                                color: "transparent"; border.width: 1; border.color: modelData.warn ? Skin.warn : Skin.line
+                                Text { id: bt; anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.modelData.t
+                                    color: parent.modelData.warn ? Skin.warn : Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 11 }
+                                HoverHandler { id: bh }
+                                ToolTip.visible: bh.hovered; ToolTip.delay: 300; ToolTip.text: modelData.tip
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                    Text { Layout.fillWidth: true; text: rr.url; elide: Text.ElideRight; textFormat: Text.PlainText
+                        color: rr.d && rr.d.name ? Skin.textMuted : Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                }
+            }
+            Text { visible: rr.note.length > 0; textFormat: Text.PlainText; text: rr.note; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+            Quiet { visible: rr.pending; Layout.fillWidth: false; text: rr.pendingText }
+            SmallButton { visible: rr.removable && !rr.pending; enabled: Session.relayPending.length === 0; text: "Remove"
+                onClicked: rr.remove(); Accessible.name: rr.removeLabel }
+        }
+        // Details (plain text: it's the relay operator's).
+        ColumnLayout {
+            visible: rr.open && rr.d !== null
+            Layout.fillWidth: true
+            Layout.leftMargin: 36
+            Layout.bottomMargin: 6
+            spacing: 4
+            Quiet { visible: text.length > 0; text: rr.d ? rr.d.description : ""; color: Skin.text }
+            Quiet { visible: rr.d && rr.d.error.length > 0; text: rr.d ? "Couldn't read its information: " + rr.d.error + "." : "" }
+            Quiet { visible: text.length > 0
+                text: rr.d && rr.d.software ? "Software: " + rr.d.software.replace(/^git\+/, "").replace(/\.git$/, "") + (rr.d.version ? " " + rr.d.version : "") : "" }
+            Quiet { visible: rr.d && rr.d.supported_nips.length > 0; text: rr.d ? "Supports NIPs " + rr.d.supported_nips.join(", ") : "" }
+            Quiet {
+                readonly property var lim: rr.d ? [
+                    rr.d.max_message_length ? "messages up to " + Math.round(rr.d.max_message_length / 1024) + " KB" : "",
+                    rr.d.max_subscriptions ? rr.d.max_subscriptions + " subscriptions at once" : ""].filter(x => x.length > 0) : []
+                visible: lim.length > 0; text: "Limits: " + lim.join(", ")
+            }
+            Quiet { visible: text.length > 0; text: rr.d && rr.d.contact ? "Contact: " + rr.d.contact : "" }
+            RowLayout {
+                spacing: 8
+                SmallButton { visible: rr.d && rr.d.pubkey.length > 0; text: "Operator's profile"
+                    onClicked: { settings.close(); settings.win.openLink("profile:" + rr.d.pubkey) } }
+                SmallButton { visible: rr.d && rr.d.payments_url.length > 0; text: "Membership"; onClicked: Qt.openUrlExternally(rr.d.payments_url) }
+                SmallButton { visible: rr.d && rr.d.posting_policy.length > 0; text: "Posting policy"; onClicked: Qt.openUrlExternally(rr.d.posting_policy) }
+            }
+            Quiet { visible: rr.d && rr.d.fetched_at > 0
+                text: rr.d ? "Checked " + new Date(rr.d.fetched_at * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "" }
+        }
     }
 
     contentItem: ColumnLayout {
@@ -607,7 +733,7 @@ Popup {
                         SmallButton { text: "Source on GitHub"; onClicked: Qt.openUrlExternally(settings.about.repo) }
                         SmallButton { text: "Report a problem"; onClicked: Qt.openUrlExternally(settings.about.repo + "/issues") }
                         SmallButton { text: "Copy version info"
-                            onClicked: { settings.Window.window.copyText(settings.about.name + " " + settings.about.version + " (build " + settings.about.build
+                            onClicked: { settings.win.copyText(settings.about.name + " " + settings.about.version + " (build " + settings.about.build
                                 + ", " + settings.about.date + ") on " + settings.about.platform); Actions.notify("Version info copied") } }
                     }
                     Quiet { Layout.topMargin: 10; text: "Built with Rust, Qt and rust-nostr. Icons from Lucide (ISC). Version info contains nothing about your account, so it's safe to paste into a bug report." }
@@ -854,16 +980,14 @@ Popup {
                             Quiet { visible: relaySection.urls.length === 0; text: "None yet." }
                             Repeater {
                                 model: relaySection.urls
-                                RowLayout {
+                                RelayRow {
                                     required property string modelData
-                                    Layout.fillWidth: true
-                                    readonly property bool pending: Session.relayPending === relaySection.modelData.list + "|" + modelData
-                                    Text { Layout.fillWidth: true; text: modelData; elide: Text.ElideRight; textFormat: Text.PlainText
-                                        color: parent.pending ? Skin.textMuted : Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
-                                    Quiet { visible: parent.pending; text: relaySection.signs ? "Waiting for your signer…" : "Saving…" }
-                                    SmallButton { text: "Remove"; visible: !parent.pending; enabled: Session.relayPending.length === 0
-                                        onClicked: Session.editRelayList(relaySection.modelData.list, modelData, false)
-                                        Accessible.name: "Remove " + modelData + " from " + relaySection.modelData.title }
+                                    url: modelData
+                                    pending: Session.relayPending === relaySection.modelData.list + "|" + modelData
+                                    pendingText: relaySection.signs ? "Waiting for your signer…" : "Saving…"
+                                    removable: true
+                                    removeLabel: "Remove " + modelData + " from " + relaySection.modelData.title
+                                    onRemove: Session.editRelayList(relaySection.modelData.list, modelData, false)
                                 }
                             }
                             RowLayout {
@@ -895,24 +1019,20 @@ Popup {
                         textFormat: Text.PlainText; text: "Connected relays"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1
                         font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "Everything Nevermore is connected to right now, including relays it reached to read people you follow (outbox)." }
+                    RowLayout {
+                        Quiet { text: "Click a relay to see what it says about itself (NIP-11). Checked once a day." }
+                        SmallButton { text: "Check again"; onClicked: Session.loadRelayDetails(true) }
+                    }
                     Repeater {
                         model: settings.relays
-                        RowLayout {
+                        RelayRow {
                             required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 10
-                            Rectangle {
-                                width: 9; height: 9; radius: 4.5
-                                color: modelData.status === "connected" ? Skin.live
-                                     : modelData.status === "connecting" ? Skin.warn : Skin.danger
-                                Accessible.name: modelData.status
-                            }
-                            Text { Layout.fillWidth: true; text: modelData.url; elide: Text.ElideRight; textFormat: Text.PlainText
-                                color: modelData.role === "yours" ? Skin.text : Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
-                            Text {
-                                textFormat: Text.PlainText; text: modelData.role === "yours" ? modelData.status : modelData.role + " · " + modelData.status
-                                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                            SmallButton { visible: modelData.role === "yours"; text: "Remove"; onClicked: Session.removeRelay(modelData.url) }
+                            url: modelData.url
+                            statusColor: modelData.status === "connected" ? Skin.live : modelData.status === "connecting" ? Skin.warn : Skin.danger
+                            note: modelData.role === "yours" ? modelData.status : modelData.role + " · " + modelData.status
+                            removable: modelData.role === "yours"
+                            removeLabel: "Disconnect from " + modelData.url
+                            onRemove: Session.removeRelay(modelData.url)
                         }
                     }
                 }

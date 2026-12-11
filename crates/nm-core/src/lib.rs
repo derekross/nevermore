@@ -34,6 +34,7 @@ pub mod pow;
 mod prefs;
 pub mod profile_tabs;
 mod publish;
+pub mod relay_info;
 mod relays;
 pub mod semantic;
 mod settings;

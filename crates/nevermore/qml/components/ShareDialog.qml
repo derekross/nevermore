@@ -55,7 +55,7 @@ Popup {
             Button {
                 id: copy
                 text: "Copy address"
-                onClicked: { dialog.Window.window.copyText("nostr:" + dialog.naddr); dialog.close() }
+                onClicked: { dialog.contentItem.Window.window.copyText("nostr:" + dialog.naddr); dialog.close() }
                 contentItem: Text {
                     textFormat: Text.PlainText; text: copy.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }

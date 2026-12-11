@@ -113,8 +113,11 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] **Performance** (plan in `docs/PERFORMANCE.md`): keep decks alive between switches, store
   readers that don't wait on writers, counts kept as a table, a parsed-event cache, faster
   first paint.
-- [ ] Relay rows in Settings show NIP-11 info: an icon, a name and badges; click a row to expand its details.
-  Fetched when the Relays tab opens and cached for a day.
+- [ ] Settings › Relays: each relay shows its NIP-11 name, icon and badges (Paid, Auth, Restricted, Search,
+  Sync, PoW). Click it for the description, software, NIPs, limits, contact, the operator's profile and
+  membership links. Fetched when the tab opens and cached for a day; "Check again" refreshes.
+- [ ] Settings › About: version, build (git commit), platform, data folder, GitHub and issue links,
+  copy version info.
 - [ ] Assistant: NIP-50 `search_nostr`, `draft_column` with a preview card, approve → create,
   add to the deck, publish.
 
