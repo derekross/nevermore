@@ -127,12 +127,35 @@ fn main() {
         .prefix("/nevermore")
         .files(FONTS.iter().map(|f| QResourceFile::new(format!("assets/fonts/{f}")).alias(format!("fonts/{f}"))));
 
-    CxxQtBuilder::new_qml_module(module)
+    // libmpv, when installed, as an optional player for live streams.
+    println!("cargo:rerun-if-env-changed=NEVERMORE_NO_MPV");
+    let mpv = std::env::var_os("NEVERMORE_NO_MPV").is_none()
+        && std::process::Command::new("pkg-config").args(["--exists", "mpv"]).status().is_ok_and(|s| s.success());
+    let mut builder = CxxQtBuilder::new_qml_module(module)
         .qt_module("Quick")
         .qt_module("QuickControls2")
         .qt_module("Multimedia")
         .qt_module("Network")
         .cpp_file("cpp/media_cache.cpp")
+        .cpp_file("cpp/mpv_video.cpp");
+    if mpv {
+        let flags = std::process::Command::new("pkg-config").args(["--cflags", "mpv"]).output().ok();
+        let flags: Vec<String> = flags
+            .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().map(str::to_string).collect())
+            .unwrap_or_default();
+        builder = builder.qt_module("OpenGL").cpp_file("cpp/mpv_video_item.h");
+        // SAFETY: only adds a define and include flags to the C++ build.
+        builder = unsafe {
+            builder.cc_builder(move |cc| {
+                cc.define("NEVERMORE_MPV", None);
+                for f in &flags {
+                    cc.flag(f);
+                }
+            })
+        };
+        println!("cargo:rustc-link-lib=mpv");
+    }
+    builder
         .files([
             "src/actions.rs",
             "src/decks.rs",

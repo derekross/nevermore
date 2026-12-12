@@ -10,7 +10,7 @@ url="https://github.com/derekross/nevermore"
 license=('MIT')
 depends=(
   'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg'
-  'opus' 'alsa-lib' 'openssl' 'hicolor-icon-theme' 'gcc-libs' 'glibc'
+  'opus' 'alsa-lib' 'openssl' 'hicolor-icon-theme' 'gcc-libs' 'glibc' 'mpv'
 )
 makedepends=('cargo' 'git' 'perl' 'qt6-shadertools')
 optdepends=(

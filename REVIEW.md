@@ -34,6 +34,11 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] mpv for live streams: Settings › Media › "Play live streams with mpv" (shown when this build
+  has libmpv and no proxy is set; mpv can't use a SOCKS proxy, so it stays off then). Live view then
+  plays through libmpv (hardware decoding, reconnects, 64 MiB cache) with the same Pause/Unmute
+  controls; "Buffering…" or the error shows over the video. Built when pkg-config finds mpv
+  (`NEVERMORE_NO_MPV=1` builds without it); the Arch package now depends on mpv.
 - [ ] CI: `scripts/qml-check.sh` runs qmllint over all QML (against the generated module) and an
   offscreen launch that fails on any QML error. (A standalone qmltestrunner suite doesn't fit: nearly
   every component needs the Rust module.)

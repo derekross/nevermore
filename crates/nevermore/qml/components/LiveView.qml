@@ -39,6 +39,7 @@ Item {
             // Opening a stream is asking to watch it: it takes the one
             // playing slot (from people you follow; others still need a click).
             claim: true
+            preferMpv: true
         }
         NestPanel {
             visible: live.room

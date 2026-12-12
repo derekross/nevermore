@@ -40,6 +40,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") { columnBuilder.create(); if (root.arg("who").length > 0) columnBuilder.update(f => f.sources[0].who = root.arg("who")); if (root.arg("rule").length > 0) columnBuilder.update(f => f.rule = root.arg("rule")) }
             if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
+            if (root.arg("mpv").length > 0 && Qt.application.arguments.indexOf("--ephemeral") >= 0) MediaPrefs.mpvLive = root.arg("mpv") === "1"
             if (Session.state === "signedIn" && root.arg("open") === "dashboard") dashTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
             if (Session.state === "signedIn" && root.arg("open") === "gifs") { composer.compose(); gifTimer.start() }

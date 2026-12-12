@@ -28,6 +28,8 @@ pub mod qobject {
         /// Strangers' replies with enough proof of work skip the trust rule.
         #[qproperty(bool, pow_passes_trust, cxx_name = "powPassesTrust", READ, NOTIFY = prefs_changed)]
         /// Assistant: "claude", "opencode", "off" or "" (whichever is installed).
+        /// libmpv can play live streams in this build (and no proxy is set).
+        #[qproperty(bool, mpv_available, cxx_name = "mpvAvailable", READ, NOTIFY = prefs_changed)]
         #[qproperty(QString, ai_backend, cxx_name = "aiBackend", READ, NOTIFY = prefs_changed)]
         #[qproperty(QString, ai_model, cxx_name = "aiModel", READ, NOTIFY = prefs_changed)]
         /// Local LLM for column rules (OpenAI-compatible, on this computer or your network).
@@ -406,6 +408,7 @@ pub struct ActionsRust {
     network_notifications: bool,
     pow_badge_min: i32,
     pow_passes_trust: bool,
+    mpv_available: bool,
     ai_backend: QString,
     ai_model: QString,
     classifier_url: QString,
@@ -552,6 +555,7 @@ impl qobject::Actions {
             r.network_notifications = prefs.notifications_network_only;
             r.pow_badge_min = prefs.pow_badge_min as i32;
             r.pow_passes_trust = prefs.pow_passes_trust;
+            r.mpv_available = crate::media_cache::mpv_available();
             r.ai_backend = QString::from(&prefs.ai_backend);
             r.ai_model = QString::from(&prefs.ai_model);
             r.classifier_url = QString::from(&prefs.classifier_url);

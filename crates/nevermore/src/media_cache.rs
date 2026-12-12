@@ -10,6 +10,7 @@ mod ffi {
         include!("cxx-qt-lib/qstring.h");
         include!("cxx-qt-lib/qqmlapplicationengine.h");
         include!("nevermore/cpp/media_cache.h");
+        include!("nevermore/cpp/mpv_video.h");
         #[namespace = ""]
         type QString = cxx_qt_lib::QString;
         #[namespace = ""]
@@ -18,6 +19,7 @@ mod ffi {
         fn install_media_cache(engine: Pin<&mut QQmlApplicationEngine>, dir: &QString, max_bytes: i64);
         fn clear_media_cache();
         fn set_socks_proxy(host: &QString, port: i32);
+        fn register_mpv_video() -> bool;
     }
 }
 
@@ -33,6 +35,20 @@ pub fn install(engine: std::pin::Pin<&mut cxx_qt_lib::QQmlApplicationEngine>, da
     let dir = dir(data);
     let _ = std::fs::create_dir_all(&dir);
     ffi::install_media_cache(engine, &cxx_qt_lib::QString::from(dir.to_string_lossy().as_ref()), MAX_BYTES);
+}
+
+static MPV: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Register the libmpv video item if this build has it (and no proxy is
+/// set, since mpv can't use one). Call after the proxy is applied and
+/// before QML loads.
+pub fn register_mpv() {
+    MPV.store(ffi::register_mpv_video(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether `MpvVideo` can be used.
+pub fn mpv_available() -> bool {
+    MPV.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Empty it (asynchronously, on the threads that own each cache).

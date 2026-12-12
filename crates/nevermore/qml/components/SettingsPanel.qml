@@ -814,7 +814,7 @@ Popup {
                             { key: "videoMuted", label: "Start videos muted (changes when you unmute one)" },
                             { key: "strangerMedia", label: "Load pictures and media from people I don't follow" },
                             { key: "profileThemes", label: "Show people's profile themes (colors, fonts, backgrounds)" }
-                        ]
+                        ].concat(Actions.mpvAvailable ? [{ key: "mpvLive", label: "Play live streams with mpv (try this if streams stall or stutter)" }] : [])
                         RowLayout {
                             required property var modelData
                             spacing: 8

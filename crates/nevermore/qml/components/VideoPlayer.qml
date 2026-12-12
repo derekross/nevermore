@@ -14,6 +14,25 @@ Rectangle {
     property bool started: trusted && MediaPrefs.autoplayVideos
     /// Take the playing slot when shown (a stream you opened on purpose).
     property bool claim: false
+    // Live streams can use libmpv instead (Settings › Media), when this
+    // build has it and no proxy is set.
+    property bool preferMpv: false
+    readonly property bool mpvMode: preferMpv && Actions.mpvAvailable && MediaPrefs.mpvLive
+    property var mpvItem: null
+    function syncMpv() {
+        if (!mpvMode) { if (mpvItem) { mpvItem.destroy(); mpvItem = null } return }
+        if (!started) return
+        if (!mpvItem) {
+            mpvItem = Qt.createQmlObject("import app.nevermore.mpv\nMpvVideo { anchors.fill: parent }", mpvHost, "MpvVideo")
+            if (!mpvItem) return
+        }
+        mpvItem.muted = MediaPrefs.videoMuted
+        mpvItem.source = url
+        mpvItem.paused = !active
+        if (Qt.application.arguments.indexOf("--ephemeral") >= 0) console.info("mpv video " + (active ? "playing" : "paused") + " " + url)
+    }
+    onMpvModeChanged: syncMpv()
+    Connections { target: MediaPrefs; enabled: player.mpvMode; function onVideoMutedChanged() { player.syncMpv() } }
     /// At least half of the video is actually in view (inside every
     /// scrolling area around it), not just its card being near the screen.
     property bool seen: false
@@ -60,23 +79,33 @@ Rectangle {
     }
     onUrlChanged: if (claim && started && url.length > 0) MediaPrefs.playing = url
     // (Whether you follow the host can be known after the URL.)
-    onStartedChanged: if (claim && started && url.length > 0) MediaPrefs.playing = url
+    onStartedChanged: { if (claim && started && url.length > 0) MediaPrefs.playing = url; syncMpv() }
     onActiveChanged: {
-        active ? media.play() : media.pause()
+        if (mpvMode) syncMpv()
+        else active ? media.play() : media.pause()
         // Throwaway test runs only: lets the autoplay checks see it.
         if (Qt.application.arguments.indexOf("--ephemeral") >= 0) console.info("video " + (active ? "playing" : "paused") + " " + url)
     }
 
     MediaPlayer {
         id: media
-        source: player.started ? player.url : ""
+        source: player.started && !player.mpvMode ? player.url : ""
         loops: MediaPlayer.Infinite
         videoOutput: output
         audioOutput: AudioOutput { muted: MediaPrefs.videoMuted }
         // play() can run before the source is set: start once it's loaded.
         onMediaStatusChanged: if (player.active && mediaStatus === MediaPlayer.LoadedMedia) play()
     }
-    VideoOutput { id: output; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit }
+    VideoOutput { id: output; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit; visible: !player.mpvMode }
+    // Where the mpv item goes (made on demand), under the buttons.
+    Item { id: mpvHost; anchors.fill: parent; visible: player.mpvMode }
+    Text {
+        visible: player.mpvMode && player.mpvItem !== null && (player.mpvItem.buffering || player.mpvItem.error.length > 0)
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: player.mpvItem && player.mpvItem.error.length > 0 ? "Couldn't play: " + player.mpvItem.error : "Buffering…"
+        color: "white"; font.family: Skin.bodyFont; font.pixelSize: 14
+    }
 
     // Not started (someone you don't follow, or autoplay off): a play button.
     Button {
@@ -97,7 +126,7 @@ Rectangle {
         spacing: 6
         Button {
             id: pauseButton
-            text: player.active && media.playbackState === MediaPlayer.PlayingState ? "Pause" : "Play"
+            text: player.active && (player.mpvMode ? (player.mpvItem !== null && !player.mpvItem.paused) : media.playbackState === MediaPlayer.PlayingState) ? "Pause" : "Play"
             onClicked: {
                 // Paused by you: it keeps the slot (nothing else starts) until
                 // it leaves view.

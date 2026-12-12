@@ -13,6 +13,8 @@ QtObject {
     property alias strangerMedia: store.strangerMedia
     /// Show people's Ditto profile themes in their profile header.
     property alias profileThemes: store.profileThemes
+    /// Play live streams with libmpv (when this build has it).
+    property alias mpvLive: store.mpvLive
     // The one video allowed to play right now (others pause).
     property string playing: ""
 
@@ -24,5 +26,6 @@ QtObject {
         property bool videoMuted: true
         property bool profileThemes: true
         property bool strangerMedia: false
+        property bool mpvLive: false
     }
 }
