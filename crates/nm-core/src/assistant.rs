@@ -641,7 +641,7 @@ impl Core {
                     }
                     scored.push((pk, n, score.rank));
                 }
-                scored.sort_by(|a, b| (b.1 * (b.2 as usize + 10)).cmp(&(a.1 * (a.2 as usize + 10))));
+                scored.sort_by_key(|s| std::cmp::Reverse(s.1 * (s.2 as usize + 10)));
                 scored.truncate(limit(args, 15, 30));
                 let who: Vec<PublicKey> = scored.iter().map(|s| s.0).collect();
                 let profiles = self.profiles(&who).await;
