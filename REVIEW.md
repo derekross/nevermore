@@ -147,6 +147,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Compromised keys: the banner adds "View claim" and, if you follow the old key, "Follow new,
   unfollow old" (one change to your follow list). Replying to or messaging a key people you trust
   say is compromised shows a warning above the text box.
+- [ ] Focus mode: Shift+F (or Ctrl+K › Focus on this column) shows just the active column, centred
+  at a reading width; h / l move to the next column, Shift+F again shows them all.
 - [ ] Column order and filters (column ⋯ › Edit): order by Newest first, Most engagement (each note
   once, ranked by reactions, reposts, replies and zaps this computer has seen) or Most trusted;
   leave out content-warned posts or compromised keys; only certain languages (eng, spa…; posts

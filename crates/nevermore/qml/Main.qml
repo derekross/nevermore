@@ -16,6 +16,10 @@ Window {
     color: Skin.bg
 
     property int activeColumn: 0
+    // Focus mode: just the active column, centred at a reading width.
+    // h / l still move between columns.
+    property bool focusMode: false
+    readonly property int focusWidth: Math.min(680, deck.width - 2 * Skin.gap)
     // Adding another account shows the sign-in screen over the deck.
     property bool addingAccount: false
     // Signing in to a different account ends "adding an account".
@@ -51,6 +55,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("switchdecks").length > 0) Qt.callLater(() => root.startSwitchTest())
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
+            if (Session.state === "signedIn" && root.arg("focus") === "1") root.focusMode = true
             // Test hook: open a custom column spec (JSON) in the detail column.
             if (Session.state === "signedIn" && root.arg("spec").length > 0) detail.stack = ["spec:" + root.arg("spec")]
             if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
@@ -267,12 +272,28 @@ Window {
                 currentIndex: root.activeColumn
                 highlightFollowsCurrentItem: true
                 highlightMoveDuration: 150
+                // Focus mode: the current column centred, the others hidden.
+                interactive: !root.focusMode
+                function centreFocused() {
+                    if (!root.focusMode || count === 0) return
+                    forceLayout()
+                    positionViewAtIndex(root.activeColumn, ListView.Center)
+                }
+                Connections {
+                    target: root
+                    function onFocusModeChanged() { Qt.callLater(deck.centreFocused) }
+                    function onActiveColumnChanged() { Qt.callLater(deck.centreFocused) }
+                }
+                onWidthChanged: Qt.callLater(centreFocused)
+                onCountChanged: Qt.callLater(centreFocused)
+
                 footer: Item {
                     width: deckModel.count > 0 ? 64 : deck.width
                     height: deck.height
                     Column {
                         anchors.centerIn: parent
                         spacing: 10
+                        visible: !root.focusMode
                         IconButton { anchors.horizontalCenter: parent.horizontalCenter; iconPath: Icons.plus; label: "Add a column (a)"; onClicked: columnBuilder.create() }
                         Text {
                             textFormat: Text.PlainText
@@ -293,8 +314,10 @@ Window {
                     required property bool shared
                     required property bool imported
                     required property bool synced
-                    width: 380
+                    width: root.focusMode ? root.focusWidth : 380
                     height: ListView.view.height
+                    // Hidden (not just transparent) so it takes no clicks.
+                    visible: !root.focusMode || active
                     title: colTitle
                     subtitle: colSubtitle
                     active: index === root.activeColumn
@@ -398,6 +421,7 @@ Window {
                 { label: "Write an article", key: "", run: () => { articleEditor.startNew(); articleEditor.open() } },
                 { label: "Article drafts", key: "", run: () => { articleEditor.showDrafts = true; articleEditor.open() } },
                 { label: "Add a column", key: "a", run: () => columnBuilder.create() },
+                { label: root.focusMode ? "Show all columns" : "Focus on this column", key: "Shift+F", run: () => root.focusMode = !root.focusMode },
                 { label: "New dashboard (a deck of widgets)", key: "", run: () => root.addDashboard("") },
                 { label: "Start an audio room", key: "", run: () => startRoom.open() },
                 { label: "Import a column", key: "", run: () => columnBuilder.startImport("") },
@@ -588,6 +612,7 @@ Window {
     readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
+    Shortcut { sequence: "Shift+F"; enabled: root.keysLive && deckModel.count > 0; onActivated: root.focusMode = !root.focusMode }
     Shortcut { sequence: "a"; enabled: root.keysLive; onActivated: columnBuilder.create() }
     Shortcut { sequence: "e"; enabled: root.keysLive; onActivated: { const c = deckModel.get(root.activeColumn); if (c && c.shareable) columnBuilder.edit(c.columnId) } }
     Shortcut { sequence: "Ctrl+Tab"; enabled: root.keysLive && root.deckList.length > 1; onActivated: Decks.setActive((Decks.active + 1) % root.deckList.length) }
