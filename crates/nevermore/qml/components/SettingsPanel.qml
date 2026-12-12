@@ -35,6 +35,7 @@ Popup {
         { key: "wallet", label: "Wallet" },
         { key: "safety", label: "Safety & spam" },
         { key: "compromised", label: "Compromised key" },
+        { key: "assistant", label: "Assistant" },
         { key: "about", label: "About" }
     ]
     readonly property var about: JSON.parse(Actions.buildInfoJson())
@@ -476,6 +477,53 @@ Popup {
                     }
                     Quiet { text: "Six reactions to choose from: hold or right-click the reaction button on a note. The first (outlined) is what a click or f sends. An emoji each; \"+\" is a plain like." }
 
+                }
+                ColumnLayout {
+                    id: assistantTab
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "assistant"
+                    readonly property var backends: [
+                        { key: "", label: "Whichever is installed" }, { key: "claude", label: "Claude Code" },
+                        { key: "opencode", label: "OpenCode" }, { key: "off", label: "Off" }
+                    ]
+                    function save(backend) { Actions.setAssistantPrefs(backend === undefined ? Actions.aiBackend : backend, aiModel.text, localUrl.text, localModel.text) }
+                    component PrefField: TextField {
+                        id: pf
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        placeholderTextColor: Skin.textMuted
+                        color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12
+                        background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                            border.width: pf.activeFocus ? 2 : 1; border.color: pf.activeFocus ? Skin.link : Skin.line }
+                        onEditingFinished: assistantTab.save()
+                    }
+                    SectionTitle { text: "Assistant" }
+                    Quiet { text: "The assistant builds columns, decks and dashboards, and finds people and posts. It only reads; anything that would be signed waits for your approval." }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: assistantTab.backends
+                            SmallButton {
+                                required property var modelData
+                                text: (Actions.aiBackend === modelData.key ? "● " : "") + modelData.label
+                                onClicked: assistantTab.save(modelData.key)
+                                Accessible.name: "Assistant: " + modelData.label
+                            }
+                        }
+                    }
+                    PrefField { id: aiModel; text: Actions.aiModel; placeholderText: "Model (blank = the program's default)"; Accessible.name: "Assistant model" }
+
+                    SectionTitle { text: "Local model for column rules" }
+                    Quiet { text: "A column can have a rule in plain words, like “no memes”. A model running on this computer or your own network reads each post and keeps the ones that fit. Any OpenAI-compatible server works: Ollama, llama.cpp, LM Studio. Posts never go to an outside service." }
+                    PrefField { id: localUrl; text: Actions.classifierUrl; placeholderText: "http://127.0.0.1:11434/v1"; Accessible.name: "Local model address" }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        PrefField { id: localModel; text: Actions.classifierModel; placeholderText: "Model name (for Ollama, e.g. llama3.2); blank = rules off"; Accessible.name: "Local model name" }
+                        SmallButton { text: "Test"; enabled: Actions.classifierModel.length > 0; onClicked: Actions.testClassifier() }
+                    }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

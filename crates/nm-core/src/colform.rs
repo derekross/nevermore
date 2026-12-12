@@ -11,8 +11,10 @@ use crate::feedspec::{FeedSpec, PostFilters, Query, Replies, Sort, Variable};
 #[serde(default)]
 pub struct SourceForm {
     pub kinds: Vec<u16>,
-    /// "follows" (+ you), "me", "everyone", "people", "list", "mentions".
+    /// "follows" (+ you), "me", "everyone", "people", "list", "mentions", "dvm".
     pub who: String,
+    /// npub of a content discovery DVM (NIP-90), when `who` is "dvm".
+    pub dvm: String,
     /// npubs or hex, separated by spaces/commas/newlines.
     pub people: String,
     /// naddr of a follow set (30000) or follow pack (39089).
@@ -49,6 +51,8 @@ pub struct ColumnForm {
     pub about: String,
     /// How close a post must be to `about` (0.1 loose – 0.6 strict; 0 = default).
     pub closeness: f32,
+    /// A rule for your local LLM, in plain words ("no memes"); "" = none.
+    pub rule: String,
     /// "recent", "top" or "trusted".
     pub sort: String,
     /// Languages to keep, as codes ("eng, spa"); empty = any.
@@ -97,6 +101,7 @@ impl ColumnForm {
             compact: spec.compact,
             about: spec.ai.as_ref().map(|a| a.description.clone()).unwrap_or_default(),
             closeness: spec.ai.as_ref().map(|a| a.threshold).unwrap_or(0.0),
+            rule: spec.rule.clone().unwrap_or_default(),
             sort: match spec.sort {
                 Sort::Recent => "recent",
                 Sort::Top => "top",
@@ -157,6 +162,10 @@ impl ColumnForm {
                     threshold: if self.closeness > 0.0 { self.closeness.clamp(0.1, 0.8) } else { 0.0 },
                 })
             },
+            rule: {
+                let r = self.rule.trim();
+                (!r.is_empty()).then(|| r.chars().take(280).collect())
+            },
             ..Default::default()
         };
         for (i, s) in self.sources.iter().enumerate() {
@@ -182,6 +191,13 @@ impl ColumnForm {
                     q.tags.insert("p".into(), vec!["$me".into()]);
                 }
                 "everyone" => {}
+                "dvm" => {
+                    let pk = PublicKey::parse(s.dvm.trim().trim_start_matches("nostr:"))
+                        .map_err(|_| format!("Source {n}: pick a discovery service"))?;
+                    q.dvm = Some(pk.to_hex());
+                    spec.sources.push(q);
+                    continue;
+                }
                 "people" => {
                     for p in tokens(&s.people) {
                         let pk = PublicKey::parse(p.trim_start_matches("nostr:"))
@@ -263,6 +279,12 @@ fn source_form(q: &Query, vars: &[Variable]) -> SourceForm {
         }
     };
     let mut f = SourceForm { kinds: q.kinds.clone(), ..Default::default() };
+    if let Some(d) = &q.dvm {
+        let Ok(pk) = PublicKey::from_hex(d) else { return raw() };
+        f.who = "dvm".into();
+        f.dvm = pk.to_bech32().unwrap_or_default();
+        return f;
+    }
     let other_tags = q.tags.keys().any(|k| k != "t" && k != "p");
     if other_tags || q.limit.is_some() || q.relays.len() > 1 {
         return raw();
@@ -308,6 +330,9 @@ fn source_form(q: &Query, vars: &[Variable]) -> SourceForm {
 /// One line describing a query, for sources the form can't edit.
 pub fn summarize(q: &Query) -> String {
     let mut parts = Vec::new();
+    if q.dvm.is_some() {
+        parts.push("picked by a discovery service (DVM)".to_string());
+    }
     if !q.kinds.is_empty() {
         parts.push(format!("kinds {}", q.kinds.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")));
     }
@@ -376,6 +401,7 @@ pub fn describe_source(s: &SourceForm) -> String {
         "me" => "from you".into(),
         "people" => "from chosen people".into(),
         "mentions" => "mentioning you".into(),
+        "dvm" => "picked by a discovery service".into(),
         _ => "from everyone".into(),
     });
     if !s.relay.trim().is_empty() {
@@ -404,6 +430,7 @@ pub fn diff(before: &ColumnForm, after: &ColumnForm) -> Vec<String> {
     field("Replies", before.replies.clone(), after.replies.clone());
     field("Order", before.sort.clone(), after.sort.clone());
     field("About", before.about.clone(), after.about.clone());
+    field("Rule for your local model", before.rule.clone(), after.rule.clone());
     field("Must include", before.include.clone(), after.include.clone());
     field("Leave out", before.exclude.clone(), after.exclude.clone());
     field("Languages", before.languages.clone(), after.languages.clone());
@@ -509,5 +536,21 @@ mod tests {
         assert!(lines.contains(&"Media only: off → on".to_string()), "{lines:?}");
         assert!(lines.contains(&"+ pictures from people you follow".to_string()), "{lines:?}");
         assert_eq!(lines.len(), 3);
+    }
+
+    #[test]
+    fn a_discovery_service_source_round_trips() {
+        let npub = Keys::generate().public_key().to_bech32().unwrap();
+        let mut form = ColumnForm { title: "Picks".into(), ..Default::default() };
+        form.sources.push(SourceForm { kinds: vec![1], who: "dvm".into(), dvm: npub.clone(), ..Default::default() });
+        let spec = form.to_spec(None).unwrap();
+        assert!(spec.sources[0].dvm.is_some() && spec.sources[0].authors.is_empty());
+        let back = ColumnForm::from_spec(&spec);
+        assert_eq!((back.sources[0].who.as_str(), back.sources[0].dvm.as_str()), ("dvm", npub.as_str()));
+        assert!(describe_source(&back.sources[0]).contains("discovery service"));
+        form.sources[0].dvm = "nope".into();
+        assert!(form.to_spec(None).is_err());
+        let (q, _) = crate::decks::parse_spell_tags(&crate::decks::spell_tags(&spec.sources[0], &[])).unwrap();
+        assert_eq!(q.dvm, spec.sources[0].dvm, "shared columns keep the DVM");
     }
 }

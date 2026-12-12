@@ -640,14 +640,20 @@ impl qobject::Timeline {
                         continue;
                     }
                     // The semantic model arrived: rows that aren't on topic go.
+                    // The semantic model arrived, or the local LLM judged
+                    // notes: rows that don't fit go.
                     Ok(CoreEvent::SemanticReady) => {
-                        if !feed.wants_semantic() {
+                        if !feed.wants_local_models() {
                             continue;
                         }
                         let mut removed: HashSet<EventId> = HashSet::new();
                         for f in &feed.filters {
                             if let Ok(evs) = core.store().query(f.clone().limit(1000)).await {
-                                removed.extend(evs.into_iter().filter(|e| !feed.passes_semantic(e)).map(|e| e.id));
+                                removed.extend(
+                                    evs.into_iter()
+                                        .filter(|e| !feed.passes_semantic(e) || !feed.passes_rule(e))
+                                        .map(|e| e.id),
+                                );
                             }
                         }
                         if qt.queue(move |mut this| this.as_mut().remove_rows(&removed)).is_err() {

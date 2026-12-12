@@ -62,6 +62,11 @@ pub struct Prefs {
     pub reactions: Vec<String>,
     /// Relays you allow to know who you are (NIP-42 sign-in).
     pub auth_relays: Vec<String>,
+    /// A local LLM for column rules: an OpenAI-compatible address on this
+    /// computer or your network (Ollama: http://127.0.0.1:11434/v1).
+    pub classifier_url: String,
+    /// Its model name ("" = column rules are off).
+    pub classifier_model: String,
 }
 
 /// The reactions you start with.
@@ -103,6 +108,8 @@ impl Default for Prefs {
             safelist: Vec::new(),
             reactions: DEFAULT_REACTIONS.iter().map(|r| r.to_string()).collect(),
             auth_relays: Vec::new(),
+            classifier_url: "http://127.0.0.1:11434/v1".into(),
+            classifier_model: String::new(),
         }
     }
 }

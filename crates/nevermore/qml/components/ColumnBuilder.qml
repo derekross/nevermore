@@ -49,8 +49,10 @@ Popup {
         { key: "list", label: "A follow set or follow pack" },
         { key: "everyone", label: "Everyone" },
         { key: "mentions", label: "Posts that mention me" },
-        { key: "me", label: "Just me" }
+        { key: "me", label: "Just me" },
+        { key: "dvm", label: "A discovery service (DVM)" }
     ]
+    readonly property var dvms: { try { return JSON.parse(Decks.dvmsJson || "[]") } catch (e) { return [] } }
     readonly property var presets: [
         { key: "notes", label: "Notes" }, { key: "hashtag", label: "Hashtag" }, { key: "people", label: "People" },
         { key: "list", label: "List or pack" }, { key: "search", label: "Search" }, { key: "pow", label: "Proof of work" },
@@ -273,6 +275,7 @@ Popup {
                                     Accessible.name: "Whose posts"
                                 }
                                 Picker {
+                                    visible: srcBox.src.who !== "dvm"
                                     Layout.preferredWidth: 130
                                     model: ["Any time", "Last day", "Last week", "Last month"]
                                     readonly property var values: ["", "1d", "7d", "30d"]
@@ -295,6 +298,46 @@ Popup {
                                 wrapMode: TextEdit.WrapAnywhere
                                 background: Rectangle { color: Skin.inset; radius: Skin.radius / 3; border.width: 1; border.color: Skin.line }
                                 Accessible.name: "People"
+                            }
+                            ColumnLayout {
+                                visible: !srcBox.src.raw && srcBox.src.who === "dvm"
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Component.onCompleted: if (visible && builder.dvms.length === 0) Decks.loadDvms()
+                                onVisibleChanged: if (visible && builder.dvms.length === 0) Decks.loadDvms()
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                    color: Skin.textMuted
+                                    font.family: Skin.bodyFont
+                                    font.pixelSize: 12
+                                    text: builder.dvms.length === 0
+                                        ? "Looking for discovery services… or paste one's npub below."
+                                        : "A discovery service picks notes for you. Each time, Nevermore asks with a throwaway key, so it doesn't learn who you are."
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Repeater {
+                                        model: builder.dvms.slice(0, 12)
+                                        Chip {
+                                            required property var modelData
+                                            text: modelData.name + (modelData.followed_by > 0 ? " · " + modelData.followed_by + " you follow" : "")
+                                            checked: (srcBox.src.dvm || "") === modelData.npub
+                                            onClicked: builder.update(f => f.sources[srcBox.index].dvm = modelData.npub)
+                                            ToolTip.visible: hovered && modelData.about.length > 0
+                                            ToolTip.text: modelData.about
+                                        }
+                                    }
+                                }
+                                Field {
+                                    Layout.fillWidth: true
+                                    mono: true
+                                    placeholderText: "npub1… of a discovery service"
+                                    text: srcBox.src.dvm || ""
+                                    onTextEdited: builder.form.sources[srcBox.index].dvm = text
+                                }
                             }
                             Field {
                                 visible: !srcBox.src.raw && srcBox.src.who === "list"
@@ -319,7 +362,7 @@ Popup {
                                 }
                             }
                             RowLayout {
-                                visible: !srcBox.src.raw
+                                visible: !srcBox.src.raw && srcBox.src.who !== "dvm"
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Field {
@@ -336,7 +379,7 @@ Popup {
                                 }
                             }
                             Field {
-                                visible: !srcBox.src.raw
+                                visible: !srcBox.src.raw && srcBox.src.who !== "dvm"
                                 Layout.fillWidth: true
                                 mono: true
                                 placeholderText: "Only from this relay (optional, wss://…)"
@@ -469,6 +512,17 @@ Popup {
                         Accessible.name: "How closely posts must match"
                     }
                     Label { textFormat: Text.PlainText; Layout.fillWidth: true; text: "Checked on this computer; nothing is sent anywhere."; color: Skin.textMuted; font.pixelSize: 12 }
+                }
+                // Fuzzy rule: judged by the user's own local LLM, when set up.
+                Field {
+                    Layout.fillWidth: true
+                    placeholderText: Actions.classifierModel.length > 0
+                        ? "Rule for your local model (e.g. “no memes”, “only posts with code”)"
+                        : "Rule for a local model: set one up in Settings › Assistant first"
+                    enabled: Actions.classifierModel.length > 0 || (builder.form.rule || "").length > 0
+                    text: builder.form.rule || ""
+                    onTextEdited: builder.form.rule = text
+                    Accessible.description: "Your local model reads each post and keeps the ones that fit. Posts show until it has judged them."
                 }
                 RowLayout {
                     spacing: 8

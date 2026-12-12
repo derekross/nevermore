@@ -27,6 +27,8 @@ pub mod qobject {
         #[qproperty(QString, import_json, cxx_name = "importJson", READ, NOTIFY = busy_changed)]
         /// Columns shared by people you follow: [{naddr, title, summary, author_name, at}].
         #[qproperty(QString, shared_json, cxx_name = "sharedJson", READ, NOTIFY = busy_changed)]
+        /// Content discovery DVMs (NIP-90): [{npub, name, about, picture, followed_by}].
+        #[qproperty(QString, dvms_json, cxx_name = "dvmsJson", READ, NOTIFY = busy_changed)]
         /// First run for this account here: ask "What do you want to see?".
         #[qproperty(bool, welcome, READ, NOTIFY = changed)]
         /// Hashtags your follows use most (JSON array), for its suggestions.
@@ -121,6 +123,9 @@ pub mod qobject {
         #[cxx_name = "loadShared"]
         fn load_shared(self: Pin<&mut Decks>);
         #[qinvokable]
+        #[cxx_name = "loadDvms"]
+        fn load_dvms(self: Pin<&mut Decks>);
+        #[qinvokable]
         #[cxx_name = "addImported"]
         fn add_imported(self: Pin<&mut Decks>, keep_in_sync: bool);
         #[qinvokable]
@@ -151,6 +156,7 @@ pub struct DecksRust {
     busy: bool,
     import_json: QString,
     shared_json: QString,
+    dvms_json: QString,
     thinking: bool,
     assistant: QString,
     welcome: bool,
@@ -527,6 +533,18 @@ impl qobject::Decks {
             let json = serde_json::to_string(&listed).unwrap_or_default();
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().shared_json = QString::from(&json);
+                this.busy_changed();
+            });
+        });
+    }
+
+    pub fn load_dvms(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let json = serde_json::to_string(&core.discovery_dvms(30).await).unwrap_or_default();
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().dvms_json = QString::from(&json);
                 this.busy_changed();
             });
         });

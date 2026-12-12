@@ -32,6 +32,9 @@ pub struct Query {
     /// Relative ("7d", "12h") or absolute unix time.
     pub since: Option<String>,
     pub limit: Option<usize>,
+    /// A NIP-90 content discovery DVM (hex pubkey): the notes it picks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dvm: Option<String>,
 }
 
 /// A variable defined by a query (spells 2): run `filter`, collect `extract`
@@ -119,6 +122,9 @@ pub struct FeedSpec {
     pub filters: PostFilters,
     pub sort: Sort,
     pub ai: Option<AiFilter>,
+    /// A plain-language rule judged by your local LLM ("no memes").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
     /// Compact rows.
     pub compact: bool,
 }
@@ -416,6 +422,27 @@ impl crate::Core {
         }
         let mut out = Vec::new();
         for q in &spec.sources {
+            if let Some(dvm) = &q.dvm {
+                let pk = PublicKey::parse(dvm).map_err(|_| err(SpecError::BadValue(dvm.clone())))?;
+                // A DVM that's slow or down leaves this source empty rather
+                // than failing the whole column.
+                let ids = match self.dvm_ids(&pk).await {
+                    Ok(ids) => ids,
+                    Err(e) => {
+                        tracing::info!("discovery DVM: {e}");
+                        Vec::new()
+                    }
+                };
+                if ids.is_empty() {
+                    continue;
+                }
+                let mut f = Filter::new().ids(ids);
+                if !q.kinds.is_empty() {
+                    f = f.kinds(q.kinds.iter().map(|k| Kind::from(*k)));
+                }
+                out.push((f, Vec::new()));
+                continue;
+            }
             if let Some(f) = q.to_filter(&vars, now).map_err(err)? {
                 let relays: Vec<RelayUrl> = q.relays.iter().filter_map(|r| RelayUrl::parse(r).ok()).collect();
                 out.push((f, relays));

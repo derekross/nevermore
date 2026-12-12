@@ -120,6 +120,8 @@ pub struct Feed {
     /// The column's semantic filter, once the model is ready (until then
     /// everything passes).
     pub semantic: Arc<std::sync::RwLock<Option<Arc<crate::semantic::SemanticFilter>>>>,
+    /// The column's rule for the local LLM, when one is set up.
+    pub rule: Option<crate::classify::Rule>,
 }
 
 /// How often an open column asks its relays for anything it missed.
@@ -131,6 +133,16 @@ impl Feed {
             && self.replies.is_none_or(|want| is_reply(event) == want)
             && self.spec.as_ref().is_none_or(|s| s.passes(event))
             && self.passes_semantic(event)
+            && self.passes_rule(event)
+    }
+
+    pub fn passes_rule(&self, event: &Event) -> bool {
+        self.rule.as_ref().is_none_or(|r| r.passes(event))
+    }
+
+    /// Whether local models filter this column (rows can leave later).
+    pub fn wants_local_models(&self) -> bool {
+        self.wants_semantic() || self.rule.is_some()
     }
 
     pub fn passes_semantic(&self, event: &Event) -> bool {
@@ -490,7 +502,7 @@ impl Core {
             FeedKind::Spec(s) => Some((**s).clone()),
             _ => None,
         };
-        let feed = Feed {
+        let mut feed = Feed {
             kind: kind.clone(),
             filters: filters.clone(),
             replies,
@@ -498,7 +510,11 @@ impl Core {
             subscription: Default::default(),
             closed: Default::default(),
             semantic: Default::default(),
+            rule: None,
         };
+        if let Some(rule) = feed.spec.as_ref().and_then(|s| s.rule.clone()) {
+            feed.rule = self.classifier_rule(&rule).await;
+        }
         // A semantic filter: right away if the model is here, else after it
         // downloads (the first time only).
         if let Some(ai) = feed.spec.as_ref().and_then(|s| s.ai.clone()) {
@@ -697,6 +713,7 @@ impl Core {
                         .filter(|e| feed.replies.is_none_or(|want| is_reply(e) == want))
                         .filter(|e| feed.spec.as_ref().is_none_or(|s| s.passes(e)))
                         .filter(|e| feed.passes_semantic(e))
+                        .filter(|e| feed.passes_rule(e))
                         .filter(|e| seen.insert(e.id)),
                 ),
                 Err(e) => tracing::warn!("store query failed: {e}"),

@@ -208,7 +208,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "propose_column",
-            description: "Propose a deck column. The user sees a live preview and approves it; on approval it's added to their deck (and shared, if they leave that on). The result tells you how many posts it shows now and a sample: if it's empty or off-topic, adjust and propose again. Prefer hashtags and search for topics; `who`: follows (people the user follows), everyone, people (list npubs in `people`), me, mentions. `kinds`: 1 notes, 20 pictures, 21/22 videos, 30023 articles, 1068 polls. `since` like \"7d\". `about` adds a local semantic filter (plain words).",
+            description: "Propose a deck column. The user sees a live preview and approves it; on approval it's added to their deck (and shared, if they leave that on). The result tells you how many posts it shows now and a sample: if it's empty or off-topic, adjust and propose again. Prefer hashtags and search for topics; `who`: follows (people the user follows), everyone, people (list npubs in `people`), me, mentions, dvm (a discovery service's picks: its npub in `dvm`, from query_dvm). `kinds`: 1 notes, 20 pictures, 21/22 videos, 30023 articles, 1068 polls. `since` like \"7d\". `about` adds a local semantic filter (plain words).",
             schema: || {
                 json!({"type":"object","properties":{
                 "column":{"type":"object","properties":{
@@ -216,8 +216,9 @@ pub fn tools() -> Vec<Tool> {
                     "description":{"type":"string"},
                     "sources":{"type":"array","items":{"type":"object","properties":{
                         "kinds":{"type":"array","items":{"type":"integer"}},
-                        "who":{"type":"string","enum":["follows","everyone","people","me","mentions"]},
+                        "who":{"type":"string","enum":["follows","everyone","people","me","mentions","dvm"]},
                         "people":{"type":"string"},
+                        "dvm":{"type":"string"},
                         "hashtags":{"type":"string"},
                         "search":{"type":"string"},
                         "relay":{"type":"string"},
@@ -228,6 +229,7 @@ pub fn tools() -> Vec<Tool> {
                     "include":{"type":"string"},
                     "exclude":{"type":"string"},
                     "about":{"type":"string"},
+                    "rule":{"type":"string","description":"A fuzzy rule the user's local LLM checks for each note (\"no memes\", \"only posts with code\"); works only if they set one up"},
                     "sort":{"type":"string","enum":["recent","top","trusted"]},
                     "languages":{"type":"string","description":"ISO 639-3 codes, e.g. \"eng, spa\""},
                     "min_zap_sats":{"type":"integer"},
@@ -281,6 +283,11 @@ pub fn tools() -> Vec<Tool> {
             name: "discover_relays",
             description: "Relays where people posting about a topic publish (from their relay lists), most used first. Good for a column's `relay`.",
             schema: || json!({"type":"object","properties":{"topic":{"type":"string"},"limit":{"type":"integer","maximum":20}},"required":["topic"]}),
+        },
+        Tool {
+            name: "query_dvm",
+            description: "NIP-90 content discovery services (DVMs). Without `dvm`: lists them (name, about, npub, how many people the user follows know them). With `dvm` (npub): asks it for notes now and returns a sample, so you can judge it before proposing a column with who=dvm. Asked with a throwaway key; may take up to 25 s.",
+            schema: || json!({"type":"object","properties":{"dvm":{"type":"string"},"limit":{"type":"integer","maximum":20}}}),
         },
         Tool {
             name: "propose_list_change",
@@ -844,6 +851,24 @@ impl Core {
                     .map(|(u, n)| json!({"relay": u, "authors_publishing_there": n}))
                     .collect();
                 Ok(json!({ "authors_checked": authors.len(), "relays": relays }))
+            }
+            "query_dvm" => {
+                let want = arg(args, "dvm");
+                if want.is_empty() {
+                    let dvms = self.discovery_dvms(limit(args, 10, 20)).await;
+                    return Ok(json!({ "dvms": dvms }));
+                }
+                let pk = pubkey(want)?;
+                let ids = self.dvm_ids(&pk).await?;
+                let found: Vec<Event> = self
+                    .store
+                    .query(Filter::new().ids(ids.iter().copied().take(limit(args, 8, 20))))
+                    .await
+                    .map(|s| s.into_iter().collect())
+                    .unwrap_or_default();
+                let names = self.names_for(&found).await;
+                let sample: Vec<Value> = found.iter().map(|e| self.note_json(e, &names)).collect();
+                Ok(json!({ "picked": ids.len(), "sample": sample }))
             }
             "propose_list_change" => {
                 let add = args.get("add").and_then(|v| v.as_bool()).unwrap_or(true);

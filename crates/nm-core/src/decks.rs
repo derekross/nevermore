@@ -238,6 +238,9 @@ pub fn spell_tags(q: &Query, vars: &[Variable]) -> Vec<Vec<String>> {
     if let Some(l) = q.limit {
         t.push(vec!["limit".into(), l.to_string()]);
     }
+    if let Some(d) = &q.dvm {
+        t.push(vec!["dvm".into(), d.clone()]);
+    }
     let used = q.variables();
     for v in vars.iter().filter(|v| used.contains(&v.name)) {
         let mut tag = vec!["variable".to_string(), v.name.clone(), v.extract.clone()];
@@ -277,6 +280,7 @@ pub fn parse_spell_tags(tags: &[Vec<String>]) -> Result<(Query, Vec<Variable>), 
             "relays" => q.relays.extend(rest),
             "since" => q.since = rest.first().cloned(),
             "limit" => q.limit = rest.first().and_then(|l| l.parse().ok()),
+            "dvm" => q.dvm = rest.first().filter(|d| PublicKey::from_hex(d).is_ok()).cloned(),
             "variable" if rest.len() >= 3 && rest[0].starts_with('$') => {
                 let mut filter = Query::default();
                 for field in &rest[2..] {
@@ -321,6 +325,8 @@ struct SharedBody {
     sort: Sort,
     #[serde(default)]
     ai: Option<AiFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule: Option<String>,
     #[serde(default)]
     compact: bool,
 }
@@ -333,6 +339,7 @@ pub fn column_event(spec: &FeedSpec, d: &str) -> EventBuilder {
         filters: spec.filters.clone(),
         sort: spec.sort,
         ai: spec.ai.clone(),
+        rule: spec.rule.clone(),
         compact: spec.compact,
     };
     let mut b = EventBuilder::new(Kind::from(KIND_COLUMN), serde_json::to_string(&body).expect("serializes"))
@@ -383,6 +390,7 @@ pub fn spec_from_event(e: &Event) -> Result<FeedSpec, String> {
                 filters: body.filters,
                 sort: body.sort,
                 ai: body.ai,
+                rule: body.rule.map(|r| clip(&r, 280)),
                 compact: body.compact,
                 ..Default::default()
             };

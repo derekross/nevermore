@@ -34,6 +34,15 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Discovery services (NIP-90 DVMs) as a column source: column builder › Source › "A discovery
+  service (DVM)" lists 5300 handlers (ones people you follow know first) or takes an npub. Requests
+  are signed with a throwaway key; answers are reused for 10 minutes; a slow or paid DVM leaves the
+  column empty rather than broken. The assistant has `query_dvm` and can propose who=dvm columns.
+- [ ] Column rules for a local LLM: Settings › Assistant (new tab: assistant program + model, and a
+  local OpenAI-compatible model: address must be on this computer or your network, Test button).
+  Builder › "Rule for your local model" ("no memes"). Notes show until judged, then non-fitting ones
+  leave; verdicts kept for the session; if the model is down, rules pause for a minute (everything
+  shows). Needs Ollama/llama.cpp/LM Studio running to try for real.
 - [ ] Note ⋯ menu: "Copy event" (was Copy link), "Show JSON" (the signed event, selectable, Copy),
   "Broadcast to my relays" (the same signed event to your outbox, inbox and broadcast relays; DMs and
   gift wraps refused; says how many relays took it).

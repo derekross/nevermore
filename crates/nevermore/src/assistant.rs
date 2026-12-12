@@ -91,6 +91,7 @@ fn tool_status(name: &str) -> String {
         "explain_item" => "Working out why a note shows".into(),
         "sample_feed" => "Trying a column".into(),
         "summarize_window" => "Reading what your network posted".into(),
+        "query_dvm" => "Asking a discovery service".into(),
         "discover_hashtags" | "discover_authors" | "discover_lists" | "discover_relays" => {
             "Looking around Nostr".into()
         }

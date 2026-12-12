@@ -27,6 +27,12 @@ pub mod qobject {
         #[qproperty(i32, pow_badge_min, cxx_name = "powBadgeMin", READ, NOTIFY = prefs_changed)]
         /// Strangers' replies with enough proof of work skip the trust rule.
         #[qproperty(bool, pow_passes_trust, cxx_name = "powPassesTrust", READ, NOTIFY = prefs_changed)]
+        /// Assistant: "claude", "opencode", "off" or "" (whichever is installed).
+        #[qproperty(QString, ai_backend, cxx_name = "aiBackend", READ, NOTIFY = prefs_changed)]
+        #[qproperty(QString, ai_model, cxx_name = "aiModel", READ, NOTIFY = prefs_changed)]
+        /// Local LLM for column rules (OpenAI-compatible, on this computer or your network).
+        #[qproperty(QString, classifier_url, cxx_name = "classifierUrl", READ, NOTIFY = prefs_changed)]
+        #[qproperty(QString, classifier_model, cxx_name = "classifierModel", READ, NOTIFY = prefs_changed)]
         /// nspam on strangers' replies, and its threshold in percent.
         #[qproperty(bool, spam_filter, cxx_name = "spamFilter", READ, NOTIFY = prefs_changed)]
         #[qproperty(i32, spam_threshold, cxx_name = "spamThreshold", READ, NOTIFY = prefs_changed)]
@@ -338,6 +344,19 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setPowPassesTrust"]
         fn set_pow_passes_trust(self: Pin<&mut Actions>, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setAssistantPrefs"]
+        fn set_assistant_prefs(
+            self: Pin<&mut Actions>,
+            backend: &QString,
+            model: &QString,
+            classifier_url: &QString,
+            classifier_model: &QString,
+        );
+        /// Ask the local model one small question; the answer comes as a notice.
+        #[qinvokable]
+        #[cxx_name = "testClassifier"]
+        fn test_classifier(self: Pin<&mut Actions>);
         /// Save profile tab order and hidden tabs (JSON arrays of keys).
         #[qinvokable]
         #[cxx_name = "setProfileTabs"]
@@ -387,6 +406,10 @@ pub struct ActionsRust {
     network_notifications: bool,
     pow_badge_min: i32,
     pow_passes_trust: bool,
+    ai_backend: QString,
+    ai_model: QString,
+    classifier_url: QString,
+    classifier_model: QString,
     spam_filter: bool,
     spam_threshold: i32,
     profile_tabs_json: QString,
@@ -529,6 +552,10 @@ impl qobject::Actions {
             r.network_notifications = prefs.notifications_network_only;
             r.pow_badge_min = prefs.pow_badge_min as i32;
             r.pow_passes_trust = prefs.pow_passes_trust;
+            r.ai_backend = QString::from(&prefs.ai_backend);
+            r.ai_model = QString::from(&prefs.ai_model);
+            r.classifier_url = QString::from(&prefs.classifier_url);
+            r.classifier_model = QString::from(&prefs.classifier_model);
             r.spam_filter = prefs.nspam_enabled;
             r.spam_threshold = (prefs.nspam_threshold * 100.0).round() as i32;
             r.profile_tabs_json = QString::from(&profile_tabs_json(prefs));
@@ -1586,6 +1613,68 @@ impl qobject::Actions {
                 }
                 this.prefs_changed();
             });
+        });
+    }
+
+    pub fn set_assistant_prefs(
+        mut self: Pin<&mut Self>,
+        backend: &QString,
+        model: &QString,
+        classifier_url: &QString,
+        classifier_model: &QString,
+    ) {
+        let (backend, model) = (backend.to_string(), model.to_string().trim().to_string());
+        let (url, cmodel) =
+            (classifier_url.to_string().trim().to_string(), classifier_model.to_string().trim().to_string());
+        if !url.is_empty() && !nm_core::classify::is_local_endpoint(&url) {
+            self.as_mut().set_state(
+                false,
+                "",
+                Some("The local model's address must be on this computer or your own network (like http://127.0.0.1:11434/v1)."),
+            );
+            return;
+        }
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.ai_backend =
+                if matches!(backend.as_str(), "claude" | "opencode" | "off") { backend } else { String::new() };
+            prefs.ai_model = model;
+            prefs.classifier_url = if url.is_empty() { nm_core::Prefs::default().classifier_url } else { url };
+            prefs.classifier_model = cmodel;
+            let result = core.set_prefs(prefs.clone()).await;
+            let _ = qt.queue(move |mut this| {
+                if result.is_ok() {
+                    this.as_mut().apply_prefs(&prefs);
+                } else {
+                    this.prefs_changed();
+                }
+            });
+        });
+    }
+
+    pub fn test_classifier(mut self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        self.as_mut().set_state(false, "", Some("Asking your local model…"));
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let prefs = core.prefs().await;
+            let text = if prefs.classifier_model.trim().is_empty() {
+                "Add a model name first (for Ollama, one you've pulled, like llama3.2).".to_string()
+            } else {
+                let texts = [
+                    "Here's my sourdough loaf from this morning!",
+                    "Shipped a fix for the relay pool reconnect bug in Rust.",
+                ];
+                match nm_core::classify::judge(&prefs.classifier_url, &prefs.classifier_model, "about programming", &texts).await
+                {
+                    Ok(v) if v == [false, true] => "Your local model works: it sorted two test posts correctly.".to_string(),
+                    Ok(_) => "Your local model answered, but sorted the test posts wrong. A bigger model may judge rules better.".to_string(),
+                    Err(e) => format!("Couldn't use your local model: {e}"),
+                }
+            };
+            let _ = qt.queue(move |this| this.set_state(false, "", Some(&text)));
         });
     }
 

@@ -10,6 +10,7 @@ mod badges;
 mod blossom;
 mod bookmarks;
 pub mod calendar;
+pub mod classify;
 mod client_tag;
 pub mod colform;
 pub mod compose;
@@ -17,6 +18,7 @@ pub mod conversation;
 pub mod decks;
 pub mod describe;
 pub mod dms;
+pub mod dvm;
 pub mod engagement;
 mod feeds;
 pub mod feedspec;
@@ -223,6 +225,8 @@ pub struct Core {
     proposals: RwLock<assistant::Queue>,
     /// The semantic filters' embedding model, once loaded.
     embedder: RwLock<Option<semantic::Embedder>>,
+    /// The local LLM that judges column rules (started on first use).
+    classifier: std::sync::OnceLock<Arc<classify::Classifier>>,
     /// One model download at a time.
     embedder_download: tokio::sync::Mutex<()>,
     /// Authors waiting for an nspam score (scored in the background, so
@@ -326,6 +330,7 @@ impl Core {
             lists_loaded: RwLock::new(None),
             proposals: RwLock::new(Default::default()),
             embedder: RwLock::new(None),
+            classifier: std::sync::OnceLock::new(),
             embedder_download: tokio::sync::Mutex::new(()),
             nspam_jobs,
             confirmer: std::sync::RwLock::new(None),

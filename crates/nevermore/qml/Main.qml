@@ -38,7 +38,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("type").length > 0) { composer.compose(); composer.testType(root.arg("type")); if (root.arg("mention-post").length > 0) composer.testMentionPost(root.arg("mention-post")) }
             if (Session.state === "signedIn" && root.arg("voice").length > 0) { composer.compose(); composer.testVoice(parseInt(root.arg("voice"))) }
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
-            if (Session.state === "signedIn" && root.arg("open") === "addcolumn") columnBuilder.create()
+            if (Session.state === "signedIn" && root.arg("open") === "addcolumn") { columnBuilder.create(); if (root.arg("who").length > 0) columnBuilder.update(f => f.sources[0].who = root.arg("who")); if (root.arg("rule").length > 0) columnBuilder.update(f => f.rule = root.arg("rule")) }
             if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
             if (Session.state === "signedIn" && root.arg("open") === "dashboard") dashTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
