@@ -187,7 +187,7 @@ impl Core {
         let header = format!("Nostr {}", base64::engine::general_purpose::STANDARD.encode(auth.as_json()));
 
         let (servers, _) = self.blossom_servers().await;
-        let http = reqwest::Client::builder()
+        let http = crate::network::http()
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| CoreError::Publish(e.to_string()))?;

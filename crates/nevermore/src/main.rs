@@ -26,6 +26,7 @@ mod rows;
 mod rsvp;
 mod session;
 mod timeline;
+mod vault;
 mod widget;
 mod writer;
 
@@ -73,11 +74,16 @@ fn main() {
                 std::process::exit(1);
             })
             .release();
-        // Pictures are kept on disk between launches (Settings › Media).
-        if let Some(core) = app::core() {
-            media_cache::install(engine.as_mut(), core.data_dir());
+        // Pictures are kept on disk between launches (Settings › Media),
+        // and go through the proxy if one is set.
+        if let Some(dir) = app::get().data_dir.clone() {
+            media_cache::install(engine.as_mut(), &dir);
+            media_cache::apply_proxy(&nm_core::network::NetworkSettings::load(&dir));
         }
-        engine.load(&QUrl::from("qrc:/qt/qml/app/nevermore/qml/Main.qml"));
+        // Without a system keyring, the vault is unlocked first; its window
+        // opens the main one.
+        let first = if app::get().vault.is_some() { "Unlock.qml" } else { "Main.qml" };
+        engine.load(&QUrl::from(format!("qrc:/qt/qml/app/nevermore/qml/{first}").as_str()));
     }
 
     if let Some(app) = gui.as_mut() {

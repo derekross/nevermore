@@ -11,8 +11,16 @@ pub struct App {
     pub runtime: tokio::runtime::Runtime,
     /// Started with --ephemeral (test mode: nothing persists).
     pub ephemeral: bool,
-    /// The core, or why it couldn't start (shown on the sign-in screen).
-    pub core: Result<Arc<Core>, String>,
+    /// The data folder (known even before the core starts).
+    pub data_dir: Option<std::path::PathBuf>,
+    /// The core, once started.
+    core: OnceLock<Arc<Core>>,
+    /// Why the core couldn't start (shown on the sign-in screen).
+    error: std::sync::Mutex<String>,
+    /// No system keyring: "unlock" (a vault exists) or "create" (first run),
+    /// asked before the main window loads.
+    pub vault: Option<&'static str>,
+    config: std::sync::Mutex<Option<Config>>,
 }
 
 static APP: OnceLock<App> = OnceLock::new();
@@ -29,31 +37,93 @@ pub fn init() {
         // --ephemeral: throwaway data folder and an in-memory keyring, for
         // trying things out and for tests. Nothing persists.
         let ephemeral = std::env::args().any(|a| a == "--ephemeral");
-        let (paths, keyring) = if ephemeral {
+        let paths = if ephemeral {
             let dir = std::env::temp_dir().join(format!("nevermore-ephemeral-{}", std::process::id()));
-            (Some(Paths { data: dir }), Keyring::in_memory())
+            Some(Paths { data: dir })
         } else {
-            (Paths::default_for_user(), Keyring::system())
+            Paths::default_for_user()
         };
-        let core = match paths {
-            None => Err("Couldn't find a data directory for Nevermore.".to_string()),
-            Some(paths) => {
-                let mut config = Config::new(paths);
-                // Test mode only: point at specific relays (e.g. a local nak relay).
-                if ephemeral
-                    && let Some(list) = std::env::args().find_map(|a| a.strip_prefix("--relays=").map(str::to_owned))
-                {
-                    config.relays = list.split(',').map(str::to_owned).collect();
-                    config.discovery_relays.clear();
-                }
-                runtime.block_on(Core::start(config, keyring)).map_err(|e| e.to_string())
-            }
+        let app = App {
+            runtime,
+            ephemeral,
+            data_dir: paths.as_ref().map(|p| p.data.clone()),
+            core: OnceLock::new(),
+            error: std::sync::Mutex::new(String::new()),
+            vault: None,
+            config: std::sync::Mutex::new(None),
         };
-        if let Err(e) = &core {
-            tracing::error!("core didn't start: {e}");
+        let Some(paths) = paths else {
+            app.set_error("Couldn't find a data directory for Nevermore.".into());
+            return app;
+        };
+        let mut config = Config::new(paths.clone());
+        // Test mode only: point at specific relays (e.g. a local nak relay).
+        if ephemeral && let Some(list) = std::env::args().find_map(|a| a.strip_prefix("--relays=").map(str::to_owned)) {
+            config.relays = list.split(',').map(str::to_owned).collect();
+            config.discovery_relays.clear();
         }
-        App { runtime, ephemeral, core }
+        let keyring = if ephemeral {
+            Keyring::in_memory()
+        } else if Keyring::system_available() {
+            Keyring::system()
+        } else if Keyring::vault_exists(&paths.data) {
+            // No system keyring: secrets are in the passphrase vault.
+            *app.config.lock().unwrap() = Some(config);
+            return App { vault: Some(if Keyring::vault_exists(&paths.data) { "unlock" } else { "create" }), ..app };
+        } else if !paths.data.join("events.db").exists() {
+            // First run without a keyring: offer a vault. (Not when there's
+            // already a database: its key is in a keyring that isn't
+            // running right now, and a new vault couldn't open it.)
+            *app.config.lock().unwrap() = Some(config);
+            return App { vault: Some("create"), ..app };
+        } else {
+            Keyring::system()
+        };
+        let started = app.runtime.block_on(Core::start(config, keyring));
+        match started {
+            Ok(core) => {
+                let _ = app.core.set(core);
+            }
+            Err(e) => app.set_error(e.to_string()),
+        }
+        app
     });
+}
+
+impl App {
+    fn set_error(&self, e: String) {
+        tracing::error!("core didn't start: {e}");
+        if let Ok(mut err) = self.error.lock() {
+            *err = e;
+        }
+    }
+
+    /// Why the core isn't running, if it isn't.
+    pub fn start_error(&self) -> Option<String> {
+        if self.core.get().is_some() {
+            return None;
+        }
+        Some(self.error.lock().map(|e| e.clone()).unwrap_or_default())
+    }
+}
+
+/// Open (or create) the passphrase vault and start the core with it.
+pub fn unlock_vault(passphrase: &str) -> Result<(), String> {
+    let app = get();
+    let dir = app.data_dir.clone().ok_or("no data folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let keyring = Keyring::vault(&dir, passphrase).map_err(|e| e.to_string())?;
+    let config = app.config.lock().map_err(|_| "busy")?.take().ok_or("already started")?;
+    match app.runtime.block_on(Core::start(config.clone(), keyring)) {
+        Ok(core) => {
+            let _ = app.core.set(core);
+            Ok(())
+        }
+        Err(e) => {
+            *app.config.lock().map_err(|_| "busy")? = Some(config);
+            Err(e.to_string())
+        }
+    }
 }
 
 pub fn get() -> &'static App {
@@ -62,7 +132,7 @@ pub fn get() -> &'static App {
 
 /// The core, if it started.
 pub fn core() -> Option<Arc<Core>> {
-    get().core.as_ref().ok().cloned()
+    get().core.get().cloned()
 }
 
 pub fn spawn<F>(future: F) -> tokio::task::AbortHandle

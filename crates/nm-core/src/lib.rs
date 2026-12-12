@@ -28,12 +28,14 @@ pub mod mcp;
 pub mod mentions;
 pub mod migration;
 pub mod nests;
+pub mod network;
 pub mod nip85;
 pub mod polls;
 pub mod pow;
 mod prefs;
 pub mod profile_tabs;
 mod publish;
+pub mod relay_auth;
 pub mod relay_info;
 mod relays;
 pub mod semantic;
@@ -172,6 +174,7 @@ impl Paths {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Config {
     pub paths: Paths,
     pub relays: Vec<String>,
@@ -195,6 +198,10 @@ pub struct Core {
     keyring: Arc<Keyring>,
     accounts: RwLock<Accounts>,
     signer: RwLock<Option<RemoteSigner>>,
+    /// NIP-42 sign-in, for relays you've allowed.
+    auth: relay_auth::AuthGate,
+    /// The proxy settings this session started with.
+    network: network::NetworkSettings,
     events: broadcast::Sender<CoreEvent>,
     data_dir: PathBuf,
     /// Relays from settings: where we look for the account's own lists.
@@ -254,7 +261,14 @@ impl Core {
             config.relays = saved.relays;
         }
         let blocked_relays = relays::BlockedRelays::default();
-        let client = Client::builder()
+        let auth = relay_auth::AuthGate::new(&saved_prefs.auth_relays);
+        let network = network::NetworkSettings::load(&data_dir);
+        network::set_http_proxy(&network);
+        let mut builder = Client::builder().authenticator(auth.clone());
+        if let Some(proxy) = network::relay_proxy(&network) {
+            builder = builder.proxy(proxy);
+        }
+        let client = builder
             .database(store.clone())
             .gossip(gossip)
             .gossip_config(gossip_config)
@@ -289,6 +303,8 @@ impl Core {
             keyring: Arc::new(keyring),
             accounts: RwLock::new(accounts),
             signer: RwLock::new(None),
+            auth,
+            network,
             events,
             data_dir,
             bootstrap_relays,
@@ -361,6 +377,7 @@ impl Core {
     /// Sign out the active account and forget its signer connection.
     pub async fn sign_out(&self) -> Result<(), CoreError> {
         let Some(signer) = self.signer.write().await.take() else { return Ok(()) };
+        self.auth.set_signer(None);
         let account = signer.account();
         nm_signer::forget(&account, &self.keyring)?;
         let mut accounts = self.accounts.write().await;
@@ -374,6 +391,7 @@ impl Core {
         let account = signer.account();
         // A new session: no list may be edited until this account's are in.
         *self.lists_loaded.write().await = None;
+        self.auth.set_signer(Some(signer.clone()));
         *self.signer.write().await = Some(signer);
         tracing::debug!("signer stored");
         {

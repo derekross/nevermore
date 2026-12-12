@@ -27,7 +27,7 @@ Window {
             if (Session.state === "signedIn") root.lastNpub = Session.npub
             if (Session.state === "signedIn" && root.arg("open") === "write" && !articleEditor.visible) { articleEditor.startNew(); articleEditor.open() }
             if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
-            if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
+            if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open(); if (root.arg("settingsend").length > 0) settingsEndTimer.start(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
             if (Session.state === "signedIn" && root.arg("open") === "compose") { composer.compose(); if (root.arg("mode").length > 0) composer.testMode(root.arg("mode")) }
             // Test hooks: type into a new note (mention suggestions); with
             // --mention-post, pick the first suggestion and post it.
@@ -471,6 +471,7 @@ Window {
     PromptDialog { id: prompt }
     // Test hook (--gallery=url,url…): the large viewer with several items.
     ImageViewer { id: testGallery }
+    Timer { id: settingsEndTimer; interval: 3000; onTriggered: settingsPanel.testScrollToEnd() }
     Timer { id: emojiTimer; interval: 800; onTriggered: composer.testEmoji() }
     // Test hook (--open=quote): quote the first note once the feed has loaded.
     Timer { id: quoteTimer; interval: 4000; onTriggered: { const n = root.selectedNote(); if (n) root.openQuote(n.id, n.pubkey, n.author, n.content) } }

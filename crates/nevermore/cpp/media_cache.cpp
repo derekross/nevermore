@@ -1,5 +1,7 @@
 #include "nevermore/cpp/media_cache.h"
 
+#include <QtNetwork/QNetworkProxy>
+
 #include <QtCore/QList>
 #include <QtCore/QMetaObject>
 #include <QtCore/QMutex>
@@ -47,5 +49,12 @@ void clear_media_cache() {
     for (const auto& cache : caches) {
         if (cache) QMetaObject::invokeMethod(cache.data(), "clear", Qt::QueuedConnection);
     }
+}
+
+void set_socks_proxy(const QString& host, std::int32_t port)
+{
+    QNetworkProxy proxy(QNetworkProxy::Socks5Proxy, host, static_cast<quint16>(port));
+    proxy.setCapabilities(proxy.capabilities() | QNetworkProxy::HostNameLookupCapability);
+    QNetworkProxy::setApplicationProxy(proxy);
 }
 }

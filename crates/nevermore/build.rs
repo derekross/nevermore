@@ -3,6 +3,7 @@ use qt_build_utils::QResourceFile;
 
 const QML: &[&str] = &[
     "qml/Main.qml",
+    "qml/Unlock.qml",
     "qml/components/Avatar.qml",
     "qml/components/Chip.qml",
     "qml/components/ColumnBuilder.qml",
@@ -147,6 +148,7 @@ fn main() {
             "src/session.rs",
             "src/timeline.rs",
             "src/media_cache.rs",
+            "src/vault.rs",
         ])
         .qrc_resources(QResources::new().resource(fonts))
         .build();

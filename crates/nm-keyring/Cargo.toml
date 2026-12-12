@@ -11,3 +11,6 @@ keyring = "4.2"
 thiserror.workspace = true
 zeroize = { version = "1", features = ["derive"] }
 getrandom = "0.3"
+# The passphrase vault (only when there is no system keyring).
+scrypt = { version = "0.12", default-features = false }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }

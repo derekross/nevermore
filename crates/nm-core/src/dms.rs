@@ -438,7 +438,7 @@ impl Core {
         }
         let mut urls = vec![rumor.content.trim().to_string()];
         urls.extend(rumor.tags.iter().filter(|t| t.kind() == "fallback").filter_map(|t| t.content()).map(String::from));
-        let http = reqwest::Client::builder()
+        let http = crate::network::http()
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| CoreError::Publish(e.to_string()))?;

@@ -23,7 +23,7 @@ serde.workspace = true
 serde_json = "1"
 dirs.workspace = true
 tracing = "0.1"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "socks"] }
 # One TLS crypto provider for the whole process (ring, as nostr-sdk uses).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sha2 = "0.11"

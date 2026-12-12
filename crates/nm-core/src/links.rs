@@ -52,7 +52,7 @@ pub fn youtube_id(url: &str) -> Option<String> {
 }
 
 fn http() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::network::http()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::limited(4))
         .user_agent("Mozilla/5.0 (compatible; Nevermore link preview)")

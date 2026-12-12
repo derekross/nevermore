@@ -17,6 +17,7 @@ mod ffi {
 
         fn install_media_cache(engine: Pin<&mut QQmlApplicationEngine>, dir: &QString, max_bytes: i64);
         fn clear_media_cache();
+        fn set_socks_proxy(host: &QString, port: i32);
     }
 }
 
@@ -53,4 +54,15 @@ pub fn size(data: &Path) -> u64 {
             .sum()
     }
     walk(&dir(data))
+}
+
+/// Route Qt's picture loading through the SOCKS5 proxy when Settings ›
+/// Relays › Proxy is set to "All".
+pub fn apply_proxy(settings: &nm_core::network::NetworkSettings) {
+    if settings.mode != nm_core::network::ProxyMode::All {
+        return;
+    }
+    if let Some(addr) = settings.address() {
+        ffi::set_socks_proxy(&cxx_qt_lib::QString::from(addr.ip().to_string().as_str()), i32::from(addr.port()));
+    }
 }

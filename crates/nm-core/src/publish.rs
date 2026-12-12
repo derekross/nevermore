@@ -298,6 +298,28 @@ impl Core {
         self.publish(builder, PowChoice::Off, MiningJob::new()).await
     }
 
+    /// Relays that asked you to sign in (NIP-42) and haven't been allowed.
+    pub fn relay_auth_requests(&self) -> Vec<String> {
+        self.auth.requests()
+    }
+
+    /// Allow (or stop allowing) a relay to have you sign in. Allowing it
+    /// reconnects, so it can ask again and get an answer.
+    pub async fn set_relay_auth(self: &Arc<Self>, url: &str, allow: bool) -> Result<(), CoreError> {
+        let key = crate::relay_auth::key(url);
+        let mut prefs = self.prefs().await;
+        prefs.auth_relays.retain(|u| crate::relay_auth::key(u) != key);
+        if allow {
+            prefs.auth_relays.push(key.clone());
+        }
+        self.set_prefs(prefs).await?;
+        if allow && let Ok(relay) = RelayUrl::parse(&key) {
+            let _ = self.client.disconnect_relay(&relay).await;
+            let _ = self.client.try_connect_relay(&relay, Duration::from_secs(5)).await;
+        }
+        Ok(())
+    }
+
     /// Current posting preferences.
     pub async fn prefs(&self) -> crate::prefs::Prefs {
         self.prefs.read().await.clone()
@@ -314,6 +336,7 @@ impl Core {
     pub(crate) async fn set_prefs_quietly(&self, prefs: crate::prefs::Prefs) -> Result<(), CoreError> {
         let prefs = prefs.sanitized();
         prefs.save(&self.data_dir)?;
+        self.auth.set_allowed(&prefs.auth_relays);
         *self.prefs.write().await = prefs;
         self.load_safelist().await;
         // Some prefs change what columns collapse.

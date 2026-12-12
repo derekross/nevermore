@@ -68,7 +68,7 @@ pub async fn search(query: &str) -> Result<Vec<Gif>, CoreError> {
         nostr_sdk::prelude::Url::parse_with_params(&format!("{API}/search"), [("q", q)]).expect("valid url")
     };
     url.query_pairs_mut().append_pair("limit", &LIMIT.to_string()).append_pair("offset", "0");
-    let client = reqwest::Client::builder()
+    let client = crate::network::http()
         .timeout(Duration::from_secs(10))
         .https_only(true)
         .build()

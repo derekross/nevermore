@@ -13,6 +13,8 @@ use std::sync::Mutex;
 
 use zeroize::Zeroizing;
 
+mod vault;
+
 const SERVICE: &str = "nevermore";
 
 /// A named secret. Account-scoped secrets use the account's hex pubkey.
@@ -52,6 +54,10 @@ pub enum KeyringError {
     Damaged(&'static str),
     #[error("could not generate random bytes")]
     Random,
+    #[error("that passphrase doesn't open this computer's Nevermore vault")]
+    WrongPassphrase,
+    #[error("choose a passphrase of at least 8 characters")]
+    WeakPassphrase,
 }
 
 fn map(e: keyring::Error) -> KeyringError {
@@ -125,6 +131,24 @@ impl Keyring {
     /// The OS keyring (Secret Service, macOS Keychain, Windows Credential Manager).
     pub fn system() -> Self {
         Self { backend: std::sync::Arc::new(OsBackend) }
+    }
+
+    /// Is the OS keyring there to use? (A bare window manager may have no
+    /// Secret Service running.)
+    pub fn system_available() -> bool {
+        !matches!(OsBackend.get("database-key"), Err(KeyringError::Unavailable))
+    }
+
+    /// Has this computer a passphrase vault (made when there was no system
+    /// keyring)?
+    pub fn vault_exists(data_dir: &std::path::Path) -> bool {
+        vault::Vault::exists(data_dir)
+    }
+
+    /// Secrets in a passphrase-encrypted vault in `data_dir`, created there
+    /// the first time. Only for computers without a system keyring.
+    pub fn vault(data_dir: &std::path::Path, passphrase: &str) -> Result<Self, KeyringError> {
+        Ok(Self { backend: std::sync::Arc::new(vault::Vault::open(data_dir, passphrase)?) })
     }
 
     /// A keyring that lives only in memory. For tests. Clones share it.

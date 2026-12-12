@@ -33,6 +33,13 @@ pub mod qobject {
         #[qproperty(QString, relay_error, cxx_name = "relayError", READ, NOTIFY = changed)]
         /// NIP-11 information by relay URL (Settings › Relays).
         #[qproperty(QString, relay_details_json, cxx_name = "relayDetailsJson", READ, NOTIFY = settings_changed)]
+        /// NIP-42 sign-in: {"requests": [url], "allowed": [url]}.
+        #[qproperty(QString, relay_auth_json, cxx_name = "relayAuthJson", READ, NOTIFY = settings_changed)]
+        /// Proxy settings: {"mode": "off"|"all"|"onion", "proxy": "ip:port",
+        /// "running": the mode in use since startup}.
+        #[qproperty(QString, network_json, cxx_name = "networkJson", READ, NOTIFY = settings_changed)]
+        /// Why the last proxy change wasn't saved (empty when it was).
+        #[qproperty(QString, network_error, cxx_name = "networkError", READ, NOTIFY = settings_changed)]
         /// Says a relay-list change worked (shown briefly).
         #[qproperty(QString, relay_done, cxx_name = "relayDone", READ, NOTIFY = changed)]
         type Session = super::SessionRust;
@@ -58,6 +65,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "loadRelayDetails"]
         fn load_relay_details(self: Pin<&mut Session>, refresh: bool);
+        /// Allow (or stop allowing) a relay to have you sign in (NIP-42).
+        #[qinvokable]
+        #[cxx_name = "setRelayAuth"]
+        fn set_relay_auth(self: Pin<&mut Session>, url: &QString, allow: bool);
+        /// Save proxy settings (they apply after a restart).
+        #[qinvokable]
+        #[cxx_name = "setNetwork"]
+        fn set_network(self: Pin<&mut Session>, mode: &QString, proxy: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadNetwork"]
+        fn load_network(self: Pin<&mut Session>);
 
         #[qinvokable]
         #[cxx_name = "addRelay"]
@@ -117,6 +135,9 @@ pub struct SessionRust {
     relay_config_json: QString,
     relay_pending: QString,
     relay_details_json: QString,
+    relay_auth_json: QString,
+    network_json: QString,
+    network_error: QString,
     relay_error: QString,
     relay_done: QString,
 }
@@ -137,6 +158,9 @@ impl Default for SessionRust {
             relay_config_json: QString::from("{}"),
             relay_pending: QString::default(),
             relay_details_json: QString::from("{}"),
+            relay_auth_json: QString::from("{}"),
+            network_json: QString::from("{}"),
+            network_error: QString::default(),
             relay_error: QString::default(),
             relay_done: QString::default(),
         }
@@ -249,8 +273,52 @@ impl qobject::Session {
             urls.retain(|u| !c.blocked.contains(u));
             let details = core.relay_info(&urls, refresh).await;
             let json = serde_json::to_string(&details).unwrap_or_else(|_| "{}".into());
+            let auth = auth_json(&core).await;
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().relay_details_json = QString::from(json.as_str());
+                this.as_mut().rust_mut().relay_auth_json = QString::from(auth.as_str());
+                this.settings_changed();
+            });
+        });
+    }
+
+    pub fn load_network(mut self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let json = network_json(&core);
+        self.as_mut().rust_mut().network_json = QString::from(json.as_str());
+        self.settings_changed();
+    }
+
+    pub fn set_network(mut self: Pin<&mut Self>, mode: &QString, proxy: &QString) {
+        use nm_core::network::{NetworkSettings, ProxyMode};
+        let Some(core) = app::core() else { return };
+        let mode = match mode.to_string().as_str() {
+            "all" => ProxyMode::All,
+            "onion" => ProxyMode::Onion,
+            _ => ProxyMode::Off,
+        };
+        let result = core.set_network_settings(NetworkSettings { mode, proxy: proxy.to_string().trim().to_string() });
+        let error = result.err().map(|e| e.to_string()).unwrap_or_default();
+        let json = network_json(&core);
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.network_error = QString::from(error.as_str());
+            r.network_json = QString::from(json.as_str());
+        }
+        self.settings_changed();
+    }
+
+    pub fn set_relay_auth(self: Pin<&mut Self>, url: &QString, allow: bool) {
+        let Some(core) = app::core() else { return };
+        let url = url.to_string();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            if let Err(e) = core.set_relay_auth(&url, allow).await {
+                tracing::warn!("couldn't change relay sign-in: {e}");
+            }
+            let auth = auth_json(&core).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().relay_auth_json = QString::from(auth.as_str());
                 this.settings_changed();
             });
         });
@@ -364,9 +432,9 @@ impl qobject::Session {
 
 impl cxx_qt::Initialize for qobject::Session {
     fn initialize(self: Pin<&mut Self>) {
-        let core = match &app::get().core {
-            Ok(core) => core.clone(),
-            Err(e) => return self.set("unavailable", e),
+        let Some(core) = app::core() else {
+            let e = app::get().start_error().unwrap_or_default();
+            return self.set("unavailable", &e);
         };
         // Test mode only: sign in with a throwaway bunker from the environment
         // (never argv). Ignored unless started with --ephemeral.
@@ -401,4 +469,16 @@ impl cxx_qt::Initialize for qobject::Session {
             }
         });
     }
+}
+
+async fn auth_json(core: &std::sync::Arc<nm_core::Core>) -> String {
+    serde_json::json!({ "requests": core.relay_auth_requests(), "allowed": core.prefs().await.auth_relays }).to_string()
+}
+
+/// What the proxy settings show; "running" is what this session started with.
+fn network_json(core: &std::sync::Arc<nm_core::Core>) -> String {
+    let saved = core.network_settings();
+    let running = core.network_running();
+    serde_json::json!({ "mode": saved.mode, "proxy": saved.proxy, "running": running.mode, "runningProxy": running.proxy })
+        .to_string()
 }

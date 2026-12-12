@@ -143,7 +143,7 @@ impl Core {
         if wanted.is_empty() {
             return out;
         }
-        let Ok(http) = reqwest::Client::builder()
+        let Ok(http) = crate::network::http()
             .timeout(Duration::from_secs(6))
             .redirect(reqwest::redirect::Policy::limited(3))
             .user_agent("Nevermore")

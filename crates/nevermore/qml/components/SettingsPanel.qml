@@ -23,6 +23,8 @@ Popup {
     property string tab: "appearance"
     /// Open the compromised-key steps for an old key.
     function startMigration(key) { tab = "compromised"; oldKeyField.text = key; migration.load(key) }
+    // Test hook (--settingsend=1): scroll the tab to its end.
+    function testScrollToEnd() { scroller.ScrollBar.vertical.position = 1 - scroller.ScrollBar.vertical.size }
     onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); if (tab === "media") Actions.loadMediaCacheSize() }
     readonly property var tabs: [
         { key: "appearance", label: "Appearance" },
@@ -1049,6 +1051,83 @@ Popup {
                             removeLabel: "Disconnect from " + modelData.url
                             onRemove: Session.removeRelay(modelData.url)
                         }
+                    }
+
+                    // ---- NIP-42 sign-in
+                    SectionTitle { text: "Relay sign-in" }
+                    Quiet { text: "Some relays ask who you are before they serve you (often DM inboxes and paid relays). Signing in tells that relay your public key; your signer signs it. Nevermore only signs in where you allow it." }
+                    readonly property var auth: JSON.parse(Session.relayAuthJson || "{}")
+                    Quiet {
+                        visible: (parent.auth.requests || []).length === 0 && (parent.auth.allowed || []).length === 0
+                        text: "No relay has asked yet."
+                    }
+                    Repeater {
+                        model: parent.auth.requests || []
+                        RowLayout {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text { Layout.fillWidth: true; text: modelData + " asked you to sign in"; textFormat: Text.PlainText; elide: Text.ElideMiddle
+                                color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                            SmallButton { text: "Allow"; onClicked: Session.setRelayAuth(modelData, true) }
+                        }
+                    }
+                    Repeater {
+                        model: parent.auth.allowed || []
+                        RowLayout {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text { Layout.fillWidth: true; text: modelData + " · allowed"; textFormat: Text.PlainText; elide: Text.ElideMiddle
+                                color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
+                            SmallButton { text: "Stop"; onClicked: Session.setRelayAuth(modelData, false) }
+                        }
+                    }
+
+                    // ---- Tor / SOCKS5
+                    SectionTitle { text: "Proxy (Tor)" }
+                    Quiet { text: "Route connections through a SOCKS5 proxy, such as Tor at 127.0.0.1:9050. \"Everything\" covers relays, pictures, link previews, uploads, GIF search and wallet lookups, with names looked up by the proxy. Audio rooms and live video can't use a SOCKS proxy and connect directly. Changes apply after you restart Nevermore." }
+                    readonly property var net: JSON.parse(Session.networkJson || "{}")
+                    Component.onCompleted: Session.loadNetwork()
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: [{ key: "off", label: "Off" }, { key: "all", label: "Everything" }, { key: "onion", label: ".onion relays only" }]
+                            SmallButton {
+                                required property var modelData
+                                text: (parent.parent.net.mode === modelData.key ? "● " : "") + modelData.label
+                                onClicked: Session.setNetwork(modelData.key, proxyField.text.length > 0 ? proxyField.text : "127.0.0.1:9050")
+                                Accessible.name: "Proxy: " + modelData.label
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        TextField {
+                            id: proxyField
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            text: parent.parent.net.proxy || ""
+                            placeholderText: "127.0.0.1:9050"
+                            placeholderTextColor: Skin.textMuted
+                            color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12
+                            background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
+                                border.width: proxyField.activeFocus ? 2 : 1; border.color: proxyField.activeFocus ? Skin.link : Skin.line }
+                            Accessible.name: "Proxy address (ip:port)"
+                        }
+                        SmallButton { text: "Save"; onClicked: Session.setNetwork(parent.parent.net.mode || "off", proxyField.text) }
+                    }
+                    Quiet {
+                        visible: Session.networkError.length > 0
+                        text: Session.networkError
+                        color: Skin.dangerText
+                    }
+                    Quiet {
+                        readonly property var n: parent.net
+                        visible: n.mode !== undefined && (n.mode !== n.running || n.proxy !== n.runningProxy)
+                        text: "Saved. Restart Nevermore to use it (in use now: " + (n.running === "all" ? "everything through " + n.runningProxy : n.running === "onion" ? ".onion relays through " + n.runningProxy : "no proxy") + ")."
                     }
                 }
                 Item { Layout.preferredHeight: 16 }

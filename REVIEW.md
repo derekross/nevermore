@@ -147,6 +147,15 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Compromised keys: the banner adds "View claim" and, if you follow the old key, "Follow new,
   unfollow old" (one change to your follow list). Replying to or messaging a key people you trust
   say is compromised shows a warning above the text box.
+- [ ] Relay sign-in (NIP-42): relays that ask who you are are listed in Settings › Relays › Relay
+  sign-in; Nevermore signs in (through your signer) only where you press Allow. Stop takes it back.
+- [ ] Proxy (Tor): Settings › Relays › Proxy. "Everything" sends relays, pictures, link previews,
+  uploads, GIF search and wallet lookups through a SOCKS5 proxy (names resolved by the proxy);
+  ".onion relays only" just those. Applies after a restart. Audio rooms and video connect directly.
+- [ ] No system keyring: on first run Nevermore asks for a passphrase and keeps its secrets in an
+  encrypted vault (scrypt + ChaCha20-Poly1305) in the data folder; later launches ask to unlock.
+  If a database already exists (its key is in a keyring that isn't running), it says to start the
+  keyring instead of making a vault. Try it: run with no Secret Service and a fresh data folder.
 - [ ] Rows reused while scrolling no longer keep an empty avatar or a "Show preview" link
   for people you follow.
 

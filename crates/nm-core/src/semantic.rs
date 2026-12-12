@@ -170,8 +170,7 @@ impl Core {
         let partial = dir.with_extension("download");
         let _ = std::fs::remove_dir_all(&partial);
         std::fs::create_dir_all(&partial).map_err(|e| err(e.to_string()))?;
-        let http =
-            reqwest::Client::builder().timeout(Duration::from_secs(300)).build().map_err(|e| err(e.to_string()))?;
+        let http = crate::network::http().timeout(Duration::from_secs(300)).build().map_err(|e| err(e.to_string()))?;
         for (name, want) in FILES {
             let bytes = http
                 .get(format!("{MODEL_URL}/{name}"))

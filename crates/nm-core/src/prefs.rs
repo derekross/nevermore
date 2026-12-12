@@ -57,6 +57,8 @@ pub struct Prefs {
     /// Your reactions, in order (up to six). The first is what a click or
     /// `f` sends; the rest are a press-and-hold away.
     pub reactions: Vec<String>,
+    /// Relays you allow to know who you are (NIP-42 sign-in).
+    pub auth_relays: Vec<String>,
 }
 
 /// The reactions you start with.
@@ -96,6 +98,7 @@ impl Default for Prefs {
             ai_model: String::new(),
             safelist: Vec::new(),
             reactions: DEFAULT_REACTIONS.iter().map(|r| r.to_string()).collect(),
+            auth_relays: Vec::new(),
         }
     }
 }
@@ -117,6 +120,14 @@ impl Prefs {
     /// Clamp values from the UI to something sane.
     pub fn sanitized(mut self) -> Self {
         self.pow_bits = self.pow_bits.min(32);
+        self.auth_relays = self
+            .auth_relays
+            .iter()
+            .map(|u| crate::relay_auth::key(u))
+            .filter(|u| u.starts_with("wss://") || u.starts_with("ws://"))
+            .collect();
+        self.auth_relays.sort();
+        self.auth_relays.dedup();
         self.safelist.retain(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
         self.safelist.sort();
         self.safelist.dedup();

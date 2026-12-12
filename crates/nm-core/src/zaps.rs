@@ -261,7 +261,7 @@ impl Core {
             .ok_or_else(|| zap_err("they don't have a lightning address in their profile"))?;
 
         let http =
-            reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| zap_err(e.to_string()))?;
+            crate::network::http().timeout(Duration::from_secs(15)).build().map_err(|e| zap_err(e.to_string()))?;
         let params: PayParams = http
             .get(endpoint.clone())
             .send()
@@ -476,8 +476,7 @@ impl Core {
             PROVIDERS.lock().await.insert(*recipient, None);
             return Ok(None);
         };
-        let http =
-            reqwest::Client::builder().timeout(Duration::from_secs(5)).https_only(true).build().map_err(|_| ())?;
+        let http = crate::network::http().timeout(Duration::from_secs(5)).https_only(true).build().map_err(|_| ())?;
         let params: PayParams = json_capped(http.get(endpoint).send().await.map_err(|_| ())?).await.map_err(|_| ())?;
         let key =
             params.allows_nostr.then_some(params.nostr_pubkey).flatten().and_then(|k| PublicKey::from_hex(&k).ok());
