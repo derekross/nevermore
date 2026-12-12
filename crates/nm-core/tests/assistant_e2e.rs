@@ -52,6 +52,38 @@ async fn column_notes_are_stored() {
     assert!(core.event(&note.id).await.is_some(), "and it's in the store");
     let recent = core.call_tool("recent_from_follows", &json!({ "hours": 24 })).await.unwrap();
     assert!(recent.to_string().contains("kept for later"), "{recent}");
+
+    // The newer read tools.
+    let mara_npub = mara.public_key().to_bech32().unwrap();
+    let trust = core.call_tool("trust_status", &json!({ "who": mara_npub })).await.unwrap();
+    assert!(trust.to_string().contains("follow"), "{trust}");
+    let why = core.call_tool("explain_item", &json!({ "id": note.id.to_hex() })).await.unwrap();
+    assert_eq!(why["in_columns_without_a_trust_bar"], "shown", "{why}");
+    let columns = core.call_tool("get_feed", &json!({})).await.unwrap();
+    assert_eq!(columns["columns"][0]["title"], "Notes", "{columns}");
+    let notes = core.call_tool("get_feed", &json!({ "column": "1" })).await.unwrap();
+    assert!(notes.to_string().contains("kept for later"), "{notes}");
+    let sample = core
+        .call_tool(
+            "sample_feed",
+            &json!({ "column": { "title": "Mara", "sources": [{ "kinds": [1], "who": "follows" }] } }),
+        )
+        .await
+        .unwrap();
+    assert!(sample["count"].as_u64().unwrap() >= 1, "{sample}");
+    assert!(core.call_tool("discover_hashtags", &json!({ "topic": "kept" })).await.is_ok());
+    let authors = core.call_tool("discover_authors", &json!({ "topic": "kept" })).await.unwrap();
+    assert!(authors.to_string().contains(&mara_npub), "{authors}");
+
+    // A zap is only a proposal; approving without a wallet fails and it
+    // isn't put back (a zap must never be retried by itself).
+    let queued = core.call_tool("propose_zap", &json!({ "to": note.id.to_hex(), "sats": 21 })).await.unwrap();
+    assert_eq!(queued["queued"], true, "{queued}");
+    let id = core.proposals().await[0].id;
+    assert!(core.approve_proposal(id).await.is_err());
+    assert!(core.proposals().await.is_empty());
+    let too_much = core.call_tool("propose_zap", &json!({ "to": note.id.to_hex(), "sats": 10_000_000 })).await;
+    assert!(too_much.is_err(), "over the per-zap limit isn't even queued");
     core.shutdown().await;
 }
 

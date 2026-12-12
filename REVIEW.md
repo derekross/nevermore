@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Assistant tools: trust_status, explain_item ("why is this collapsed?"), get_feed (your columns
+  and what one shows), sample_feed (try a column first), discover_hashtags, discover_authors, and
+  propose_zap (in the approval tray with any warning; limits apply; a failed zap is never retried).
 - [ ] Trust providers: "See what people you follow use" lists the NIP-85 rank providers in your
   follows' 10040 lists (most used first) with Use, which copies one into yours (their view of trust;
   how to pick up someone's Brainstorm service key).

@@ -255,6 +255,26 @@ impl qobject::Assistant {
                         };
                         (name, String::new())
                     }
+                    Action::Zap { recipient, event, message, warning, .. } => {
+                        let name = match PublicKey::from_hex(recipient).ok() {
+                            Some(pk) => core
+                                .profiles(&[pk])
+                                .await
+                                .first()
+                                .and_then(nm_core::display_name)
+                                .unwrap_or_else(|| crate::rows::short_npub(&pk)),
+                            None => recipient.clone(),
+                        };
+                        let about = match event.as_deref().and_then(|e| EventId::from_hex(e).ok()) {
+                            Some(id) => match core.event(&id).await {
+                                Some(e) => format!("To {name}, for: {}", nm_core::decks::clip(&e.content, 160)),
+                                None => format!("To {name}, for a note"),
+                            },
+                            None => format!("To {name}"),
+                        };
+                        let to_text = if warning.is_empty() { about } else { format!("{about}\n⚠ {warning}") };
+                        (message.clone(), to_text)
+                    }
                     Action::Column { form, .. } => {
                         // What it would show now, so you can judge it.
                         let mut items = Vec::new();

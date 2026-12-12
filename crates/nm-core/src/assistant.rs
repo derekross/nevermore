@@ -46,6 +46,16 @@ pub enum Action {
         form: crate::colform::ColumnForm,
         share: bool,
     },
+    /// A zap (optionally for a note). Your limits and budget apply, and
+    /// the wallet only pays after you approve.
+    Zap {
+        recipient: String,
+        event: Option<String>,
+        sats: u64,
+        message: String,
+        /// Why to be careful (compromised account, large amount), if any.
+        warning: String,
+    },
 }
 
 impl Action {
@@ -58,6 +68,7 @@ impl Action {
             Action::Follow { .. } => "Follow".into(),
             Action::Unfollow { .. } => "Unfollow".into(),
             Action::Column { form, .. } => format!("Add the column “{}”", clip(&form.title, 80)),
+            Action::Zap { sats, .. } => format!("Zap {sats} sats"),
         }
     }
 }
@@ -152,6 +163,41 @@ pub fn tools() -> Vec<Tool> {
                     "required":["title","sources"]},
                 "why":{"type":"string"}},"required":["column"]})
             },
+        },
+        Tool {
+            name: "trust_status",
+            description: "How someone relates to the user's web of trust (hop, rank 0-100, followed by how many of the user's follows, flagged by how many) and whether people the user trusts say their key was compromised or migrated. `who` is hex or npub.",
+            schema: || json!({"type":"object","properties":{"who":{"type":"string"}},"required":["who"]}),
+        },
+        Tool {
+            name: "explain_item",
+            description: "Why a note shows, or is collapsed, for the user: the spam and trust checks it passes or fails, the author's trust, mutes, and proof of work. `id` is hex, note1… or nevent1….",
+            schema: || json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}),
+        },
+        Tool {
+            name: "get_feed",
+            description: "The user's columns (no `column`), or what one column shows now (`column`: its title or position from 1). Use it to explain or refine a column.",
+            schema: || json!({"type":"object","properties":{"column":{"type":"string"},"limit":{"type":"integer","maximum":50}}}),
+        },
+        Tool {
+            name: "sample_feed",
+            description: "Try a column without proposing it: same `column` shape as propose_column. Returns how many posts it finds now and a sample, so you can tighten or loosen it first.",
+            schema: || json!({"type":"object","properties":{"column":{"type":"object"},"limit":{"type":"integer","maximum":30}},"required":["column"]}),
+        },
+        Tool {
+            name: "discover_hashtags",
+            description: "Hashtags used alongside a topic (words), from notes on this computer: how often, and how many of the people using them are in the user's network. Good for building a column's sources.",
+            schema: || json!({"type":"object","properties":{"topic":{"type":"string"},"limit":{"type":"integer","maximum":30}},"required":["topic"]}),
+        },
+        Tool {
+            name: "discover_authors",
+            description: "People who post about a topic (words or #hashtag): from notes on this computer and search relays, ranked by how much they post about it and their trust in the user's network.",
+            schema: || json!({"type":"object","properties":{"topic":{"type":"string"},"limit":{"type":"integer","maximum":30}},"required":["topic"]}),
+        },
+        Tool {
+            name: "propose_zap",
+            description: "Propose zapping someone (`who`) or a note (`to`, hex id; its author, or its zap split). Nothing is paid until the user approves; their per-zap limit and daily budget apply.",
+            schema: || json!({"type":"object","properties":{"who":{"type":"string"},"to":{"type":"string"},"sats":{"type":"integer","minimum":1},"message":{"type":"string"},"why":{"type":"string"}},"required":["sats"]}),
         },
         Tool {
             name: "propose_note",
@@ -438,6 +484,209 @@ impl Core {
                 };
                 self.propose(action, arg(args, "why")).await
             }
+            "trust_status" => {
+                let pk = pubkey(arg(args, "who"))?;
+                let status = self.attestation_status(&pk).await;
+                Ok(json!({
+                    "npub": pk.to_bech32().unwrap_or_default(),
+                    "trust": self.trust_json(&pk).await,
+                    "key_status": format!("{status:?}"),
+                    "confident": status.is_confident(),
+                }))
+            }
+            "explain_item" => {
+                let id = event_id(arg(args, "id"))?;
+                if self.event(&id).await.is_none() {
+                    self.fetch_by_ids(&[id], &[]).await;
+                }
+                let e = self.event(&id).await.ok_or(CoreError::NotFound)?;
+                let parent_at = match crate::reply_parents(&e).last() {
+                    Some(p) => self.event(p).await.map(|p| p.created_at),
+                    None => None,
+                };
+                let verdict = |v: nm_trust::verdict::Verdict| match v {
+                    nm_trust::verdict::Verdict::Show => "shown".to_string(),
+                    nm_trust::verdict::Verdict::Hide => "hidden (muted)".to_string(),
+                    nm_trust::verdict::Verdict::Collapse(r) => format!("collapsed: {}", r.describe()),
+                };
+                let open = self.judge(&e, Default::default(), parent_at).await;
+                let strict =
+                    self.judge(&e, nm_trust::verdict::Policy { min_rank: 5, network_rule: false }, parent_at).await;
+                let names = self.names_for(std::slice::from_ref(&e)).await;
+                Ok(json!({
+                    "note": UNTRUSTED,
+                    "item": self.note_json(&e, &names),
+                    "in_columns_without_a_trust_bar": verdict(open),
+                    "in_columns_with_min_rank_5": verdict(strict),
+                    "author_trust": self.trust_json(&e.pubkey).await,
+                    "muted": self.mutes().await.hides(&e),
+                    "proof_of_work_bits": crate::pow::pow_of(&e),
+                    "is_reply": crate::is_reply(&e),
+                }))
+            }
+            "get_feed" => {
+                let decks = self.decks().await;
+                let deck = decks.decks.get(decks.active.min(decks.decks.len().saturating_sub(1)));
+                let columns: Vec<&crate::decks::Column> = deck.map(|d| d.columns.iter().collect()).unwrap_or_default();
+                let want = arg(args, "column");
+                if want.is_empty() {
+                    let list: Vec<Value> = columns
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| json!({"position": i + 1, "title": c.title, "description": c.subtitle}))
+                        .collect();
+                    return Ok(json!({ "columns": list }));
+                }
+                let column = want
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| columns.get(n.saturating_sub(1)).copied())
+                    .or_else(|| columns.iter().find(|c| c.title.eq_ignore_ascii_case(want)).copied())
+                    .ok_or_else(|| CoreError::Publish(format!("no column called {want} in the active deck")))?;
+                let spec = column.as_spec().ok_or_else(|| {
+                    CoreError::Publish("that column is about the user personally (notifications or messages)".into())
+                })?;
+                let n = limit(args, 20, 50);
+                let notes = self.preview_spec(&spec, n).await;
+                let mut r = self.notes_result(notes, n).await;
+                r["column"] = json!({"title": column.title, "spec": crate::colform::ColumnForm::from_spec(&spec)});
+                Ok(r)
+            }
+            "sample_feed" => {
+                let column = args.get("column").cloned().unwrap_or(Value::Null);
+                let form: crate::colform::ColumnForm = serde_json::from_value(column)
+                    .map_err(|e| CoreError::Publish(format!("the column isn't in the right shape: {e}")))?;
+                let spec = form.to_spec(None).map_err(CoreError::Publish)?;
+                let n = limit(args, 10, 30);
+                let notes = self.preview_spec(&spec, n).await;
+                let mut r = self.notes_result(notes.clone(), n).await;
+                r["count"] = json!(notes.len());
+                Ok(r)
+            }
+            "discover_hashtags" => {
+                let topic = arg(args, "topic");
+                if topic.is_empty() {
+                    return Err(CoreError::Publish("topic is empty".into()));
+                }
+                let f = Filter::new().search(topic.trim_start_matches('#')).kind(Kind::TextNote).limit(1000);
+                let found: Vec<Event> = self.store.query(f).await.map(|s| s.into_iter().collect()).unwrap_or_default();
+                let network: std::collections::HashSet<PublicKey> = self.follows(&me).await.into_iter().collect();
+                let mut counts: std::collections::HashMap<
+                    String,
+                    (usize, std::collections::HashSet<PublicKey>, usize),
+                > = std::collections::HashMap::new();
+                for e in &found {
+                    for t in e.tags.hashtags() {
+                        let t = t.to_lowercase();
+                        let entry = counts.entry(t).or_default();
+                        entry.0 += 1;
+                        if entry.1.insert(e.pubkey) && network.contains(&e.pubkey) {
+                            entry.2 += 1;
+                        }
+                    }
+                }
+                let mut tags: Vec<_> = counts.into_iter().filter(|(_, c)| c.1.len() >= 2).collect();
+                tags.sort_by(|a, b| b.1.2.cmp(&a.1.2).then(b.1.1.len().cmp(&a.1.1.len())).then(a.0.cmp(&b.0)));
+                let out: Vec<Value> = tags
+                    .into_iter()
+                    .take(limit(args, 15, 30))
+                    .map(|(t, c)| json!({"hashtag": t, "notes": c.0, "people": c.1.len(), "people_you_follow": c.2}))
+                    .collect();
+                Ok(json!({ "searched_notes": found.len(), "hashtags": out }))
+            }
+            "discover_authors" => {
+                let topic = arg(args, "topic");
+                if topic.is_empty() {
+                    return Err(CoreError::Publish("topic is empty".into()));
+                }
+                let mut found: Vec<Event> = Vec::new();
+                if let Some(tag) = topic.strip_prefix('#') {
+                    let f = Filter::new().hashtag(tag.to_lowercase()).kind(Kind::TextNote).limit(500);
+                    found.extend(
+                        self.store.query(f).await.map(|s| s.into_iter().collect::<Vec<_>>()).unwrap_or_default(),
+                    );
+                } else {
+                    let f = Filter::new().search(topic).kind(Kind::TextNote).limit(500);
+                    found.extend(
+                        self.store
+                            .query(f.clone())
+                            .await
+                            .map(|s| s.into_iter().collect::<Vec<_>>())
+                            .unwrap_or_default(),
+                    );
+                    let relays = self.search_relays().await;
+                    if !relays.is_empty()
+                        && let Ok(more) = self
+                            .client
+                            .fetch_events(ReqTarget::manual(
+                                relays.into_iter().map(|r| (r, vec![f.clone().limit(100)])),
+                            ))
+                            .timeout(std::time::Duration::from_secs(6))
+                            .await
+                    {
+                        found.extend(more);
+                    }
+                }
+                found.sort_by_key(|e| e.id);
+                found.dedup_by_key(|e| e.id);
+                let mut per: std::collections::HashMap<PublicKey, usize> = std::collections::HashMap::new();
+                for e in &found {
+                    *per.entry(e.pubkey).or_default() += 1;
+                }
+                let mut scored = Vec::new();
+                for (pk, n) in per {
+                    let score = self.score(&pk).await;
+                    if score.flagged_by > 0 {
+                        continue;
+                    }
+                    scored.push((pk, n, score.rank));
+                }
+                scored.sort_by(|a, b| (b.1 * (b.2 as usize + 10)).cmp(&(a.1 * (a.2 as usize + 10))));
+                scored.truncate(limit(args, 15, 30));
+                let who: Vec<PublicKey> = scored.iter().map(|s| s.0).collect();
+                let profiles = self.profiles(&who).await;
+                let out: Vec<Value> = scored
+                    .iter()
+                    .map(|(pk, n, rank)| {
+                        let name = profiles.iter().find(|p| p.pubkey == *pk).and_then(crate::display_name).unwrap_or_default();
+                        json!({"npub": pk.to_bech32().unwrap_or_default(), "name": clip(&name, 80), "posts_about_it": n, "trust_rank": rank})
+                    })
+                    .collect();
+                Ok(json!({ "note": UNTRUSTED, "people": out }))
+            }
+            "propose_zap" => {
+                let sats = args.get("sats").and_then(|v| v.as_u64()).unwrap_or(0);
+                if sats == 0 {
+                    return Err(CoreError::Publish("choose an amount in sats".into()));
+                }
+                let event = match arg(args, "to") {
+                    "" => None,
+                    to => Some(event_id(to)?),
+                };
+                let recipient = match (arg(args, "who"), event) {
+                    ("", Some(id)) => {
+                        if self.event(&id).await.is_none() {
+                            self.fetch_by_ids(&[id], &[]).await;
+                        }
+                        self.event(&id).await.ok_or(CoreError::NotFound)?.pubkey
+                    }
+                    ("", None) => return Err(CoreError::Publish("say who to zap (`who`) or which note (`to`)".into())),
+                    (who, _) => pubkey(who)?,
+                };
+                // Over the hard limits: say so now rather than queue it.
+                self.check_zap_limits(sats).await?;
+                let message = clip(arg(args, "message"), 200);
+                let target = crate::ZapTarget { recipient, event, sats, message: message.clone() };
+                let warning = self.zap_warning(&target).await.unwrap_or_default();
+                let action = Action::Zap {
+                    recipient: recipient.to_hex(),
+                    event: event.map(|e| e.to_hex()),
+                    sats,
+                    message,
+                    warning,
+                };
+                self.propose(action, arg(args, "why")).await
+            }
             other => Err(CoreError::Publish(format!("no tool named {other}"))),
         }
     }
@@ -556,6 +805,11 @@ impl Core {
                 let pk = PublicKey::from_hex(pubkey).map_err(|_| CoreError::NotFound)?;
                 self.set_following(&pk, matches!(p.action, Action::Follow { .. })).await.map(|_| ())
             }
+            Action::Zap { recipient, event, sats, message, .. } => {
+                let recipient = PublicKey::from_hex(recipient).map_err(|_| CoreError::NotFound)?;
+                let event = event.as_deref().map(EventId::from_hex).transpose().map_err(|_| CoreError::NotFound)?;
+                self.zap(crate::ZapTarget { recipient, event, sats: *sats, message: message.clone() }).await.map(|_| ())
+            }
             Action::Column { form, share: default_share } => {
                 // Added first (nothing to sign); sharing is a second step, and
                 // if only that fails the column stays and isn't proposed again.
@@ -580,8 +834,9 @@ impl Core {
                 Ok(())
             }
         };
-        if result.is_err() {
-            // Put it back so it can be tried again.
+        // Put it back so it can be tried again; not a zap, which may have
+        // partly paid (a split) and must never pay twice.
+        if result.is_err() && !matches!(p.action, Action::Zap { .. }) {
             self.proposals.write().await.waiting.push(p);
             let _ = self.events.send(CoreEvent::Proposals);
         }
