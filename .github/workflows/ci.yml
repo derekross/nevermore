@@ -56,13 +56,10 @@ jobs:
           go install github.com/fiatjaf/nak@v0.22.3
           export PATH="$HOME/go/bin:$PATH"
           cargo test --workspace --locked -- --ignored --skip bench
-      - name: Offscreen smoke test
-        env:
-          QT_QPA_PLATFORM: offscreen
+      - name: QML lint and offscreen smoke test
         run: |
           cargo build --locked -p nevermore
-          ./target/debug/nevermore --ephemeral --relays=ws://127.0.0.1:1 --screenshot=/tmp/smoke.png
-          test -s /tmp/smoke.png
+          scripts/qml-check.sh target/debug/nevermore
 
   supply-chain:
     runs-on: ubuntu-latest

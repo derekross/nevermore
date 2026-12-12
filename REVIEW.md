@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] CI: `scripts/qml-check.sh` runs qmllint over all QML (against the generated module) and an
+  offscreen launch that fails on any QML error. (A standalone qmltestrunner suite doesn't fit: nearly
+  every component needs the Rust module.)
 - [ ] NIP-77 rank cards: with a trust provider set, cards for people two or more of your follows
   follow sync into the local store by negentropy (only missing/changed ones download); later
   launches read ranks from the store before asking relays. Relays without NIP-77 fall back to the

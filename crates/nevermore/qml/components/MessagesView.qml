@@ -212,7 +212,7 @@ Item {
                 model: picker.results
                 keyNavigationEnabled: true
                 delegate: ItemDelegate {
-                    id: row
+                    id: pickRow
                     required property var modelData
                     required property int index
                     width: ListView.view.width
@@ -220,21 +220,21 @@ Item {
                     onClicked: picker.start(modelData.pubkey)
                     Keys.onReturnPressed: picker.start(modelData.pubkey)
                     Accessible.name: "Message " + modelData.name
-                    background: Rectangle { color: row.hovered || row.highlighted ? Skin.inset : "transparent"; radius: Skin.radius / 3 }
+                    background: Rectangle { color: pickRow.hovered || pickRow.highlighted ? Skin.inset : "transparent"; radius: Skin.radius / 3 }
                     contentItem: RowLayout {
                         spacing: 10
                         Rectangle {
                             width: 32; height: 32; radius: 16; color: Skin.inset; clip: true
-                            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (row.modelData.name || "?").charAt(0).toUpperCase(); color: Skin.textMuted; font.family: Skin.bodyFont }
+                            Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: (pickRow.modelData.name || "?").charAt(0).toUpperCase(); color: Skin.textMuted; font.family: Skin.bodyFont }
                             Image { anchors.fill: parent; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 64
-                                source: (row.modelData.follow || MediaPrefs.strangerMedia) ? (row.modelData.picture || "") : "" }
+                                source: (pickRow.modelData.follow || MediaPrefs.strangerMedia) ? (pickRow.modelData.picture || "") : "" }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 0
-                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: row.modelData.name; elide: Text.ElideRight; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14 }
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: pickRow.modelData.name; elide: Text.ElideRight; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14 }
                             Text { Layout.fillWidth: true; visible: text.length > 0; textFormat: Text.PlainText; elide: Text.ElideRight
-                                text: (row.modelData.follow ? "You follow them" : "") + (row.modelData.follow && row.modelData.nip05 ? " · " : "") + (row.modelData.nip05 || "")
+                                text: (pickRow.modelData.follow ? "You follow them" : "") + (pickRow.modelData.follow && pickRow.modelData.nip05 ? " · " : "") + (pickRow.modelData.nip05 || "")
                                 color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                         }
                     }
