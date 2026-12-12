@@ -168,7 +168,7 @@ Popup {
                     required property var modelData
                     text: modelData.label
                     checked: composer.mode === modelData.key
-                    enabled: !Actions.busy && composer.voiceState !== "recording"
+                    enabled: !composer.sending && composer.voiceState !== "recording"
                     onClicked: {
                         composer.mode = modelData.key
                         if (modelData.key === "event") eventTitle.forceActiveFocus()
@@ -245,7 +245,7 @@ Popup {
             Layout.rightMargin: 20
             TextArea {
                 id: editor
-                enabled: !Actions.busy
+                enabled: !composer.sending
                 wrapMode: TextEdit.Wrap
                 placeholderText: composer.replyTo ? "Write your reply"
                     : composer.mode === "poll" ? "Ask a question"
@@ -482,21 +482,21 @@ Popup {
             }
             Tool {
                 visible: composer.mode === "note"
-                enabled: !Actions.uploading && !Actions.busy
+                enabled: !Actions.uploading && !composer.sending
                 iconPath: Icons.photo
                 tip: Actions.uploading ? "Uploading" + (Actions.uploadStatus.length > 0 ? " " + Actions.uploadStatus : "") + "…" : "Add photos or videos"
                 onClicked: fileDialog.open()
             }
             Tool {
                 visible: composer.mode === "note"
-                enabled: !Actions.busy
+                enabled: !composer.sending
                 glyph: "GIF"
                 tip: "Add a GIF"
                 onClicked: gifPicker.open()
             }
             Tool {
                 id: emojiButton
-                enabled: !Actions.busy
+                enabled: !composer.sending
                 iconPath: Icons.smile
                 tip: "Add an emoji"
                 on: emojiPicker.opened
@@ -509,7 +509,7 @@ Popup {
             }
             Tool {
                 visible: composer.mode === "note"
-                enabled: !Actions.busy
+                enabled: !composer.sending
                 iconPath: Icons.warning
                 on: composer.warn
                 checkable: true
@@ -518,7 +518,7 @@ Popup {
             }
             Tool {
                 visible: composer.mode === "note"
-                enabled: !Actions.busy
+                enabled: !composer.sending
                 iconPath: Icons.pickaxe
                 on: composer.effectiveBits > 0
                 checkable: true
@@ -617,7 +617,7 @@ Popup {
                         id: bigButton
                         anchors.centerIn: parent
                         width: 64; height: 64
-                        enabled: !Actions.busy && !Actions.uploading
+                        enabled: !composer.sending && !Actions.uploading
                         hoverEnabled: true
                         focusPolicy: Qt.TabFocus
                         readonly property string tip: voicePanel.recording ? "Stop recording"
@@ -711,7 +711,7 @@ Popup {
                             visible: voicePanel.recorded
                             checkable: false
                             text: "Record again"
-                            enabled: !Actions.busy
+                            enabled: !composer.sending
                             onClicked: { preview.stop(); composer.discardVoice(); voiceRecorder.active = true }
                             Accessible.name: "Discard this recording and record again"
                         }
@@ -784,7 +784,7 @@ Popup {
                 Layout.fillWidth: true
                 text: composer.failure.length > 0 ? composer.failure
                     : composer.sending ? Actions.progress + "  Esc keeps it going in the background."
-                    : Actions.busy ? Actions.progress : "Your signer will ask you to approve.  Ctrl+Enter to post."
+                    : Actions.busy ? "Post waits for your last action: " + Actions.progress : "Your signer will ask you to approve.  Ctrl+Enter to post."
                 color: composer.failure.length > 0 ? Skin.dangerText : Skin.textMuted
                 font.family: Skin.bodyFont
                 font.pixelSize: 13
