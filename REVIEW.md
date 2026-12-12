@@ -34,6 +34,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Proof of work as a trust signal (Settings › Safety & spam, off by default): strangers' replies
+  with at least your ⛏ badge bits skip the out-of-network collapse; spam checks still apply.
 - [ ] Trust chip under a profile's name: "You follow them", "In your network: followed by N people
   you follow (trust R)", "Outside your network", or in red "Muted or reported by N people you follow".
 - [ ] Accent colour (Settings › Appearance): eight swatches plus Default, kept per skin (Omarchy's

@@ -25,6 +25,8 @@ pub mod qobject {
         #[qproperty(i32, pow_bits, cxx_name = "powBits", READ, NOTIFY = prefs_changed)]
         /// Show the ⛏ badge on notes with at least this many bits.
         #[qproperty(i32, pow_badge_min, cxx_name = "powBadgeMin", READ, NOTIFY = prefs_changed)]
+        /// Strangers' replies with enough proof of work skip the trust rule.
+        #[qproperty(bool, pow_passes_trust, cxx_name = "powPassesTrust", READ, NOTIFY = prefs_changed)]
         /// nspam on strangers' replies, and its threshold in percent.
         #[qproperty(bool, spam_filter, cxx_name = "spamFilter", READ, NOTIFY = prefs_changed)]
         #[qproperty(i32, spam_threshold, cxx_name = "spamThreshold", READ, NOTIFY = prefs_changed)]
@@ -311,6 +313,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setPowBadgeMin"]
         fn set_pow_badge_min(self: Pin<&mut Actions>, bits: i32);
+        #[qinvokable]
+        #[cxx_name = "setPowPassesTrust"]
+        fn set_pow_passes_trust(self: Pin<&mut Actions>, on: bool);
         /// Save profile tab order and hidden tabs (JSON arrays of keys).
         #[qinvokable]
         #[cxx_name = "setProfileTabs"]
@@ -359,6 +364,7 @@ pub struct ActionsRust {
     pow_bits: i32,
     network_notifications: bool,
     pow_badge_min: i32,
+    pow_passes_trust: bool,
     spam_filter: bool,
     spam_threshold: i32,
     profile_tabs_json: QString,
@@ -496,6 +502,7 @@ impl qobject::Actions {
             r.pow_bits = prefs.pow_bits as i32;
             r.network_notifications = prefs.notifications_network_only;
             r.pow_badge_min = prefs.pow_badge_min as i32;
+            r.pow_passes_trust = prefs.pow_passes_trust;
             r.spam_filter = prefs.nspam_enabled;
             r.spam_threshold = (prefs.nspam_threshold * 100.0).round() as i32;
             r.profile_tabs_json = QString::from(&profile_tabs_json(prefs));
@@ -1482,6 +1489,22 @@ impl qobject::Actions {
             let _ = qt.queue(move |mut this| {
                 if ok {
                     this.as_mut().rust_mut().sync_settings = on;
+                }
+                this.prefs_changed();
+            });
+        });
+    }
+
+    pub fn set_pow_passes_trust(self: Pin<&mut Self>, on: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.pow_passes_trust = on;
+            let result = core.set_prefs(prefs).await;
+            let _ = qt.queue(move |mut this| {
+                if result.is_ok() {
+                    this.as_mut().rust_mut().pow_passes_trust = on;
                 }
                 this.prefs_changed();
             });

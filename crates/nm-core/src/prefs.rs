@@ -25,6 +25,9 @@ pub struct Prefs {
     pub notifications_network_only: bool,
     /// Show a ⛏ badge on notes with at least this much proof of work.
     pub pow_badge_min: u8,
+    /// Strangers' replies with at least `pow_badge_min` bits skip the
+    /// out-of-network trust rule (still checked for spam). Off by default.
+    pub pow_passes_trust: bool,
     /// Collapse strangers' replies when nspam scores the author as spam.
     pub nspam_enabled: bool,
     /// Raw nspam score at or above which an author counts as spam.
@@ -83,6 +86,7 @@ impl Default for Prefs {
             pow_kinds: vec![1, 1111],
             notifications_network_only: false,
             pow_badge_min: 16,
+            pow_passes_trust: false,
             nspam_enabled: true,
             nspam_threshold: nm_trust::nspam::SPAM_THRESHOLD,
             zap_max_sats: 10_000,

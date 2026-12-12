@@ -548,6 +548,12 @@ Popup {
                         Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
                     Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
+                    Toggle {
+                        text: "Let strangers' replies through with " + Math.max(1, Actions.powBadgeMin) + "+ bits of proof of work"
+                        checked: Actions.powPassesTrust
+                        onToggled: Actions.setPowPassesTrust(checked)
+                    }
+                    Quiet { text: "Replies from outside your network are normally collapsed. Proof of work costs the sender computing time, so enough of it can stand in for trust. They're still checked for spam. The number of bits is your ⛏ badge setting (Posting & alerts)." }
 
                     Text { textFormat: Text.PlainText; text: "Trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "Your own network can't vouch for people far outside it. A trust provider (NIP-85) publishes rank cards for accounts; Nevermore uses them for strangers, and your network still decides for everyone else. Saved in your public provider list (kind 10040)." }

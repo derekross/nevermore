@@ -68,6 +68,9 @@ pub struct Facts<'a> {
     pub parent_created_at: Option<Timestamp>,
     /// nspam said this author looks like a reply spammer.
     pub nspam_flag: bool,
+    /// The note carries enough proof of work that you let it past the
+    /// trust rule (an optional setting). Spam checks still apply.
+    pub pow_pass: bool,
 }
 
 pub fn judge(f: &Facts, policy: Policy) -> Verdict {
@@ -95,7 +98,7 @@ pub fn judge(f: &Facts, policy: Policy) -> Verdict {
     if f.nspam_flag {
         return Verdict::Collapse(Reason::LikelySpam);
     }
-    if policy.min_rank > 0 && f.score.rank < policy.min_rank {
+    if policy.min_rank > 0 && f.score.rank < policy.min_rank && !f.pow_pass {
         return Verdict::Collapse(Reason::LowTrust);
     }
     Verdict::Show
@@ -114,7 +117,21 @@ mod tests {
             flooding: false,
             parent_created_at: None,
             nspam_flag: false,
+            pow_pass: false,
         }
+    }
+
+    #[test]
+    fn proof_of_work_passes_the_trust_rule_but_not_spam_checks() {
+        let k = Keys::generate();
+        let e = EventBuilder::new(Kind::TextNote, "a stranger's reply").finalize(&k).unwrap();
+        let strict = Policy { min_rank: 5, network_rule: false };
+        let mut f = facts(&e, Hop::Unknown, 0);
+        assert_eq!(judge(&f, strict), Verdict::Collapse(Reason::LowTrust));
+        f.pow_pass = true;
+        assert_eq!(judge(&f, strict), Verdict::Show);
+        f.nspam_flag = true;
+        assert_eq!(judge(&f, strict), Verdict::Collapse(Reason::LikelySpam));
     }
 
     #[test]

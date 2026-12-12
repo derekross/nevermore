@@ -177,7 +177,10 @@ impl Core {
 
     /// Judge a note for a column. `parent_created_at` is for replies.
     pub async fn judge(&self, event: &Event, mut policy: Policy, parent_created_at: Option<Timestamp>) -> Verdict {
-        let network_only = self.prefs.read().await.notifications_network_only;
+        let (network_only, pow_pass) = {
+            let p = self.prefs.read().await;
+            (p.notifications_network_only, p.pow_passes_trust && crate::pow::pow_of(event) >= p.pow_badge_min.max(1))
+        };
         if policy.network_rule && !network_only {
             policy.min_rank = 0;
         }
@@ -212,6 +215,7 @@ impl Core {
             flooding: t.duplicates.is_flooding(&event.pubkey),
             parent_created_at,
             nspam_flag,
+            pow_pass,
         };
         let v = verdict::judge(&facts, policy);
         // Remember who got collapsed, for the Safety screen.

@@ -108,6 +108,7 @@ fn trust_parsers_survive_hostile_events() {
                 flooding: false,
                 parent_created_at: Some(Timestamp::from_secs(r.next() % 4_000_000_000)),
                 nspam_flag: false,
+                pow_pass: false,
             };
             let _ = verdict::judge(&facts, Policy::default());
         }
