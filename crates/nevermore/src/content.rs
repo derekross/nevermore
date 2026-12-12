@@ -206,10 +206,10 @@ fn link_label(url: &Url) -> String {
 /// display name for a mention.
 /// `show_images`: load custom emoji images (only for trusted authors).
 // "#010203" is a placeholder the note card replaces with the skin's link color.
-const LINK_STYLE: &str = "color:#010203;text-decoration:none";
+pub(crate) const LINK_STYLE: &str = "color:#010203;text-decoration:none";
 const MENTION_STYLE: &str = "color:#010203;text-decoration:none;font-weight:600";
 
-fn anchor(href: &str, label: &str, style: &str) -> String {
+pub(crate) fn anchor(href: &str, label: &str, style: &str) -> String {
     format!("<a href=\"{}\" style=\"{style}\">{}</a>", escape(href), escape(label))
 }
 

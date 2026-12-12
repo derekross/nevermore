@@ -80,7 +80,11 @@ impl Core {
     /// Chat so far (oldest first), and keep it coming (live subscription).
     pub async fn live_chat(&self, stream: &Event) -> Vec<Event> {
         let a = Coordinate::new(stream.kind, stream.pubkey).identifier(stream.tags.identifier().unwrap_or_default());
-        let filter = Filter::new().kinds([Kind::from(1311), Kind::ZapReceipt]).coordinate(&a).limit(200);
+        // Chat, zaps, raids (1312) and clips (1313).
+        let filter = Filter::new()
+            .kinds([Kind::from(1311), Kind::from(1312), Kind::from(1313), Kind::ZapReceipt])
+            .coordinate(&a)
+            .limit(200);
         let mut relays = relays_of(stream);
         relays.extend(self.bootstrap_relays.iter().cloned());
         relays.sort();
@@ -99,6 +103,46 @@ impl Core {
         let _ = self.client.subscribe(target).await;
         chat.sort_by_key(|e| e.created_at);
         chat
+    }
+
+    /// The stream's zap goal (NIP-75 kind 9041, named by its `goal` tag):
+    /// what it's for, the target, and what genuine zaps to it add up to.
+    pub async fn stream_goal(&self, stream: &Event) -> Option<Goal> {
+        let id = stream.tags.iter().find(|t| t.kind() == "goal").and_then(|t| t.content())?;
+        let id = EventId::from_hex(id).ok()?;
+        let mut relays = relays_of(stream);
+        relays.extend(self.bootstrap_relays.iter().cloned());
+        relays.sort();
+        relays.dedup();
+        let ask = |f: Filter| {
+            let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])));
+            self.client.fetch_events(target).timeout(Duration::from_secs(6))
+        };
+        let goal = match self.event(&id).await {
+            Some(e) => e,
+            None => ask(Filter::new().id(id).kind(Kind::from(9041))).await.ok()?.into_iter().next()?,
+        };
+        if goal.kind.as_u16() != 9041 || goal.id != id {
+            return None;
+        }
+        let target_msats: u64 = goal.tags.iter().find(|t| t.kind() == "amount")?.content()?.parse().ok()?;
+        let receipts: Vec<Event> = ask(Filter::new().kind(Kind::ZapReceipt).event(id).limit(500))
+            .await
+            .map(|e| e.into_iter().collect())
+            .unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        let raised_msats: u64 = receipts
+            .iter()
+            .filter(|r| seen.insert(r.id))
+            .filter_map(|r| crate::zaps::check_receipt(r).ok())
+            .filter(|f| f.event == Some(id))
+            .map(|f| f.msats)
+            .sum();
+        Some(Goal {
+            description: goal.content.trim().chars().take(200).collect(),
+            target_sats: target_msats / 1000,
+            raised_sats: raised_msats / 1000,
+        })
     }
 
     /// Say something in a stream's chat.
@@ -149,4 +193,12 @@ mod tests {
         assert_eq!(parse_address(&spec).unwrap().identifier, "s1");
         assert!(parse_address(&format!("30023:{}:x", service.public_key().to_hex())).is_none());
     }
+}
+
+/// A stream's zap goal (NIP-75).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Goal {
+    pub description: String,
+    pub target_sats: u64,
+    pub raised_sats: u64,
 }

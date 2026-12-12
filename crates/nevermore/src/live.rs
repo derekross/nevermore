@@ -28,6 +28,10 @@ pub mod qobject {
         /// [{id, name, pubkey, html, sats}]
         #[qproperty(QString, chat_json, cxx_name = "chatJson", READ, NOTIFY = changed)]
         #[qproperty(bool, trusted, READ, NOTIFY = changed)]
+        /// The stream's zap goal (NIP-75): what for, target and raised, in sats.
+        #[qproperty(QString, goal, READ, NOTIFY = changed)]
+        #[qproperty(i32, goal_target, cxx_name = "goalTarget", READ, NOTIFY = changed)]
+        #[qproperty(i32, goal_raised, cxx_name = "goalRaised", READ, NOTIFY = changed)]
         #[qproperty(QString, error, READ, NOTIFY = changed)]
         type Live = super::LiveRust;
 
@@ -70,6 +74,9 @@ pub struct LiveRust {
     web_url: QString,
     chat_json: QString,
     trusted: bool,
+    goal: QString,
+    goal_target: i32,
+    goal_raised: i32,
     error: QString,
     stream: Option<Event>,
 }
@@ -103,6 +110,29 @@ async fn chat_json(core: &std::sync::Arc<nm_core::Core>, chat: &[Event]) -> Stri
             let comment = tag(e, "description");
             let comment = Event::from_json(&comment).map(|r| r.content).unwrap_or_default();
             (crate::content::escape(&comment), facts.map(|f| f.msats / 1000).unwrap_or(0))
+        } else if e.kind.as_u16() == 1312 {
+            // A raid: the host sends viewers on to another stream.
+            let to =
+                e.tags.iter().find(|t| t.kind() == "a" && t.as_slice().get(3).map(String::as_str) == Some("mention"));
+            let link = to
+                .and_then(|t| t.content())
+                .map(|c| crate::content::anchor(&format!("live:{c}"), "the next stream", crate::content::LINK_STYLE))
+                .unwrap_or_else(|| "another stream".into());
+            let note = crate::content::escape(e.content.trim());
+            (format!("↗ raiding {link}{}", if note.is_empty() { String::new() } else { format!(": {note}") }), 0)
+        } else if e.kind.as_u16() == 1313 {
+            // A clip of the stream.
+            let url = tag(e, "r");
+            let title = match tag(e, "title") {
+                t if t.trim().is_empty() => "a clip".to_string(),
+                t => t,
+            };
+            let link = if url.starts_with("https://") {
+                crate::content::anchor(&url, &title, crate::content::LINK_STYLE)
+            } else {
+                crate::content::escape(&title)
+            };
+            (format!("🎬 clipped {link}"), 0)
         } else {
             let c = crate::content::parse_with_emoji(&e.content, &crate::content::emoji_tags(e));
             (crate::content::to_styled(&c.segs, |k| names.get(k).cloned(), false), 0)
@@ -172,7 +202,7 @@ impl qobject::Live {
             } else {
                 String::new()
             };
-            let chat = core.live_chat(&e).await;
+            let (chat, goal) = tokio::join!(core.live_chat(&e), core.stream_goal(&e));
             let chat_text = chat_json(&core, &chat).await;
             let stream = e.clone();
             let _ = qt.queue(move |mut this| {
@@ -201,6 +231,23 @@ impl qobject::Live {
                     r.web_url = QString::from(web.as_str());
                     r.chat_json = QString::from(chat_text.as_str());
                     r.trusted = trusted;
+                    let clamp = |n: u64| n.min(i32::MAX as u64) as i32;
+                    match &goal {
+                        Some(g) => {
+                            r.goal = QString::from(if g.description.is_empty() {
+                                "Zap goal"
+                            } else {
+                                g.description.as_str()
+                            });
+                            r.goal_target = clamp(g.target_sats);
+                            r.goal_raised = clamp(g.raised_sats);
+                        }
+                        None => {
+                            r.goal = QString::default();
+                            r.goal_target = 0;
+                            r.goal_raised = 0;
+                        }
+                    }
                     r.state = QString::from("ready");
                     r.stream = Some(stream.clone());
                 }
@@ -240,7 +287,7 @@ impl qobject::Live {
                 let CoreEvent::Stored(batch) = ev else { continue };
                 let new: Vec<Event> = batch
                     .into_iter()
-                    .filter(|e| matches!(e.kind.as_u16(), 1311 | 9735))
+                    .filter(|e| matches!(e.kind.as_u16(), 1311 | 1312 | 1313 | 9735))
                     .filter(|e| e.tags.iter().any(|t| t.kind() == "a" && t.content() == Some(a.as_str())))
                     .filter(|e| !chat.iter().any(|c| c.id == e.id))
                     .collect();

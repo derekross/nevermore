@@ -110,6 +110,36 @@ Item {
                     background: Rectangle { color: "transparent"; border.width: webBtn.visualFocus ? 2 : 0; border.color: Skin.link }
                 }
             }
+            // Zap goal (NIP-75): what it's for and how far along.
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                visible: live.goalTarget > 0
+                spacing: 4
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { Layout.fillWidth: true; text: "⚡ " + live.goal; textFormat: Text.PlainText; elide: Text.ElideRight
+                        color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                    Text { textFormat: Text.PlainText; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
+                        text: live.goalRaised.toLocaleString(Qt.locale(), "f", 0) + " of " + live.goalTarget.toLocaleString(Qt.locale(), "f", 0) + " sats" }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 6
+                    radius: 3
+                    color: Skin.inset
+                    border.width: 1
+                    border.color: Skin.line
+                    Rectangle {
+                        width: parent.width * Math.min(1, live.goalTarget > 0 ? live.goalRaised / live.goalTarget : 0)
+                        height: parent.height
+                        radius: 3
+                        color: Skin.accent
+                    }
+                    Accessible.role: Accessible.ProgressBar
+                    Accessible.name: "Zap goal " + live.goalRaised + " of " + live.goalTarget + " sats"
+                }
+            }
             Text {
                 Layout.fillWidth: true
                 visible: text.length > 0

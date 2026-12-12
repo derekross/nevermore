@@ -2,7 +2,7 @@
 Type=Application
 Name=Nevermore
 GenericName=Nostr client
-Comment=A Nostr client for organizing what you see
+Comment=An assistant powered Nostr desktop client with columns and web of trust
 Exec=nevermore %u
 Icon=nevermore
 Terminal=false

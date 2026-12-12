@@ -34,6 +34,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Live streams: a zap goal (NIP-75) shows as a bar under the title (raised of target, genuine
+  receipts only); raids (1312) and clips (1313) appear in the chat as links.
 - [ ] Flooding relays: a relay (not one of yours) whose notes are mostly duplicate floods (20+, a
   third of what it sent) is dropped for the session; listed under Safety › Filtered this session
   with "Use again". The same post seen from two relays no longer counts twice.
