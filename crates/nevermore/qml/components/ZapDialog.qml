@@ -12,20 +12,27 @@ Popup {
     property string personName: ""
     property int sats: 0
     property string warning: ""
+    /// The note's zap split for the current amount: [{name, sats}], or [].
+    property var split: []
+    onSatsChanged: if (eventId.length > 0) Actions.checkZapSplit(pubkey, eventId, sats)
     readonly property var wallet: JSON.parse(Actions.walletJson || "{}")
 
     function openFor(pk, id, name) {
-        pubkey = pk; eventId = id || ""; personName = name || "them"; warning = ""
+        pubkey = pk; eventId = id || ""; personName = name || "them"; warning = ""; split = []
         const amounts = wallet.amounts || [21, 100, 500, 1000, 5000]
         sats = amounts[1] || 100
         note.text = ""
         custom.text = ""
         Actions.refreshWallet()
+        if (eventId.length > 0) Actions.checkZapSplit(pubkey, eventId, sats)
         open()
     }
 
     Connections {
         target: Actions
+        function onZapSplit(id, amount, json) {
+            if (id === dialog.eventId && amount === dialog.sats) dialog.split = JSON.parse(json)
+        }
         function onZapNeedsConfirmation(pk, id, amount, message, reason) {
             if (pk !== dialog.pubkey) return
             dialog.sats = amount
@@ -68,6 +75,17 @@ Popup {
             wrapMode: Text.Wrap
             text: dialog.warning
             color: Skin.dangerText
+            font.family: Skin.bodyFont
+            font.pixelSize: Skin.bodySize - 1
+        }
+        // A note with zap tags: who gets what (NIP-57 appendix G).
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            visible: dialog.split.length > 0
+            wrapMode: Text.Wrap
+            text: "Split as the note asks: " + dialog.split.map(p => p.name + " " + p.sats).join(", ") + " sats"
+            color: Skin.textMuted
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 1
         }

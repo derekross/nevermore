@@ -56,6 +56,7 @@ Window {
             // Test hook: start with another column active (screenshots).
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
             if (Session.state === "signedIn" && root.arg("focus") === "1") root.focusMode = true
+            if (Session.state === "signedIn" && root.arg("open") === "zap") zapHookTimer.start()
             // Test hook: open a custom column spec (JSON) in the detail column.
             if (Session.state === "signedIn" && root.arg("spec").length > 0) detail.stack = ["spec:" + root.arg("spec")]
             if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
@@ -613,6 +614,8 @@ Window {
     // Note actions on the selected note.
     readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
+    // Test hook (--open=zap): the zap dialog for the selected note.
+    Timer { id: zapHookTimer; interval: 4000; onTriggered: { const n = root.selectedNote(); if (n) root.openZap(n.pubkey, n.id, n.author) } }
     Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
     Shortcut { sequence: "Shift+F"; enabled: root.keysLive && deckModel.count > 0; onActivated: root.focusMode = !root.focusMode }
     Shortcut { sequence: "a"; enabled: root.keysLive; onActivated: columnBuilder.create() }

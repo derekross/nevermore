@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Zap splits: zapping a note with zap tags (NIP-57 appendix G) pays each listed person their
+  share by weight, one zap each; the zap dialog shows "Split as the note asks: …". The compromised
+  warning checks every recipient. Limits and budget apply to the total.
 - [ ] First run: skin picker, then sign-in (bunker URI and QR code).
 - [ ] Several accounts: add a second, switch, and check columns follow the active one.
 - [ ] Settings › Relays: outbox/inbox (10002), DM inbox (10050), search (10007),

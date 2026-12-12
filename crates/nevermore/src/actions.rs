@@ -216,6 +216,14 @@ pub mod qobject {
             message: QString,
             reason: QString,
         );
+        /// How a zap of `sats` to this note divides (its zap tags); answers
+        /// with zapSplit: JSON [{name, sats}], empty array when it isn't split.
+        #[qinvokable]
+        #[cxx_name = "checkZapSplit"]
+        fn check_zap_split(self: Pin<&mut Actions>, pubkey: &QString, event_id: &QString, sats: i32);
+        #[qsignal]
+        #[cxx_name = "zapSplit"]
+        fn zap_split(self: Pin<&mut Actions>, event_id: QString, sats: i32, split_json: QString);
         /// Look up whether people you trust say these keys (hex, comma
         /// separated) were compromised; answers with keyWarning.
         #[qinvokable]
@@ -425,6 +433,42 @@ static VOICE_LEVEL: std::sync::Mutex<Option<(nm_nests::device::Microphone, tokio
     std::sync::Mutex::new(None);
 
 impl qobject::Actions {
+    pub fn check_zap_split(self: Pin<&mut Self>, pubkey: &QString, event_id: &QString, sats: i32) {
+        let (Ok(recipient), Ok(event)) =
+            (PublicKey::from_hex(&pubkey.to_string()), EventId::from_hex(&event_id.to_string()))
+        else {
+            return;
+        };
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        let asked = event_id.clone();
+        app::spawn(async move {
+            let target =
+                nm_core::ZapTarget { recipient, event: Some(event), sats: sats.max(0) as u64, message: String::new() };
+            let parts = core.zap_recipients(&target).await;
+            let split: Vec<serde_json::Value> = if parts.len() == 1 && parts[0].0 == recipient {
+                Vec::new()
+            } else {
+                let who: Vec<PublicKey> = parts.iter().map(|p| p.0).collect();
+                let names: std::collections::HashMap<PublicKey, String> = core
+                    .profiles(&who)
+                    .await
+                    .iter()
+                    .filter_map(|p| nm_core::display_name(p).map(|n| (p.pubkey, n)))
+                    .collect();
+                parts
+                    .iter()
+                    .map(|(pk, s)| {
+                        let name = names.get(pk).cloned().unwrap_or_else(|| format!("{}…", &pk.to_hex()[..10]));
+                        serde_json::json!({"name": name, "sats": s})
+                    })
+                    .collect()
+            };
+            let json = serde_json::to_string(&split).unwrap_or_default();
+            let _ = qt.queue(move |this| this.zap_split(asked, sats, QString::from(&json)));
+        });
+    }
+
     pub fn check_key_warning(self: Pin<&mut Self>, pubkeys: &QString) {
         let asked = pubkeys.clone();
         let keys: Vec<PublicKey> =

@@ -31,6 +31,49 @@ pub struct ZapTarget {
     pub message: String,
 }
 
+/// Most people one zap is split between (NIP-57 appendix G).
+pub const MAX_SPLIT: usize = 8;
+
+/// How `sats` divide among a note's `zap` tags (NIP-57 appendix G): by
+/// weight; equally if no tag has one; tags without a weight get nothing when
+/// others have one. Rounding leftovers go to the biggest shares. Empty when
+/// the note has no zap tags (zap its author).
+pub fn zap_split(event: &Event, sats: u64) -> Vec<(PublicKey, Option<RelayUrl>, u64)> {
+    let mut parts: Vec<(PublicKey, Option<RelayUrl>, Option<f64>)> = Vec::new();
+    for t in event.tags.iter().filter(|t| t.kind() == "zap") {
+        let s = t.as_slice();
+        let Some(pk) = s.get(1).and_then(|h| PublicKey::from_hex(h).ok()) else { continue };
+        if parts.iter().any(|p| p.0 == pk) {
+            continue;
+        }
+        let relay = s.get(2).and_then(|r| RelayUrl::parse(r).ok());
+        let weight = s.get(3).and_then(|w| w.trim().parse::<f64>().ok()).filter(|w| w.is_finite() && *w >= 0.0);
+        parts.push((pk, relay, weight));
+    }
+    parts.truncate(MAX_SPLIT);
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let any_weight = parts.iter().any(|p| p.2.is_some());
+    let weights: Vec<f64> = parts.iter().map(|p| if any_weight { p.2.unwrap_or(0.0) } else { 1.0 }).collect();
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    let mut shares: Vec<u64> = weights.iter().map(|w| ((sats as f64) * w / total).floor() as u64).collect();
+    let mut left = sats.saturating_sub(shares.iter().sum());
+    let mut order: Vec<usize> = (0..parts.len()).filter(|i| weights[*i] > 0.0).collect();
+    order.sort_by(|a, b| weights[*b].total_cmp(&weights[*a]).then(a.cmp(b)));
+    for i in order.iter().cycle() {
+        if left == 0 {
+            break;
+        }
+        shares[*i] += 1;
+        left -= 1;
+    }
+    parts.into_iter().zip(shares).filter(|(_, s)| *s > 0).map(|((pk, relay, _), s)| (pk, relay, s)).collect()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WalletInfo {
     pub connected: bool,
@@ -226,28 +269,80 @@ impl Core {
 
     pub async fn zap_warning(self: &Arc<Self>, target: &ZapTarget) -> Option<String> {
         use nm_trust::attest::Status;
-        match self.attestation_status(&target.recipient).await {
-            Status::Migrated { .. } | Status::Compromised { .. } => {
-                return Some(
-                    "People you trust say this account was compromised. The money may go to whoever took it over."
-                        .into(),
-                );
+        let mut who = vec![target.recipient];
+        who.extend(self.zap_recipients(target).await.into_iter().map(|(p, _)| p));
+        who.dedup();
+        for pk in who {
+            match self.attestation_status(&pk).await {
+                Status::Migrated { .. } | Status::Compromised { .. } => {
+                    return Some(
+                        "People you trust say an account this goes to was compromised. The money may go to whoever took it over."
+                            .into(),
+                    );
+                }
+                Status::Disputed { .. } => {
+                    return Some(
+                        "People you trust disagree about whether an account this goes to was compromised.".into(),
+                    );
+                }
+                _ => {}
             }
-            Status::Disputed { .. } => {
-                return Some("People you trust disagree about whether this account was compromised.".into());
-            }
-            _ => {}
         }
         let above = self.prefs.read().await.zap_confirm_above;
         (target.sats > above).then(|| format!("That's more than your {above} sats confirm-above setting."))
     }
 
+    /// Who a zap goes to: the note's zap split if it has one, otherwise the
+    /// recipient. (pubkey, sats) pairs; split recipients' profiles fetched.
+    pub async fn zap_recipients(self: &Arc<Self>, target: &ZapTarget) -> Vec<(PublicKey, u64)> {
+        let zapped = match target.event {
+            Some(id) => self.event(&id).await,
+            None => None,
+        };
+        let split = zapped.as_ref().map(|e| zap_split(e, target.sats)).unwrap_or_default();
+        if split.is_empty() {
+            return vec![(target.recipient, target.sats)];
+        }
+        let who: Vec<PublicKey> = split.iter().map(|(p, _, _)| *p).collect();
+        self.ensure_profiles(&who).await;
+        split.into_iter().map(|(p, _, s)| (p, s)).collect()
+    }
+
     /// Zap someone (optionally for a note) through your connected wallet.
+    /// A note with zap tags splits the amount between them.
     pub async fn zap(self: &Arc<Self>, target: ZapTarget) -> Result<u64, CoreError> {
         self.check_zap_limits(target.sats).await?;
         let nwc = self.wallet().await?.ok_or_else(|| zap_err("connect a wallet first (Settings › Wallet)"))?;
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
+        let parts = self.zap_recipients(&target).await;
+        let mut paid = 0;
+        let mut result = Ok(());
+        for (recipient, sats) in &parts {
+            let part = ZapTarget { recipient: *recipient, sats: *sats, ..target.clone() };
+            match self.zap_part(&nwc, me, part).await {
+                Ok(s) => paid += s,
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        nwc.shutdown().await;
+        match result {
+            Ok(()) => Ok(paid),
+            Err(e) if paid > 0 => Err(zap_err(format!("paid {paid} of {} sats, then stopped: {e}", target.sats))),
+            Err(e) => Err(e),
+        }
+    }
 
+    /// One zap: their lightning address, a signed zap request, the invoice
+    /// checked against the amount, the budget reserved, then paid.
+    async fn zap_part(
+        self: &Arc<Self>,
+        nwc: &NostrWalletConnect,
+        me: PublicKey,
+        target: ZapTarget,
+    ) -> Result<u64, CoreError> {
         // Their lightning address, from their profile.
         let profile = self
             .store
@@ -358,7 +453,6 @@ impl Core {
             spend.save(&self.data_dir);
         }
         let paid = nwc.pay_invoice(PayInvoiceRequest { id: None, invoice: pr, amount: None }).await;
-        nwc.shutdown().await;
         match paid {
             Ok(_) => Ok(target.sats),
             Err(e) => {
@@ -519,6 +613,39 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_zap_tags(tags: &[(&PublicKey, Option<&str>)]) -> Event {
+        let tags = tags.iter().map(|(pk, w)| {
+            let mut t = vec!["zap".to_string(), pk.to_hex(), "wss://relay.example".to_string()];
+            if let Some(w) = w {
+                t.push(w.to_string());
+            }
+            Tag::parse(t).unwrap()
+        });
+        EventBuilder::new(Kind::TextNote, "a collab").tags(tags).finalize(&Keys::generate()).unwrap()
+    }
+
+    #[test]
+    fn zap_splits_follow_the_weights() {
+        let (a, b, c) = (Keys::generate().public_key(), Keys::generate().public_key(), Keys::generate().public_key());
+        // 1:1:2 of 1000 = 250, 250, 500.
+        let e = with_zap_tags(&[(&a, Some("1")), (&b, Some("1")), (&c, Some("2"))]);
+        let split: Vec<u64> = zap_split(&e, 1000).iter().map(|p| p.2).collect();
+        assert_eq!(split, vec![250, 250, 500]);
+        // No weights: equal, leftovers to the first; nothing lost.
+        let e = with_zap_tags(&[(&a, None), (&b, None), (&c, None)]);
+        let split = zap_split(&e, 100);
+        assert_eq!(split.iter().map(|p| p.2).sum::<u64>(), 100);
+        assert_eq!(split.iter().map(|p| p.2).collect::<Vec<_>>(), vec![34, 33, 33]);
+        // Some weights: the ones without get nothing.
+        let e = with_zap_tags(&[(&a, Some("3")), (&b, None)]);
+        let split = zap_split(&e, 21);
+        assert_eq!(split.len(), 1);
+        assert_eq!((split[0].0, split[0].2), (a, 21));
+        // No zap tags: no split (zap the author).
+        let plain = EventBuilder::new(Kind::TextNote, "gm").finalize(&Keys::generate()).unwrap();
+        assert!(zap_split(&plain, 21).is_empty());
+    }
 
     #[test]
     fn tls_clients_build_with_one_provider() {
