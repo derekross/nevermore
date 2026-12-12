@@ -11,6 +11,7 @@ const QML: &[&str] = &[
     "qml/components/ConfirmDialog.qml",
     "qml/components/SignConfirmDialog.qml",
     "qml/components/RefineDialog.qml",
+    "qml/components/JsonDialog.qml",
     "qml/components/WelcomePrompt.qml",
     "qml/components/Composer.qml",
     "qml/components/DeckColumn.qml",

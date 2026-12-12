@@ -69,7 +69,13 @@ impl Core {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         let mutes = self.mutes().await;
-        let picks = self.trust.read().await.graph.suggestions(2, limit * 2);
+        let picks = {
+            use nm_trust::provider::{RankCards, TrustProvider, recommend};
+            let t = self.trust.read().await;
+            let cards = RankCards(&t.provider_ranks);
+            let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
+            recommend(&providers, limit * 2)
+        };
         picks
             .into_iter()
             .filter(|(pk, _)| !mutes.people.contains(pk))

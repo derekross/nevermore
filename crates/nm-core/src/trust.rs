@@ -180,6 +180,18 @@ impl Core {
         self.trust.read().await.graph.score(pk)
     }
 
+    /// Someone's trust from every provider: your web of trust, then your
+    /// NIP-85 providers for people outside your follows (asked for in the
+    /// background when not known yet).
+    pub async fn trust_card(&self, pk: &PublicKey) -> nm_trust::provider::TrustCard {
+        use nm_trust::provider::{RankCards, TrustProvider, combine};
+        let mut t = self.trust.write().await;
+        let _ = Core::provider_rank(&mut t, pk);
+        let cards = RankCards(&t.provider_ranks);
+        let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
+        combine(&providers, pk).expect("your web of trust always answers")
+    }
+
     /// Judge a note for a column. `parent_created_at` is for replies.
     pub async fn judge(&self, event: &Event, mut policy: Policy, parent_created_at: Option<Timestamp>) -> Verdict {
         let (network_only, pow_pass) = {
@@ -205,12 +217,16 @@ impl Core {
         }
         t.duplicates.observe(event);
         let mut score = t.graph.score(&event.pubkey);
-        // Outside your network your graph knows little: your NIP-85
-        // provider's rank counts there (whichever is higher).
-        if matches!(score.hop, nm_trust::wot::Hop::Unknown | nm_trust::wot::Hop::FollowOfFollow)
-            && let Some(r) = Core::provider_rank(&mut t, &event.pubkey)
+        // Outside your follows your graph knows little: your NIP-85
+        // providers' ranks count there (whichever is higher).
+        let _ = Core::provider_rank(&mut t, &event.pubkey);
         {
-            score.rank = score.rank.max(r);
+            use nm_trust::provider::{RankCards, TrustProvider, combine};
+            let cards = RankCards(&t.provider_ranks);
+            let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
+            if let Some(card) = combine(&providers, &event.pubkey) {
+                score.rank = card.rank;
+            }
         }
         let facts = Facts {
             event,

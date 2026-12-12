@@ -34,6 +34,14 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Note ⋯ menu: "Copy event" (was Copy link), "Show JSON" (the signed event, selectable, Copy),
+  "Broadcast to my relays" (the same signed event to your outbox, inbox and broadcast relays; DMs and
+  gift wraps refused; says how many relays took it).
+- [ ] Quieter toasts: successful posts, replies, quotes, reactions and reposts show nothing; failures,
+  "no relay accepted it yet" and "Reported" still do.
+- [ ] Trust providers behind one interface (your network first; NIP-85 ranks only outside your
+  follows); the profile trust chip says when a score came from a trust provider; people-to-follow
+  uses every provider's recommendations.
 - [ ] More assistant tools: summarize_window, discover_lists (follow packs/sets), discover_relays;
   proposals for one mute/bookmark change (mutes private), a vouch (only if the new key posted a claim;
   the tray warns to check with them first), a new deck of columns and widgets, and a widget column.

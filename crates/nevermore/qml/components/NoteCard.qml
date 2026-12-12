@@ -457,7 +457,9 @@ Item {
                     PopItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
                     PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
                         text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
-                    PopItem { text: "Copy link"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
+                    PopItem { text: "Copy event"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
+                    PopItem { text: "Show JSON"; onTriggered: card.Window.window.showJson(card.eventId) }
+                    PopItem { text: "Broadcast to my relays"; onTriggered: Actions.broadcastEvent(card.eventId) }
                     PopItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
                 }
             }

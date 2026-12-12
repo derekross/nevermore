@@ -140,3 +140,47 @@ async fn sensitive_changes_wait_for_confirmation() {
     assert_eq!(outcomes[..3], ["signed", "signed", "cancelled"], "{log:?}");
     assert!(log[1].summary.starts_with("Your profile: Name:"), "{:?}", log[1].summary);
 }
+
+/// Broadcast: someone's note, exactly as signed, reaches every relay in
+/// your lists; a private message is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn broadcast_sends_the_event_as_is_to_your_relays() {
+    let (a, b) = (common::start_relay(), common::start_relay());
+    let (me, mara) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&a.url).await;
+    let note = EventBuilder::new(Kind::TextNote, "worth spreading").finalize(&mara).unwrap();
+    seed.send_event(&note).await.unwrap();
+    let dm = EventBuilder::new(Kind::GiftWrap, "sealed").finalize(&mara).unwrap();
+    seed.send_event(&dm).await.unwrap();
+    seed.send_event(
+        &EventBuilder::new(Kind::RelayList, "")
+            .tags([Tag::parse(["r", a.url.as_str()]).unwrap(), Tag::parse(["r", b.url.as_str(), "read"]).unwrap()])
+            .finalize(&me)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("nm-broadcast-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![a.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &a.url);
+    common::sign_in(&core, &link).await;
+    for _ in 0..40 {
+        if core.relay_config().await.inbox.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    let (accepted, asked) = core.broadcast_event(&note.id).await.unwrap();
+    assert_eq!((accepted, asked), (2, 2));
+    let on_b = common::client(&b.url).await;
+    let got = on_b.fetch_events(Filter::new().id(note.id)).timeout(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(got.into_iter().next().map(|e| e.sig), Some(note.sig), "the same signed event");
+    assert!(core.broadcast_event(&dm.id).await.is_err(), "gift wraps are never broadcast");
+    let json = core.event_json(&note.id).await.unwrap();
+    assert!(json.contains("worth spreading") && json.contains(&note.id.to_hex()));
+    core.shutdown().await;
+}

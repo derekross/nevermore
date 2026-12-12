@@ -236,6 +236,56 @@ impl Core {
         Ok(Published { event, accepted_by })
     }
 
+    /// Send an event as it is (already signed: nothing is signed again) to
+    /// all your relays: outbox, inbox, broadcast relays and the ones you
+    /// started with. Private kinds (DMs, gift wraps, signer traffic) are
+    /// never broadcast. Returns (accepted by, asked).
+    pub async fn broadcast_event(self: &Arc<Self>, id: &EventId) -> Result<(usize, usize), CoreError> {
+        if self.event(id).await.is_none() {
+            self.fetch_by_ids(&[*id], &[]).await;
+        }
+        let event = self.event(id).await.ok_or(CoreError::NotFound)?;
+        if matches!(event.kind.as_u16(), 4 | 13 | 14 | 15 | 1059 | 24133 | 22242 | 27235 | 23194 | 23195) {
+            return Err(CoreError::Publish("private messages and signer traffic are never broadcast".into()));
+        }
+        event.verify().map_err(|_| CoreError::Publish("that event's signature doesn't check out".into()))?;
+        let mut targets: Vec<RelayUrl> = Vec::new();
+        let config = self.relay_config().await;
+        for u in config.outbox.iter().chain(&config.inbox).chain(&config.broadcast) {
+            if let Ok(r) = RelayUrl::parse(u) {
+                targets.push(r);
+            }
+        }
+        targets.extend(self.bootstrap_relays.iter().cloned());
+        targets.sort();
+        targets.dedup();
+        targets.retain(|r| !self.relay_blocked(r));
+        if targets.is_empty() {
+            return Err(CoreError::Publish("you have no relays set up to broadcast to".into()));
+        }
+        for r in &targets {
+            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::WRITE).await;
+            let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
+        }
+        let asked = targets.len();
+        let accepted =
+            match tokio::time::timeout(Duration::from_secs(15), self.client.send_event(&event).to(targets)).await {
+                Ok(Ok(output)) => output.success.len(),
+                Ok(Err(e)) => return Err(CoreError::Publish(format!("broadcast failed: {e}"))),
+                Err(_) => 0,
+            };
+        Ok((accepted, asked))
+    }
+
+    /// The event as raw JSON (pretty), from the store or relays.
+    pub async fn event_json(self: &Arc<Self>, id: &EventId) -> Option<String> {
+        if self.event(id).await.is_none() {
+            self.fetch_by_ids(&[*id], &[]).await;
+        }
+        let e = self.event(id).await?;
+        serde_json::from_str::<serde_json::Value>(&e.as_json()).ok().and_then(|v| serde_json::to_string_pretty(&v).ok())
+    }
+
     /// Look an event up in the local store.
     pub async fn event(&self, id: &EventId) -> Option<Event> {
         use nm_store::nostr_database::NostrDatabase;

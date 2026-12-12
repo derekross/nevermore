@@ -77,6 +77,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "prefsChanged"]
         fn prefs_changed(self: Pin<&mut Actions>);
+        /// The raw JSON of an event, for Show JSON ("" if it couldn't be found).
+        #[qsignal]
+        #[cxx_name = "eventJsonReady"]
+        fn event_json_ready(self: Pin<&mut Actions>, event_id: QString, json: QString);
         #[qsignal]
         #[cxx_name = "mentionsChanged"]
         fn mentions_changed(self: Pin<&mut Actions>);
@@ -299,6 +303,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "clearNotice"]
         fn clear_notice(self: Pin<&mut Actions>);
+        /// Look up an event's JSON; `eventJsonReady` answers.
+        #[qinvokable]
+        #[cxx_name = "loadEventJson"]
+        fn load_event_json(self: Pin<&mut Actions>, event_id: &QString);
+        /// Send an event as it is to all your relays.
+        #[qinvokable]
+        #[cxx_name = "broadcastEvent"]
+        fn broadcast_event(self: Pin<&mut Actions>, event_id: &QString);
         /// React to a note with this emoji (one of yours, or any emoji).
         #[qinvokable]
         fn react(self: Pin<&mut Actions>, event_id: &QString, emoji: &QString);
@@ -408,11 +420,14 @@ fn pow_choice(pow: i32) -> PowChoice {
     }
 }
 
+/// What to say when a publish finishes. Routine successes (posts, replies,
+/// quotes, reactions, reposts…) say nothing: the result shows in the app.
+/// Problems always say so, and a report is confirmed (nothing else shows it).
 fn result_text(r: &Result<Published, CoreError>, verb: &str) -> String {
     match r {
         Ok(p) if p.accepted_by == 0 => format!("{verb}, but no relay accepted it yet. It's saved and will be retried."),
-        Ok(p) if p.accepted_by == 1 => format!("{verb} to 1 relay"),
-        Ok(p) => format!("{verb} to {} relays", p.accepted_by),
+        Ok(_) if verb == "Reported" => verb.to_string(),
+        Ok(_) => String::new(),
         Err(CoreError::Cancelled) => "Cancelled".into(),
         Err(e) => e.to_string(),
     }
@@ -1458,6 +1473,33 @@ impl qobject::Actions {
     pub fn notify(mut self: Pin<&mut Self>, text: &QString) {
         self.as_mut().rust_mut().notice = text.clone();
         self.changed();
+    }
+
+    pub fn load_event_json(self: Pin<&mut Self>, event_id: &QString) {
+        let hex = event_id.to_string();
+        let Ok(id) = EventId::from_hex(&hex) else { return };
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let json = core.event_json(&id).await.unwrap_or_default();
+            let _ = qt.queue(move |this| this.event_json_ready(QString::from(&hex), QString::from(&json)));
+        });
+    }
+
+    pub fn broadcast_event(mut self: Pin<&mut Self>, event_id: &QString) {
+        let Ok(id) = EventId::from_hex(&event_id.to_string()) else { return };
+        let Some(core) = app::core() else { return };
+        self.as_mut().set_state(false, "", Some("Broadcasting…"));
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let text = match core.broadcast_event(&id).await {
+                Ok((0, asked)) => format!("None of your {asked} relays took it. Check your connection and try again."),
+                Ok((n, asked)) if n == asked => format!("Broadcast to all {n} of your relays"),
+                Ok((n, asked)) => format!("Broadcast to {n} of your {asked} relays"),
+                Err(e) => e.to_string(),
+            };
+            let _ = qt.queue(move |this| this.set_state(false, "", Some(&text)));
+        });
     }
 
     pub fn clear_notice(mut self: Pin<&mut Self>) {

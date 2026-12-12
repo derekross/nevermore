@@ -57,6 +57,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
             if (Session.state === "signedIn" && root.arg("focus") === "1") root.focusMode = true
             if (Session.state === "signedIn" && root.arg("open") === "zap") zapHookTimer.start()
+            if (Session.state === "signedIn" && root.arg("open") === "json") jsonHookTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "refine") refineHookTimer.start()
             // Test hook: a dashboard deck from a request ("--dashboard=searches trending").
             if (Session.state === "signedIn" && root.arg("dashboard").length > 0) dashboardHookTimer.start()
@@ -559,6 +560,8 @@ Window {
         Decks.saveForm(id, previous)
         const u = Object.assign({}, refineUndo); delete u[id]; refineUndo = u
     }
+    JsonDialog { id: jsonDialog }
+    function showJson(id) { jsonDialog.show(id) }
     RefineDialog {
         id: refineDialog
         onApplied: (id, previous) => { const u = Object.assign({}, root.refineUndo); u[id] = previous; root.refineUndo = u }
@@ -660,6 +663,7 @@ Window {
     } }
     Timer { id: refineApplyTimer; interval: 1500; onTriggered: { refineDialog.apply(); if (root.arg("undo") === "1") refineUndoTimer.start() } }
     Timer { id: refineUndoTimer; interval: 3000; onTriggered: root.undoRefine(deckModel.get(0).columnId) }
+    Timer { id: jsonHookTimer; interval: 4000; onTriggered: { const n = root.selectedNote(); if (n) root.showJson(n.id) } }
     Timer { id: zapHookTimer; interval: 4000; onTriggered: { const n = root.selectedNote(); if (n) root.openZap(n.pubkey, n.id, n.author) } }
     Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
     Shortcut { sequence: "Shift+F"; enabled: root.keysLive && deckModel.count > 0; onActivated: root.focusMode = !root.focusMode }

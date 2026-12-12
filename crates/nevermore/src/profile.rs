@@ -397,7 +397,7 @@ impl qobject::Profile {
             let is_me = me == Some(pk);
             let muted = core.mutes().await.people.contains(&pk);
             let theme = theme_json(core.profile_theme(&pk).await);
-            let (chip, warn) = trust_chip(core.score(&pk).await);
+            let (chip, warn) = trust_chip(core.trust_card(&pk).await);
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().muted = muted;
                 this.as_mut().rust_mut().trust_chip = QString::from(&chip);
@@ -695,18 +695,22 @@ fn theme_json(theme: Option<nm_core::ProfileTheme>) -> String {
 }
 
 /// The profile header's trust chip: where someone sits in your web of trust.
-fn trust_chip(score: nm_core::nm_trust::wot::Score) -> (String, bool) {
+fn trust_chip(card: nm_core::nm_trust::provider::TrustCard) -> (String, bool) {
+    use nm_core::nm_trust::provider::LOCAL;
     use nm_core::nm_trust::wot::Hop;
     let people = |n: u32| if n == 1 { "1 person you follow".to_string() } else { format!("{n} people you follow") };
-    if score.flagged_by > 0 && score.hop != Hop::Me {
-        return (format!("Muted or reported by {}", people(score.flagged_by)), true);
+    let hop = card.hop.unwrap_or(Hop::Unknown);
+    if card.flagged_by > 0 && hop != Hop::Me {
+        return (format!("Muted or reported by {}", people(card.flagged_by)), true);
     }
-    let text = match score.hop {
+    let from = if card.source == LOCAL { String::new() } else { format!(", from {}", card.source) };
+    let text = match hop {
         Hop::Me => String::new(),
         Hop::Follow => "You follow them".into(),
         Hop::FollowOfFollow => {
-            format!("In your network: followed by {} (trust {})", people(score.followed_by), score.rank)
+            format!("In your network: followed by {} (trust {}{from})", people(card.followed_by), card.rank)
         }
+        Hop::Unknown if card.rank > 0 => format!("Outside your network (trust {}{from})", card.rank),
         Hop::Unknown => "Outside your network".into(),
     };
     (text, false)
@@ -715,11 +719,18 @@ fn trust_chip(score: nm_core::nm_trust::wot::Score) -> (String, bool) {
 #[cfg(test)]
 mod chip_tests {
     use super::trust_chip;
-    use nm_core::nm_trust::wot::{Hop, Score};
+    use nm_core::nm_trust::provider::{LOCAL, NIP85, TrustCard};
+    use nm_core::nm_trust::wot::Hop;
 
     #[test]
     fn chips_say_where_someone_sits() {
-        let s = |hop, rank, followed_by, flagged_by| Score { hop, rank, followed_by, flagged_by };
+        let s = |hop, rank, followed_by, flagged_by| TrustCard {
+            hop: Some(hop),
+            rank,
+            followed_by,
+            flagged_by,
+            source: LOCAL,
+        };
         assert_eq!(trust_chip(s(Hop::Me, 100, 0, 0)).0, "");
         assert_eq!(trust_chip(s(Hop::Follow, 100, 0, 0)).0, "You follow them");
         assert_eq!(
@@ -730,5 +741,7 @@ mod chip_tests {
         let (text, warn) = trust_chip(s(Hop::FollowOfFollow, 10, 3, 1));
         assert!(warn);
         assert_eq!(text, "Muted or reported by 1 person you follow");
+        let provided = TrustCard { source: NIP85, ..s(Hop::Unknown, 70, 0, 0) };
+        assert_eq!(trust_chip(provided).0, "Outside your network (trust 70, from a trust provider)");
     }
 }
