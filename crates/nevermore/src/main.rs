@@ -40,6 +40,17 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--mcp-bridge") {
         std::process::exit(mcp_bridge());
     }
+    // Print Nevermore's unsigned NIP-89 handler event for an npub, to sign
+    // and publish with your own signer (e.g. `nak event --sec <bunker>`).
+    if std::env::args().nth(1).as_deref() == Some("--handler-event") {
+        let Some(pk) = std::env::args().nth(2).and_then(|a| nm_core::nostr_sdk::prelude::PublicKey::parse(&a).ok())
+        else {
+            eprintln!("usage: nevermore --handler-event <npub of the key that publishes Nevermore>");
+            std::process::exit(2);
+        };
+        println!("{}", nm_core::client_tag::handler_event(pk).as_json());
+        return;
+    }
     nm_core::install_tls_provider();
     // Logs go to stderr; set RUST_LOG=nm_core=debug for detail. Secrets are never logged.
     tracing_subscriber::fmt()

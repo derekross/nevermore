@@ -52,6 +52,9 @@ pub struct Column {
     pub shared: Option<String>,
     #[serde(default)]
     pub origin: Option<Origin>,
+    /// Shown as another of your accounts (hex pubkey); None = the active one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl Column {
@@ -64,6 +67,7 @@ impl Column {
             spec: None,
             shared: None,
             origin: None,
+            account: None,
         }
     }
 
@@ -76,14 +80,19 @@ impl Column {
             spec: Some(spec),
             shared: None,
             origin: None,
+            account: None,
         }
     }
 
     /// What a timeline opens: a built-in name or `spec:<json>`.
     pub fn feed_key(&self) -> String {
-        match &self.spec {
+        let base = match &self.spec {
             Some(spec) => format!("spec:{}", spec.to_json()),
             None => self.feed.clone(),
+        };
+        match &self.account {
+            Some(pk) if crate::FeedKind::parse(&base).is_some_and(|k| k.pinnable()) => format!("as:{pk}|{base}"),
+            _ => base,
         }
     }
 
@@ -777,5 +786,34 @@ mod tests {
         assert!(builtin_spec("bookmarks").is_none());
         let d = Decks::default();
         assert_eq!(d.decks[0].columns.len(), 4);
+    }
+}
+
+/// A timeline key's pinned account (`as:<hex>|<key>`) and the key itself.
+pub fn split_account(key: &str) -> (Option<PublicKey>, &str) {
+    if let Some(rest) = key.strip_prefix("as:")
+        && let Some((pk, base)) = rest.split_once('|')
+        && let Ok(pk) = PublicKey::from_hex(pk)
+    {
+        return (Some(pk), base);
+    }
+    (None, key)
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn pinned_columns_carry_their_account_in_the_key() {
+        let pk = Keys::generate().public_key();
+        let mut c = Column::builtin("notifications", "Notifications", "");
+        assert_eq!(c.feed_key(), "notifications");
+        c.account = Some(pk.to_hex());
+        assert_eq!(split_account(&c.feed_key()), (Some(pk), "notifications"));
+        let mut b = Column::builtin("bookmarks", "Bookmarks", "");
+        b.account = Some(pk.to_hex());
+        assert_eq!(b.feed_key(), "bookmarks", "private columns are never pinned");
+        assert_eq!(split_account("as:nothex|notes"), (None, "as:nothex|notes"));
     }
 }

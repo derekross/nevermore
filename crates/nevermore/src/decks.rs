@@ -131,6 +131,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setKeepInSync"]
         fn set_keep_in_sync(self: Pin<&mut Decks>, id: &QString, on: bool);
+        /// Show a column as another of your saved accounts ("" = the active one).
+        #[qinvokable]
+        #[cxx_name = "setColumnAccount"]
+        fn set_column_account(self: Pin<&mut Decks>, id: &QString, pubkey_hex: &QString);
     }
 
     impl cxx_qt::Threading for Decks {}
@@ -182,6 +186,8 @@ fn decks_json(d: &Decks) -> String {
                     "shared": c.shared.is_some(),
                     "imported": c.origin.is_some(),
                     "synced": c.origin.as_ref().is_some_and(|o| o.keep_in_sync),
+                    "account": c.account.clone().unwrap_or_default(),
+                    "pinnable": nm_core::FeedKind::parse(nm_core::decks::split_account(&c.feed_key()).1).is_some_and(|k| k.pinnable()),
                 })).collect::<Vec<_>>(),
             })
         })
@@ -559,6 +565,17 @@ impl qobject::Decks {
             c.origin = Some(origin);
             let a = d.active;
             d.decks[a].columns.push(c);
+        });
+    }
+
+    pub fn set_column_account(self: Pin<&mut Self>, id: &QString, pubkey_hex: &QString) {
+        let id = id.to_string();
+        let pk = pubkey_hex.to_string();
+        let account = nm_core::nostr_sdk::prelude::PublicKey::from_hex(&pk).ok().map(|p| p.to_hex());
+        self.edit(move |d| {
+            if let Some(c) = d.column_mut(&id) {
+                c.account = account;
+            }
         });
     }
 

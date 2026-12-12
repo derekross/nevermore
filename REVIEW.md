@@ -34,6 +34,13 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] NIP-89 handler: `nevermore --handler-event <npub>` prints the unsigned kind 31990 event (kinds
+  Nevermore shows, nostr: links). Sign and publish it with the key that represents Nevermore, then
+  set `client_tag::HANDLER` so client tags point at it (`31990:<pubkey>:nevermore` + relay).
+- [ ] Pin a column to an account: with two or more saved accounts, a column's ⋯ menu has "Show as
+  <account>". The column then shows that account's follows / notifications / `$me` (header reads
+  "As <name>"); replies and reactions from it still come from the active account. Messages and
+  bookmarks can't be pinned (private). Needs a second account signed in once to try.
 - [ ] Discovery services (NIP-90 DVMs) as a column source: column builder › Source › "A discovery
   service (DVM)" lists 5300 handlers (ones people you follow know first) or takes an npub. Requests
   are signed with a throwaway key; answers are reused for 10 minutes; a slow or paid DVM leaves the

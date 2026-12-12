@@ -28,7 +28,7 @@ Window {
         target: Session
         function onChanged() {
             if (Session.state === "signedIn" && Session.npub !== root.lastNpub) root.addingAccount = false
-            if (Session.state === "signedIn") root.lastNpub = Session.npub
+            if (Session.state === "signedIn") { root.lastNpub = Session.npub; Session.refreshSettings() }
             if (Session.state === "signedIn" && root.arg("open") === "write" && !articleEditor.visible) { articleEditor.startNew(); articleEditor.open() }
             if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
             if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open(); if (root.arg("settingsend").length > 0) settingsEndTimer.start(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
@@ -100,6 +100,9 @@ Window {
     property var scrollAt: ({})       // "columnId|key" -> first visible row
     property var recentDecks: []      // deck names, most recent first
     Component { id: timelineComponent; Timeline {} }
+    // Saved accounts, for "Show as…" on columns.
+    readonly property var savedAccounts: { try { return JSON.parse(Session.accountsJson || "[]") } catch (e) { return [] } }
+    function accountName(hex) { const a = savedAccounts.find(x => x.pubkey === hex); return a ? (a.name || a.npub.slice(0, 12) + "…") : "another account" }
     function timelineFor(id, key) {
         if (key.startsWith("widget:")) return null
         const k = id + "|" + key
@@ -176,7 +179,8 @@ Window {
         }
         want.forEach((c, i) => {
             const row = { columnId: c.id, colTitle: c.title, colSubtitle: c.subtitle, key: c.key, shareable: c.shareable,
-                          shared: c.shared, imported: c.imported, synced: c.synced }
+                          shared: c.shared, imported: c.imported, synced: c.synced,
+                          account: c.account || "", pinnable: !!c.pinnable }
             let at = -1
             for (let j = 0; j < deckModel.count; j++) if (deckModel.get(j).columnId === c.id) at = j
             if (at < 0) deckModel.insert(i, row)
@@ -319,12 +323,14 @@ Window {
                     required property bool shared
                     required property bool imported
                     required property bool synced
+                    required property string account
+                    required property bool pinnable
                     width: root.focusMode ? root.focusWidth : 380
                     height: ListView.view.height
                     // Hidden (not just transparent) so it takes no clicks.
                     visible: !root.focusMode || active
                     title: colTitle
-                    subtitle: colSubtitle
+                    subtitle: account.length > 0 ? "As " + root.accountName(account) + (colSubtitle.length > 0 ? " · " + colSubtitle : "") : colSubtitle
                     active: index === root.activeColumn
                     readonly property string cacheKey: columnId + "|" + key
                     model: root.timelineFor(columnId, key)
@@ -371,6 +377,20 @@ Window {
                                     text: col.synced ? "Stop syncing with the author" : "Keep in sync with the author"
                                     onTriggered: Decks.setKeepInSync(col.columnId, !col.synced) }
                                 PopSeparator {}
+                                // Show this column as another saved account (its
+                                // follows and notifications; you still act as yourself).
+                                Instantiator {
+                                    model: col.pinnable && root.savedAccounts.length > 1 ? root.savedAccounts : []
+                                    delegate: PopItem {
+                                        required property var modelData
+                                        text: "Show as " + (modelData.name || modelData.npub.slice(0, 12) + "…") + (modelData.active ? " (active)" : "")
+                                        checkable: true
+                                        checked: col.account === modelData.pubkey || (col.account.length === 0 && modelData.active)
+                                        onTriggered: Decks.setColumnAccount(col.columnId, modelData.active ? "" : modelData.pubkey)
+                                    }
+                                    onObjectAdded: (i, item) => columnMenu.insertItem(i, item)
+                                    onObjectRemoved: (i, item) => columnMenu.removeItem(item)
+                                }
                                 PopItem { text: "Move left"; enabled: col.index > 0; onTriggered: Decks.moveColumn(col.columnId, -1) }
                                 PopItem { text: "Move right"; enabled: col.index < deckModel.count - 1; onTriggered: Decks.moveColumn(col.columnId, 1) }
                                 PopSeparator {}

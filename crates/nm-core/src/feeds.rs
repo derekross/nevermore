@@ -37,6 +37,11 @@ pub enum FeedKind {
 }
 
 impl FeedKind {
+    /// Whether a column of this kind can be shown as another account.
+    pub fn pinnable(&self) -> bool {
+        matches!(self, Self::Following | Self::Conversations | Self::Notifications | Self::Articles | Self::Spec(_))
+    }
+
     /// Built-in column names, plus `profile:<hex>`, `thread:<hex>`, `hashtag:<tag>`.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -407,7 +412,19 @@ impl Core {
     }
 
     pub async fn open_feed(self: &Arc<Self>, kind: FeedKind) -> Result<Feed, CoreError> {
-        let account = self.account().await.ok_or(CoreError::SignedOut)?;
+        self.open_feed_as(kind, None).await
+    }
+
+    /// Open a feed as seen by another of your saved accounts (a pinned
+    /// column): its follows, its notifications, `$me` = that account. Only
+    /// public data is read, so its signer isn't needed; private columns
+    /// (messages, bookmarks) always belong to the active account.
+    pub async fn open_feed_as(self: &Arc<Self>, kind: FeedKind, pinned: Option<PublicKey>) -> Result<Feed, CoreError> {
+        let active = self.account().await.ok_or(CoreError::SignedOut)?;
+        let account = match pinned {
+            Some(pk) if self.accounts.read().await.all().contains(&pk) && kind.pinnable() => pk,
+            _ => active,
+        };
         // Custom columns: sources with variables resolved, and the relays
         // any of them pin.
         let spec_sources = match &kind {

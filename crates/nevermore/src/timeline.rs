@@ -498,7 +498,9 @@ impl qobject::Timeline {
         if self.started {
             return;
         }
-        let Some(kind) = FeedKind::parse(&feed.to_string()) else {
+        let feed_key = feed.to_string();
+        let (pinned, feed_key) = nm_core::decks::split_account(&feed_key);
+        let Some(kind) = FeedKind::parse(feed_key) else {
             return self.set_status(false, "Unknown feed");
         };
         let Some(core) = app::core() else { return self.set_status(false, "Nevermore couldn't start") };
@@ -524,7 +526,7 @@ impl qobject::Timeline {
                 }
             }
             let _ = qt.queue(|this| this.set_status(true, "Loading"));
-            let feed = match core.open_feed(kind.clone()).await {
+            let feed = match core.open_feed_as(kind.clone(), pinned).await {
                 Ok(f) => f,
                 Err(e) => {
                     let msg = e.to_string();
@@ -540,7 +542,8 @@ impl qobject::Timeline {
             let mut page = core.feed_page(&feed, None, 300).await;
             let rest = page.split_off(page.len().min(FIRST_PAINT));
             let mut trusted: HashSet<PublicKey> = HashSet::new();
-            if let Some(me) = core.account().await {
+            // A pinned column trusts what that account follows.
+            if let Some(me) = pinned.or(core.account().await) {
                 trusted.extend(core.follows(&me).await);
                 trusted.insert(me);
             }

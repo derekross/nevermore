@@ -11,7 +11,7 @@ mod blossom;
 mod bookmarks;
 pub mod calendar;
 pub mod classify;
-mod client_tag;
+pub mod client_tag;
 pub mod colform;
 pub mod compose;
 pub mod conversation;
