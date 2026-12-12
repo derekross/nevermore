@@ -27,6 +27,10 @@ pub mod qobject {
         #[qproperty(QString, import_json, cxx_name = "importJson", READ, NOTIFY = busy_changed)]
         /// Columns shared by people you follow: [{naddr, title, summary, author_name, at}].
         #[qproperty(QString, shared_json, cxx_name = "sharedJson", READ, NOTIFY = busy_changed)]
+        /// First run for this account here: ask "What do you want to see?".
+        #[qproperty(bool, welcome, READ, NOTIFY = changed)]
+        /// Hashtags your follows use most (JSON array), for its suggestions.
+        #[qproperty(QString, welcome_tags, cxx_name = "welcomeTags", READ, NOTIFY = changed)]
         type Decks = super::DecksRust;
 
         #[qsignal]
@@ -52,6 +56,10 @@ pub mod qobject {
         /// Read this account's decks (call on sign-in and account switch).
         #[qinvokable]
         fn reload(self: Pin<&mut Decks>);
+        /// The welcome prompt was answered or skipped.
+        #[qinvokable]
+        #[cxx_name = "dismissWelcome"]
+        fn dismiss_welcome(self: Pin<&mut Decks>);
         #[qinvokable]
         #[cxx_name = "setActive"]
         fn set_active(self: Pin<&mut Decks>, index: i32);
@@ -141,6 +149,8 @@ pub struct DecksRust {
     shared_json: QString,
     thinking: bool,
     assistant: QString,
+    welcome: bool,
+    welcome_tags: QString,
     state: Option<Decks>,
     imported: Option<Imported>,
 }
@@ -202,13 +212,37 @@ impl qobject::Decks {
         let qt = self.qt_thread();
         app::spawn(async move {
             let decks = core.decks().await;
-            let _ = qt.queue(move |this| this.apply(decks));
+            let welcome = core.first_run().await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().welcome = welcome;
+                this.apply(decks)
+            });
+            if welcome {
+                // Follows' notes arrive over the first seconds: suggest from
+                // what's here by then.
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let tags = serde_json::to_string(&core.welcome_hashtags(6).await).unwrap_or_default();
+                let still = core.first_run().await;
+                let _ = qt.queue(move |mut this| {
+                    let mut r = this.as_mut().rust_mut();
+                    r.welcome_tags = QString::from(&tags);
+                    r.welcome = r.welcome && still;
+                    this.changed();
+                });
+            }
             // Columns kept in sync with their authors.
             if core.sync_imported_columns().await > 0 {
                 let decks = core.decks().await;
                 let _ = qt.queue(move |this| this.apply(decks));
             }
         });
+    }
+
+    pub fn dismiss_welcome(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().welcome = false;
+        self.as_mut().changed();
+        let Some(core) = app::core() else { return };
+        app::spawn(async move { core.mark_welcomed().await });
     }
 
     pub fn set_active(self: Pin<&mut Self>, index: i32) {

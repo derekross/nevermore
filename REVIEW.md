@@ -147,6 +147,10 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Compromised keys: the banner adds "View claim" and, if you follow the old key, "Follow new,
   unfollow old" (one change to your follow list). Replying to or messaging a key people you trust
   say is compromised shows a warning above the text box.
+- [ ] First run: after signing in with an account for the first time on this computer, "What do you
+  want to see?" offers hashtags your follows use, pictures, videos and the best of the week, plus a
+  box to describe a column for the assistant (or search, without one). Skip keeps the starter deck.
+  Shown once per account; not shown if your decks arrived by sync.
 - [ ] Confirm before signing: changes to your profile's name, display name, NIP-05 or lightning
   address (or removing any field), follow/mute/relay lists changing more than one entry, a list
   built from scratch, or deleting several events, show what changes in plain words ("Unfollow

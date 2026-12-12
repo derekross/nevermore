@@ -430,6 +430,35 @@ impl Core {
         }
     }
 
+    /// First time this account is used here: no decks saved (not even by
+    /// sync from another device) and the welcome prompt not answered yet.
+    pub async fn first_run(&self) -> bool {
+        let Some(me) = self.account().await else { return false };
+        let scope = Self::decks_scope(&me);
+        matches!(self.store.get_value(&scope, "decks").await, Ok(None))
+            && matches!(self.store.get_value(&scope, "welcomed").await, Ok(None))
+    }
+
+    /// The welcome prompt was answered (or skipped): don't show it again.
+    pub async fn mark_welcomed(&self) {
+        if let Some(me) = self.account().await {
+            let _ = self.store.set_value(&Self::decks_scope(&me), "welcomed", "1").await;
+        }
+    }
+
+    /// Hashtags people you follow use most in recent notes on this computer,
+    /// most used first (for the welcome prompt's suggestions).
+    pub async fn welcome_hashtags(&self, limit: usize) -> Vec<String> {
+        let Some(me) = self.account().await else { return Vec::new() };
+        let follows = self.follows(&me).await;
+        if follows.is_empty() {
+            return Vec::new();
+        }
+        let filter = Filter::new().kind(Kind::TextNote).authors(follows).limit(2000);
+        let events = self.store.query(filter).await.map(|e| e.into_iter().collect::<Vec<_>>()).unwrap_or_default();
+        welcome_tags(&events, limit)
+    }
+
     /// Save decks and sync them to your other devices.
     pub async fn save_decks(self: &Arc<Self>, decks: Decks) -> Result<Decks, CoreError> {
         let saved = self.save_decks_quietly(decks).await?;
@@ -631,10 +660,46 @@ impl Core {
     }
 }
 
+/// Most used hashtags in `events`, counting each author once per tag (so
+/// one prolific poster can't fill the list), most first.
+fn welcome_tags(events: &[Event], limit: usize) -> Vec<String> {
+    let mut seen: std::collections::HashSet<(String, PublicKey)> = std::collections::HashSet::new();
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for e in events {
+        for t in e.tags.hashtags() {
+            let tag = t.trim().trim_start_matches('#').to_lowercase();
+            let ok = (2..=24).contains(&tag.chars().count()) && tag.chars().all(|c| c.is_alphanumeric() || c == '_');
+            // Every client's own tags aren't interests.
+            if !ok || matches!(tag.as_str(), "nostr" | "grownostr" | "introductions" | "plebchain" | "zapathon") {
+                continue;
+            }
+            if seen.insert((tag.clone(), e.pubkey)) {
+                *counts.entry(tag).or_default() += 1;
+            }
+        }
+    }
+    let mut tags: Vec<(String, usize)> = counts.into_iter().filter(|(_, n)| *n >= 2).collect();
+    tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    tags.into_iter().take(limit).map(|(t, _)| t).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::feedspec::presets;
+
+    #[test]
+    fn welcome_tags_count_people_not_posts() {
+        let (a, b, c) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let note = |k: &Keys, tags: &[&str]| {
+            EventBuilder::new(Kind::TextNote, "x").tags(tags.iter().map(|t| Tag::hashtag(*t))).finalize(k).unwrap()
+        };
+        let mut events = vec![note(&a, &["rust", "nostr"]), note(&b, &["Rust"]), note(&c, &["bitcoin", "rust"])];
+        // One person posting #spam fifty times is still one person.
+        events.extend((0..50).map(|_| note(&a, &["spam"])));
+        events.push(note(&b, &["bitcoin"]));
+        assert_eq!(welcome_tags(&events, 5), vec!["rust".to_string(), "bitcoin".to_string()]);
+    }
 
     #[test]
     fn shared_columns_round_trip() {
