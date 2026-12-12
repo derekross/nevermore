@@ -49,7 +49,7 @@ pub fn derive_auth(server: &str) -> Option<String> {
 pub fn server_list(list: &Event) -> Vec<(String, String)> {
     list.tags
         .iter()
-        .filter(|t| matches!(t.kind().as_ref(), "server" | "relay"))
+        .filter(|t| matches!(t.kind(), "server" | "relay"))
         .filter_map(|t| {
             let s = t.as_slice();
             let server = s.get(1)?.trim().to_string();
