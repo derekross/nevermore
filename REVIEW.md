@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Flooding relays: a relay (not one of yours) whose notes are mostly duplicate floods (20+, a
+  third of what it sent) is dropped for the session; listed under Safety › Filtered this session
+  with "Use again". The same post seen from two relays no longer counts twice.
 - [ ] Saved searches widget (Add column › widgets, or "dashboard with my searches"): each search you
   kept as a column, with how many matches arrived today and the newest; click to open the search.
 - [ ] ✦ Refine (column ⋯ menu): say a change in plain words ("less memes"); the assistant rewrites

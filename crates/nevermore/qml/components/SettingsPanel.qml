@@ -665,6 +665,27 @@ Popup {
                             SmallButton { text: "Not spam"; onClicked: Actions.notSpam(modelData.pubkey) }
                         }
                     }
+                    Quiet {
+                        visible: (settings.safety.noisy_relays || []).length > 0
+                        text: "Relays dropped for this session because most of what they sent was the same posts again and again. Your own relays are never dropped."
+                    }
+                    Repeater {
+                        model: settings.safety.noisy_relays || []
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
+                                    color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                                Text { Layout.fillWidth: true; text: modelData.count + " duplicate posts"
+                                    textFormat: Text.PlainText; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                            }
+                            SmallButton { text: "Use again"; onClicked: Actions.forgiveRelay(modelData.name) }
+                        }
+                    }
 
                     // ---- Audit log
                     SectionTitle { text: "Signed by Nevermore" }

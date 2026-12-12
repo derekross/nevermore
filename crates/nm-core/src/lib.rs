@@ -504,11 +504,18 @@ impl Core {
         let mut notifications = self.client.notifications();
         tokio::spawn(async move {
             let mut batch: Vec<Event> = Vec::new();
+            // Which relay delivered each note first (for the flood tally).
+            let mut origins: Vec<(RelayUrl, Event)> = Vec::new();
             let mut tick = tokio::time::interval(Duration::from_millis(100));
             loop {
                 tokio::select! {
                     n = notifications.next() => match n {
-                        Some(ClientNotification::Event { event, .. }) => batch.push(*event),
+                        Some(ClientNotification::Event { relay_url, event, .. }) => {
+                            if matches!(event.kind, Kind::TextNote | Kind::Comment) {
+                                origins.push((relay_url, (*event).clone()));
+                            }
+                            batch.push(*event)
+                        }
                         Some(ClientNotification::Shutdown) | None => break,
                         // Say why a relay stopped a subscription (columns
                         // catch up on their own; this is for diagnosis).
@@ -520,6 +527,23 @@ impl Core {
 
                     },
                     _ = tick.tick() => {
+                        if !origins.is_empty() {
+                            let noisy: Vec<RelayUrl> = {
+                                let mut t = self.trust.write().await;
+                                let mut out = Vec::new();
+                                for (relay, e) in origins.drain(..) {
+                                    let dup = t.duplicates.observe(&e);
+                                    if t.relays.record(relay.as_str(), dup) {
+                                        out.push(relay);
+                                    }
+                                }
+                                out
+                            };
+                            for relay in noisy {
+                                let core = self.clone();
+                                tokio::spawn(async move { core.penalise_relay(&relay).await });
+                            }
+                        }
                         if !batch.is_empty() {
                             // Your lists changed elsewhere: apply the ones that steer the app.
                             if batch.iter().any(|e| e.kind == Kind::Custom(10006)) {

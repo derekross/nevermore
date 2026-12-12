@@ -51,7 +51,11 @@ impl Duplicates {
         if ids.len() > 4096 {
             ids.clear();
         }
-        ids.insert(e.id);
+        // Seeing the same event again (from another relay, or judged twice)
+        // isn't a new duplicate.
+        if !ids.insert(e.id) {
+            return ids.len() > 1;
+        }
         if ids.len() > 1 {
             *self.count.entry(e.pubkey).or_default() += 1;
             true
@@ -68,6 +72,41 @@ impl Duplicates {
     /// Posted at least [`DUPLICATE_LIMIT`] duplicates this session.
     pub fn is_flooding(&self, pk: &PublicKey) -> bool {
         self.count.get(pk).copied().unwrap_or(0) >= DUPLICATE_LIMIT
+    }
+}
+
+/// Duplicates a relay must deliver before it counts as noisy.
+pub const NOISY_RELAY_MIN: u32 = 20;
+
+/// What each relay delivered first this session, and how much of it was
+/// duplicate floods: a relay whose traffic is mostly floods is noisy.
+#[derive(Debug, Default)]
+pub struct RelayTally {
+    counts: HashMap<String, (u32, u32)>,
+}
+
+impl RelayTally {
+    /// Count one delivery; true the moment the relay becomes noisy
+    /// (at least [`NOISY_RELAY_MIN`] duplicates, a third of what it sent).
+    pub fn record(&mut self, relay: &str, duplicate: bool) -> bool {
+        let (total, dups) = self.counts.entry(relay.to_string()).or_default();
+        let was = *dups >= NOISY_RELAY_MIN && *dups * 3 >= *total;
+        *total += 1;
+        if duplicate {
+            *dups += 1;
+        }
+        let is = *dups >= NOISY_RELAY_MIN && *dups * 3 >= *total;
+        is && !was
+    }
+
+    /// Duplicates a relay delivered.
+    pub fn duplicates(&self, relay: &str) -> u32 {
+        self.counts.get(relay).map(|c| c.1).unwrap_or(0)
+    }
+
+    /// Start counting a relay afresh (you chose to use it again).
+    pub fn forget(&mut self, relay: &str) {
+        self.counts.remove(relay);
     }
 }
 
@@ -111,5 +150,39 @@ mod tests {
             assert!(!d.observe(&note(&human, "GM", vec![], 2000 + i)));
         }
         assert!(!d.is_flooding(&human.public_key()));
+    }
+
+    #[test]
+    fn same_event_twice_is_not_a_new_duplicate() {
+        let k = Keys::generate();
+        let text = "a long enough post to count for the duplicate filter, more than sixty characters";
+        let mut d = Duplicates::default();
+        let first = note(&k, text, vec![], 1);
+        assert!(!d.observe(&first));
+        assert!(!d.observe(&first), "the same id again");
+        let copy = note(&k, text, vec![], 2);
+        assert!(d.observe(&copy));
+        assert!(d.observe(&copy));
+        assert_eq!(d.count.get(&k.public_key()), Some(&1));
+    }
+
+    #[test]
+    fn relays_turn_noisy_on_mostly_floods() {
+        let mut t = RelayTally::default();
+        // A busy relay with some floods: fine.
+        for i in 0..200 {
+            assert!(!t.record("wss://busy", i % 10 == 0));
+        }
+        // A relay sending mostly floods: noisy once, at the 20th.
+        let mut turned = 0;
+        for i in 0..40 {
+            if t.record("wss://spam", i % 4 != 0) {
+                turned += 1;
+                assert_eq!(t.duplicates("wss://spam"), NOISY_RELAY_MIN);
+            }
+        }
+        assert_eq!(turned, 1);
+        t.forget("wss://spam");
+        assert_eq!(t.duplicates("wss://spam"), 0);
     }
 }

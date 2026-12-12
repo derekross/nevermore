@@ -259,3 +259,53 @@ async fn semantic_model_downloads() {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&other).ok();
 }
+
+/// A relay a column reads from that sends mostly floods (the same long post
+/// from many keys) is dropped for the session; your own relay isn't, even
+/// when it carries the same floods.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn flooding_relays_are_dropped_but_yours_stay() {
+    let own = common::start_relay();
+    let noisy = common::start_relay();
+    let me = Keys::generate();
+    let flood = "Buy the amazing token today, it will go up a hundred times by friday, do not miss out on this!";
+    for relay in [&own, &noisy] {
+        let seed = common::client(&relay.url).await;
+        for i in 0..30 {
+            let k = Keys::generate();
+            let text = if i % 5 == 0 { format!("an ordinary note number {i}") } else { flood.to_string() };
+            seed.send_event(&EventBuilder::new(Kind::TextNote, text).finalize(&k).unwrap()).await.unwrap();
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("nm-noisy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![own.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &own.url);
+    common::sign_in(&core, &link).await;
+
+    let column = |url: &str| -> FeedSpec {
+        serde_json::from_value(serde_json::json!({
+            "title": "Everyone", "sources": [{ "kinds": [1], "relays": [url] }],
+        }))
+        .unwrap()
+    };
+    let _own_feed = core.open_feed(FeedKind::Spec(Box::new(column(own.url.as_str())))).await;
+    let _noisy_feed = core.open_feed(FeedKind::Spec(Box::new(column(noisy.url.as_str())))).await;
+    let mut dropped = Vec::new();
+    for _ in 0..60 {
+        dropped = core.noisy_relays().await;
+        if !dropped.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let urls: Vec<&str> = dropped.iter().map(|(u, _)| u.trim_end_matches('/')).collect();
+    assert_eq!(urls, vec![noisy.url.as_str().trim_end_matches('/')], "{dropped:?}");
+    assert!(!core.relay_is_usable(&RelayUrl::parse(&noisy.url).unwrap()).await, "refused for the session");
+    core.forgive_relay(noisy.url.as_str()).await;
+    assert!(core.noisy_relays().await.is_empty());
+    assert!(core.relay_is_usable(&RelayUrl::parse(&noisy.url).unwrap()).await, "usable again");
+    core.shutdown().await;
+}

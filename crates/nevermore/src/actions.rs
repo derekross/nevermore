@@ -258,6 +258,10 @@ pub mod qobject {
         /// Take an author off the "not spam" list.
         #[qinvokable]
         fn unsafelist(self: Pin<&mut Actions>, pubkey_hex: &QString);
+        /// Use a relay again that was dropped this session for floods.
+        #[qinvokable]
+        #[cxx_name = "forgiveRelay"]
+        fn forgive_relay(self: Pin<&mut Actions>, url: &QString);
         /// Where the composer records a voice note (a private folder in memory).
         #[qinvokable]
         #[cxx_name = "voiceRecordingUrl"]
@@ -1303,6 +1307,16 @@ impl qobject::Actions {
         let qt = self.qt_thread();
         app::spawn(async move {
             core.unsafelist(pk).await;
+            let _ = qt.queue(|this| this.refresh_safety());
+        });
+    }
+
+    pub fn forgive_relay(self: Pin<&mut Self>, url: &QString) {
+        let url = url.to_string();
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            core.forgive_relay(&url).await;
             let _ = qt.queue(|this| this.refresh_safety());
         });
     }

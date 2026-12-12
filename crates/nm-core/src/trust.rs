@@ -22,6 +22,8 @@ pub(crate) struct TrustState {
     /// Until then, nobody is collapsed for being "outside your network".
     pub ready: bool,
     pub duplicates: Duplicates,
+    /// What each relay delivered first, and how much was duplicate floods.
+    pub relays: nm_trust::spam::RelayTally,
     /// Authors you've marked "not spam".
     pub safelist: HashSet<PublicKey>,
     /// Mutes from your kind 10000 list (public and private).
@@ -53,6 +55,9 @@ pub struct SafetyReport {
     /// What Nevermore asked your signer to sign for this account, newest
     /// first (the audit log).
     pub signatures: Vec<SignatureNote>,
+    /// Relays dropped this session for sending mostly duplicate floods
+    /// (url as `name`, duplicates as `count`).
+    pub noisy_relays: Vec<PersonNote>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -345,7 +350,14 @@ impl Core {
                 id: e.event_id.map(|b| EventId::from_byte_array(b).to_hex()).unwrap_or_default(),
             })
             .collect();
+        let noisy_relays = self
+            .noisy_relays()
+            .await
+            .into_iter()
+            .map(|(url, n)| PersonNote { pubkey: String::new(), name: url, reason: String::new(), count: n })
+            .collect();
         SafetyReport {
+            noisy_relays,
             signatures,
             providers: providers
                 .iter()

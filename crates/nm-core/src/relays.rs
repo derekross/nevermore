@@ -15,7 +15,7 @@ use nostr_sdk::prelude::*;
 use serde::Serialize;
 
 use crate::pow::MiningJob;
-use crate::{Core, CoreError, PowChoice, Published};
+use crate::{Core, CoreError, CoreEvent, PowChoice, Published};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelayList {
@@ -307,8 +307,13 @@ mod tests {
 
 /// Relays in your blocked-relays list (NIP-51 kind 10006): never added or
 /// connected to, whatever asks for them (outbox routing, relay hints, columns).
+/// The second set: relays dropped this session for delivering mostly
+/// duplicate floods (see `RelayTally`); never saved.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct BlockedRelays(pub Arc<std::sync::RwLock<std::collections::HashSet<RelayUrl>>>);
+pub(crate) struct BlockedRelays(
+    pub Arc<std::sync::RwLock<std::collections::HashSet<RelayUrl>>>,
+    pub Arc<std::sync::RwLock<std::collections::HashSet<RelayUrl>>>,
+);
 
 type Admit<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<AdmitStatus, nostr_sdk::error::Error>> + Send + 'a>>;
@@ -317,6 +322,8 @@ impl BlockedRelays {
     fn check(&self, url: &RelayUrl) -> AdmitStatus {
         if self.0.read().unwrap().contains(url) {
             AdmitStatus::rejected("in your blocked relays list")
+        } else if self.1.read().unwrap().contains(url) {
+            AdmitStatus::rejected("sent mostly duplicate floods this session")
         } else {
             AdmitStatus::success()
         }
@@ -339,6 +346,49 @@ impl Core {
     /// Whether a relay is in your blocked-relays list (as applied).
     pub fn relay_blocked(&self, url: &RelayUrl) -> bool {
         self.blocked_relays.0.read().unwrap().contains(url)
+    }
+
+    /// A relay sent mostly duplicate floods: stop using it this session,
+    /// unless it's one of your own relays (those you chose stay).
+    pub(crate) async fn penalise_relay(&self, url: &RelayUrl) {
+        let own = self.relay_config().await;
+        let same = |u: &String| RelayUrl::parse(u).ok().as_ref() == Some(url);
+        let mine = own
+            .outbox
+            .iter()
+            .chain(&own.inbox)
+            .chain(&own.dm)
+            .chain(&own.search)
+            .chain(&own.broadcast)
+            .chain(&own.indexer)
+            .any(same)
+            || self.bootstrap_relays.iter().any(|r| r == url);
+        if mine {
+            tracing::info!("{url} is sending duplicate floods, but it's one of your relays: kept");
+            return;
+        }
+        tracing::info!("dropping {url} for this session: most of what it sends is duplicate floods");
+        self.blocked_relays.1.write().unwrap().insert(url.clone());
+        let _ = self.client.remove_relay(url).force().await;
+        let _ = self.events.send(CoreEvent::TrustUpdated);
+    }
+
+    /// Relays dropped this session for floods, with how many duplicates each sent.
+    pub async fn noisy_relays(&self) -> Vec<(String, u32)> {
+        let urls: Vec<RelayUrl> = self.blocked_relays.1.read().unwrap().iter().cloned().collect();
+        let t = self.trust.read().await;
+        let mut out: Vec<(String, u32)> =
+            urls.iter().map(|u| (u.to_string(), t.relays.duplicates(u.as_str()))).collect();
+        out.sort();
+        out
+    }
+
+    /// Use a dropped relay again (counting starts afresh).
+    pub async fn forgive_relay(&self, url: &str) {
+        let Ok(url) = RelayUrl::parse(url) else { return };
+        self.blocked_relays.1.write().unwrap().remove(&url);
+        self.trust.write().await.relays.forget(url.as_str());
+        let _ = self.events.send(CoreEvent::TrustUpdated);
     }
 
     /// Try adding a relay to the pool: false if it was refused (you blocked it).
