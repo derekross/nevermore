@@ -45,6 +45,66 @@ fn summarize(e: &UnsignedEvent) -> String {
 }
 
 impl Core {
+    /// Where to send sensitive changes for confirmation (the app's dialog).
+    pub fn set_confirmer(&self, tx: tokio::sync::mpsc::UnboundedSender<crate::ConfirmRequest>) {
+        if let Ok(mut c) = self.confirmer.write() {
+            *c = Some(tx);
+        }
+    }
+
+    /// Ask the app to confirm a change. Nothing to ask (no app): yes.
+    /// No answer within ten minutes, or the dialog went away: no.
+    async fn confirm(&self, change: crate::describe::Change) -> bool {
+        let Some(tx) = self.confirmer.read().ok().and_then(|c| c.clone()) else { return true };
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        if tx.send(crate::ConfirmRequest { change, reply }).is_err() {
+            return false;
+        }
+        matches!(tokio::time::timeout(std::time::Duration::from_secs(600), answer).await, Ok(Ok(true)))
+    }
+
+    /// What signing `next` over `current` changes, with people's names.
+    pub async fn describe_change(
+        &self,
+        current: Option<&Event>,
+        next: &UnsignedEvent,
+    ) -> Option<crate::describe::Change> {
+        if !crate::describe::is_sensitive(next.kind) {
+            return None;
+        }
+        let mut people: Vec<PublicKey> = next.tags.public_keys().collect();
+        if let Some(c) = current {
+            people.extend(c.tags.public_keys());
+        }
+        people.sort();
+        people.dedup();
+        // Only the people who changed need names (follow lists are long).
+        let before: std::collections::HashSet<PublicKey> =
+            current.map(|c| c.tags.public_keys().collect()).unwrap_or_default();
+        let after: std::collections::HashSet<PublicKey> = next.tags.public_keys().collect();
+        let changed: Vec<PublicKey> = if next.kind == Kind::Custom(31871) {
+            people
+        } else {
+            before.symmetric_difference(&after).copied().take(40).collect()
+        };
+        let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for p in self.profiles(&changed).await {
+            if let Some(n) = crate::display_name(&p) {
+                names.insert(p.pubkey.to_hex(), n);
+            }
+        }
+        let name = |hex: &str| -> String {
+            names.get(hex).cloned().unwrap_or_else(|| {
+                PublicKey::from_hex(hex)
+                    .ok()
+                    .and_then(|p| p.to_bech32().ok())
+                    .map(|n| format!("{}…{}", &n[..10], &n[n.len() - 4..]))
+                    .unwrap_or_else(|| hex.chars().take(12).collect())
+            })
+        };
+        crate::describe::describe(current, next, &name)
+    }
+
     /// Sign and publish an event built by `builder`.
     pub async fn publish(
         self: &Arc<Self>,
@@ -62,16 +122,17 @@ impl Core {
         // than the one it replaces: two edits in the same second would
         // otherwise tie, and NIP-01 keeps the lower id, so an edit could
         // silently lose to the version it was meant to replace.
+        let mut current: Option<Event> = None;
         if unsigned.kind.is_replaceable() || unsigned.kind.is_addressable() {
             let mut head = Filter::new().author(account).kind(unsigned.kind).limit(1);
             if unsigned.kind.is_addressable() {
                 head = head.identifier(unsigned.tags.identifier().unwrap_or_default());
             }
-            let current = self.store.query(head).await.ok().and_then(|s| s.into_iter().next());
+            current = self.store.query(head).await.ok().and_then(|s| s.into_iter().next());
             if let Some(current) = &current {
                 guard_list_shrink(current, &unsigned)?;
             }
-            if let Some(current) = current
+            if let Some(current) = &current
                 && current.created_at >= unsigned.created_at
             {
                 unsigned.created_at = current.created_at + 1u64;
@@ -99,7 +160,30 @@ impl Core {
                 .ok_or(CoreError::Cancelled)?;
         }
 
-        let summary = summarize(&unsigned);
+        // Sensitive changes: described for the audit log, and confirmed
+        // first unless it's a single add or remove.
+        let change = self.describe_change(current.as_ref(), &unsigned).await;
+        if let Some(change) = &change
+            && change.confirm
+            && !self.confirm(change.clone()).await
+        {
+            let audit = AuditEntry {
+                at: Timestamp::now().as_secs(),
+                account: account.to_bytes(),
+                kind: unsigned.kind.as_u16(),
+                event_id: None,
+                outcome: "cancelled".into(),
+                summary: format!("{}: {}", change.title, change.lines.join("; ")).chars().take(500).collect(),
+            };
+            let _ = self.store.record_signature(audit).await;
+            return Err(CoreError::Cancelled);
+        }
+        let summary = match &change {
+            Some(c) if !c.lines.is_empty() => {
+                format!("{}: {}", c.title, c.lines.join("; ")).chars().take(500).collect()
+            }
+            _ => summarize(&unsigned),
+        };
         let kind = unsigned.kind.as_u16();
         let signed = signer.sign(unsigned).await;
         let (outcome, event_id) = match &signed {

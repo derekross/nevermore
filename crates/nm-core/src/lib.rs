@@ -15,6 +15,7 @@ pub mod colform;
 pub mod compose;
 pub mod conversation;
 pub mod decks;
+pub mod describe;
 pub mod dms;
 pub mod engagement;
 mod feeds;
@@ -227,6 +228,15 @@ pub struct Core {
     /// Authors waiting for an nspam score (scored in the background, so
     /// judging a note never waits on the model).
     nspam_jobs: tokio::sync::mpsc::UnboundedSender<PublicKey>,
+    /// Where sensitive changes go to be confirmed before signing (the
+    /// app's dialog). None: nothing to ask (tests, headless).
+    confirmer: std::sync::RwLock<Option<tokio::sync::mpsc::UnboundedSender<ConfirmRequest>>>,
+}
+
+/// A sensitive change waiting for you to confirm it before it's signed.
+pub struct ConfirmRequest {
+    pub change: describe::Change,
+    pub reply: tokio::sync::oneshot::Sender<bool>,
 }
 
 impl Core {
@@ -318,6 +328,7 @@ impl Core {
             embedder: RwLock::new(None),
             embedder_download: tokio::sync::Mutex::new(()),
             nspam_jobs,
+            confirmer: std::sync::RwLock::new(None),
         });
         tokio::spawn(trust::nspam_worker(Arc::downgrade(&core), nspam_queue));
         core.load_safelist().await;

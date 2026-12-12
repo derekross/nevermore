@@ -72,3 +72,71 @@ async fn publish_note_reply_reaction_repost() {
     core.shutdown().await;
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A sensitive change (renaming yourself) waits for confirmation: declined,
+/// nothing is signed or sent; confirmed, it publishes. A plain note never asks.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn sensitive_changes_wait_for_confirmation() {
+    let relay = common::start_relay();
+    let me = Keys::generate();
+    let seeder = common::client(&relay.url).await;
+    seeder.send_event(&EventBuilder::new(Kind::Metadata, r#"{"name":"raven"}"#).finalize(&me).unwrap()).await.unwrap();
+
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    let dir = std::env::temp_dir().join(format!("nm-confirm-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    common::sign_in(&core, &link).await;
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<nm_core::ConfirmRequest>();
+    core.set_confirmer(tx);
+    let answers = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = answers.clone();
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Some(req) = rx.recv().await {
+            seen.lock().unwrap().push(req.change.lines.join("; "));
+            let _ = req.reply.send(!first);
+            first = false;
+        }
+    });
+
+    let rename = |name: &str| {
+        let mut m = serde_json::Map::new();
+        m.insert("name".into(), name.into());
+        m
+    };
+    // Your profile has to load from relays before it can be edited.
+    let mut declined = core.update_profile(rename("Not raven")).await;
+    for _ in 0..20 {
+        if !matches!(&declined, Err(nm_core::CoreError::Publish(m)) if m.contains("hasn't loaded")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        declined = core.update_profile(rename("Not raven")).await;
+    }
+    assert!(matches!(declined, Err(nm_core::CoreError::Cancelled)), "{declined:?}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let on_relay = seeder
+        .fetch_events(Filter::new().author(me.public_key()).kind(Kind::Metadata))
+        .timeout(Duration::from_secs(3))
+        .await
+        .unwrap();
+    assert!(on_relay.iter().all(|e| e.content.contains("\"raven\"")), "nothing sent when declined");
+
+    core.update_profile(rename("Raven")).await.unwrap();
+    let asked = answers.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1].contains("Name: “raven” → “Raven”"), "{asked:?}");
+
+    core.publish(EventBuilder::new(Kind::TextNote, "gm"), PowChoice::Off, MiningJob::default()).await.unwrap();
+    assert_eq!(answers.lock().unwrap().len(), 2, "notes don't ask");
+
+    // The audit log (Settings › Safety) shows all three, newest first.
+    let log = core.safety_report().await.signatures;
+    let outcomes: Vec<&str> = log.iter().map(|s| s.outcome.as_str()).collect();
+    assert_eq!(outcomes[..3], ["signed", "signed", "cancelled"], "{log:?}");
+    assert!(log[1].summary.starts_with("Your profile: Name:"), "{:?}", log[1].summary);
+}

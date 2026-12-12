@@ -4,6 +4,7 @@ mod actions;
 mod app;
 mod article;
 mod assistant;
+mod confirm;
 mod content;
 mod decks;
 mod emoji;

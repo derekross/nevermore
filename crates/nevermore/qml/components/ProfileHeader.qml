@@ -106,6 +106,13 @@ Item {
                 ToolTip.text: "Load picture (contacts " + header.hostOf(profile.picture) + ")"
                 HoverHandler { id: avatarHover; enabled: headerAvatar.canTap; cursorShape: Qt.PointingHandCursor }
                 TapHandler { enabled: headerAvatar.canTap; onTapped: headerAvatar.tappedFor = profile.picture }
+                // Test hook (--signtest=1): rename yourself, to show the
+                // confirmation that comes before signing a sensitive change.
+                Timer {
+                    running: profile.isMe && profile.fieldsJson.length > 2 && header.Window.window && header.Window.window.arg && header.Window.window.arg("signtest") === "1"
+                    interval: 1500
+                    onTriggered: { const f = JSON.parse(profile.fieldsJson); f.name = "Not Derek"; f.website = ""; profile.save(JSON.stringify(f)) }
+                }
                 // Test hook (--tap=avatar): tap it once the profile has loaded.
                 Timer {
                     running: headerAvatar.canTap && header.Window.window && header.Window.window.arg && header.Window.window.arg("tap") === "avatar"

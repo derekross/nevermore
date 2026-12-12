@@ -39,6 +39,7 @@ Popup {
     ]
     readonly property var about: JSON.parse(Actions.buildInfoJson())
     readonly property var safety: Actions.safetyJson.length > 0 ? JSON.parse(Actions.safetyJson) : ({})
+    property int auditShown: 20
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
@@ -586,6 +587,42 @@ Popup {
                             }
                             SmallButton { text: "Not spam"; onClicked: Actions.notSpam(modelData.pubkey) }
                         }
+                    }
+
+                    // ---- Audit log
+                    SectionTitle { text: "Signed by Nevermore" }
+                    Quiet { text: "Everything Nevermore asked your signer to sign for this account, newest first. Changes to your profile, follows, mutes and relays are described; ones you cancelled or your signer declined are listed too." }
+                    Quiet { visible: (settings.safety.signatures || []).length === 0; text: "Nothing signed yet." }
+                    Repeater {
+                        model: (settings.safety.signatures || []).slice(0, settings.auditShown)
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 92
+                                Layout.alignment: Qt.AlignTop
+                                text: new Date(modelData.at * 1000).toLocaleString(Qt.locale(), "d MMM HH:mm")
+                                textFormat: Text.PlainText; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.summary
+                                textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
+                                color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                            }
+                            Text {
+                                Layout.alignment: Qt.AlignTop
+                                visible: modelData.outcome !== "signed"
+                                text: modelData.outcome === "cancelled" ? "Cancelled" : modelData.outcome === "declined" ? "Declined by signer" : "Failed"
+                                textFormat: Text.PlainText; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 12
+                            }
+                        }
+                    }
+                    SmallButton {
+                        visible: (settings.safety.signatures || []).length > settings.auditShown
+                        text: "Show more"
+                        onClicked: settings.auditShown += 20
                     }
 
                 }

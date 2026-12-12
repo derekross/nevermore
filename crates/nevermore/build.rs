@@ -9,6 +9,7 @@ const QML: &[&str] = &[
     "qml/components/ColumnBuilder.qml",
     "qml/components/CommandPalette.qml",
     "qml/components/ConfirmDialog.qml",
+    "qml/components/SignConfirmDialog.qml",
     "qml/components/Composer.qml",
     "qml/components/DeckColumn.qml",
     "qml/components/DetailColumn.qml",
@@ -149,6 +150,7 @@ fn main() {
             "src/timeline.rs",
             "src/media_cache.rs",
             "src/vault.rs",
+            "src/confirm.rs",
         ])
         .qrc_resources(QResources::new().resource(fonts))
         .build();

@@ -537,6 +537,7 @@ Window {
                 "Its columns are removed. Columns you shared stay shared.", "Delete", "", () => Decks.removeDeck(Decks.active)) } }
     }
     ConfirmDialog { id: deleteConfirm }
+    SignConfirmDialog {}
     ConfirmDialog { id: shareConfirm; danger: false }
     ShareDialog { id: shareDialog }
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }

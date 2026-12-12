@@ -147,6 +147,13 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Compromised keys: the banner adds "View claim" and, if you follow the old key, "Follow new,
   unfollow old" (one change to your follow list). Replying to or messaging a key people you trust
   say is compromised shows a warning above the text box.
+- [ ] Confirm before signing: changes to your profile's name, display name, NIP-05 or lightning
+  address (or removing any field), follow/mute/relay lists changing more than one entry, a list
+  built from scratch, or deleting several events, show what changes in plain words ("Unfollow
+  Mara Quill", "Lightning address: a → b") with Sign / Cancel before anything reaches your signer.
+  Single follows, mutes and relay edits sign straight away. Try: edit your profile name.
+- [ ] Signed by Nevermore (Settings › Safety & spam): the audit log of everything sent to your
+  signer for this account, described, with cancelled and declined ones marked.
 - [ ] Focus mode: Shift+F (or Ctrl+K › Focus on this column) shows just the active column, centred
   at a reading width; h / l move to the next column, Shift+F again shows them all.
 - [ ] Column order and filters (column ⋯ › Edit): order by Newest first, Most engagement (each note

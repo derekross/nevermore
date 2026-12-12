@@ -50,6 +50,19 @@ pub struct SafetyReport {
     pub filtered: Vec<PersonNote>,
     /// NIP-85 rank providers: service key (as `pubkey`), name, relay (as `reason`).
     pub providers: Vec<PersonNote>,
+    /// What Nevermore asked your signer to sign for this account, newest
+    /// first (the audit log).
+    pub signatures: Vec<SignatureNote>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SignatureNote {
+    pub at: u64,
+    pub kind: u16,
+    /// "signed", "declined", "failed", "cancelled".
+    pub outcome: String,
+    pub summary: String,
+    pub id: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -311,7 +324,25 @@ impl Core {
             .map(|k| PersonNote { pubkey: k.to_hex(), name: name(k), reason: String::new(), count: 0 })
             .collect();
         safelist.sort_by_key(|p| p.name.to_lowercase());
+        let me = self.account().await.map(|m| m.to_bytes());
+        let signatures = self
+            .store
+            .audit_log(400)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| Some(e.account) == me)
+            .take(100)
+            .map(|e| SignatureNote {
+                at: e.at,
+                kind: e.kind,
+                outcome: e.outcome,
+                summary: e.summary,
+                id: e.event_id.map(|b| EventId::from_byte_array(b).to_hex()).unwrap_or_default(),
+            })
+            .collect();
         SafetyReport {
+            signatures,
             providers: providers
                 .iter()
                 .filter_map(|p| {
