@@ -77,57 +77,6 @@ static TURN: std::sync::Mutex<Option<tokio::task::AbortHandle>> = std::sync::Mut
 /// A conversation left alone this long starts afresh (with a recap).
 const IDLE: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-/// A column source in a few words ("#beer pictures from everyone").
-fn describe_source(s: &nm_core::colform::SourceForm) -> String {
-    let what = if s.kinds.is_empty() {
-        "posts".to_string()
-    } else {
-        let names: Vec<&str> = s
-            .kinds
-            .iter()
-            .map(|k| match k {
-                1 => "notes",
-                20 => "pictures",
-                21 | 22 | 34235 | 34236 => "videos",
-                30023 => "articles",
-                1068 => "polls",
-                1111 => "comments",
-                _ => "events",
-            })
-            .collect();
-        let mut names = names;
-        names.dedup();
-        names.join(", ")
-    };
-    let mut parts = vec![what];
-    if !s.hashtags.trim().is_empty() {
-        let tags: Vec<String> = s
-            .hashtags
-            .split(|c: char| c == ',' || c.is_whitespace())
-            .filter(|t| !t.is_empty())
-            .map(|t| format!("#{}", t.trim_start_matches('#')))
-            .collect();
-        parts.push(format!("tagged {}", tags.join(" ")));
-    }
-    if !s.search.trim().is_empty() {
-        parts.push(format!("matching “{}”", s.search.trim()));
-    }
-    parts.push(match s.who.as_str() {
-        "follows" => "from people you follow".into(),
-        "me" => "from you".into(),
-        "people" => "from chosen people".into(),
-        "mentions" => "mentioning you".into(),
-        _ => "from everyone".into(),
-    });
-    if !s.relay.trim().is_empty() {
-        parts.push(format!("on {}", s.relay.trim()));
-    }
-    if !s.since.trim().is_empty() {
-        parts.push(format!("(last {})", s.since.trim()));
-    }
-    parts.join(" ")
-}
-
 /// What a tool call looks like to the person waiting.
 fn tool_status(name: &str) -> String {
     match name {
@@ -289,7 +238,7 @@ impl qobject::Assistant {
                             items.push(serde_json::json!({ "id": e.id.to_hex(), "author": who,
                                 "text": nm_core::decks::clip(&e.content, 240), "at": e.created_at.as_secs() }));
                         }
-                        let sources: Vec<String> = form.sources.iter().map(describe_source).collect();
+                        let sources: Vec<String> = form.sources.iter().map(nm_core::colform::describe_source).collect();
                         out.push(serde_json::json!({ "id": p.id, "kind": "column", "title": p.action.describe(),
                             "detail": form.description, "sources": sources, "preview": items, "to_text": "", "why": p.why }));
                         continue;

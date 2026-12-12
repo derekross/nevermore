@@ -69,6 +69,7 @@ Popup {
     }
     Connections {
         target: Decks
+        enabled: builder.opened
         function onCompiled(formJson, why) { builder.form = JSON.parse(formJson); builder.explanation = why; builder.preset = "" }
         function onFormError(message) { builder.error = message }
         function onFormSaved() { builder.close() }

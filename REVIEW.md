@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] ✦ Refine (column ⋯ menu): say a change in plain words ("less memes"); the assistant rewrites
+  the column and you see each change (Order: recent → top, + new source, − removed source) before
+  Apply. "Undo refine" in the same menu puts the previous version back (this session).
 - [ ] Assistant tools: trust_status, explain_item ("why is this collapsed?"), get_feed (your columns
   and what one shows), sample_feed (try a column first), discover_hashtags, discover_authors, and
   propose_zap (in the approval tray with any warning; limits apply; a failed zap is never retried).

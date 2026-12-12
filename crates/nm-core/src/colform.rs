@@ -336,6 +336,101 @@ pub fn summarize(q: &Query) -> String {
     parts.join(" · ")
 }
 
+/// A column source in a few words ("#beer pictures from everyone").
+pub fn describe_source(s: &SourceForm) -> String {
+    let what = if s.kinds.is_empty() {
+        "posts".to_string()
+    } else {
+        let names: Vec<&str> = s
+            .kinds
+            .iter()
+            .map(|k| match k {
+                1 => "notes",
+                20 => "pictures",
+                21 | 22 | 34235 | 34236 => "videos",
+                30023 => "articles",
+                1068 => "polls",
+                1111 => "comments",
+                _ => "events",
+            })
+            .collect();
+        let mut names = names;
+        names.dedup();
+        names.join(", ")
+    };
+    let mut parts = vec![what];
+    if !s.hashtags.trim().is_empty() {
+        let tags: Vec<String> = s
+            .hashtags
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("#{}", t.trim_start_matches('#')))
+            .collect();
+        parts.push(format!("tagged {}", tags.join(" ")));
+    }
+    if !s.search.trim().is_empty() {
+        parts.push(format!("matching “{}”", s.search.trim()));
+    }
+    parts.push(match s.who.as_str() {
+        "follows" => "from people you follow".into(),
+        "me" => "from you".into(),
+        "people" => "from chosen people".into(),
+        "mentions" => "mentioning you".into(),
+        _ => "from everyone".into(),
+    });
+    if !s.relay.trim().is_empty() {
+        parts.push(format!("on {}", s.relay.trim()));
+    }
+    if !s.since.trim().is_empty() {
+        parts.push(format!("(last {})", s.since.trim()));
+    }
+    parts.join(" ")
+}
+
+/// What changes between two versions of a column, in plain lines
+/// ("Order: recent → top", "+ notes tagged #rust from everyone").
+pub fn diff(before: &ColumnForm, after: &ColumnForm) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut field = |name: &str, a: String, b: String| {
+        if a != b {
+            let show = |v: &str| if v.is_empty() { "(none)".to_string() } else { v.to_string() };
+            out.push(format!("{name}: {} → {}", show(&a), show(&b)));
+        }
+    };
+    let yes = |b: bool| if b { "on".to_string() } else { "off".to_string() };
+    let num = |n: u64| if n == 0 { String::new() } else { n.to_string() };
+    field("Title", before.title.clone(), after.title.clone());
+    field("Description", before.description.clone(), after.description.clone());
+    field("Replies", before.replies.clone(), after.replies.clone());
+    field("Order", before.sort.clone(), after.sort.clone());
+    field("About", before.about.clone(), after.about.clone());
+    field("Must include", before.include.clone(), after.include.clone());
+    field("Leave out", before.exclude.clone(), after.exclude.clone());
+    field("Languages", before.languages.clone(), after.languages.clone());
+    field("Min proof of work", num(before.min_pow.into()), num(after.min_pow.into()));
+    field("Min trust rank", num(before.min_rank.into()), num(after.min_rank.into()));
+    field("Zapped at least (sats)", num(before.min_zap_sats), num(after.min_zap_sats));
+    field("Media only", yes(before.media_only), yes(after.media_only));
+    field("Hide content warnings", yes(before.hide_warned), yes(after.hide_warned));
+    field("Hide compromised keys", yes(before.hide_compromised), yes(after.hide_compromised));
+    field("Compact", yes(before.compact), yes(after.compact));
+    let describe =
+        |s: &SourceForm| if s.raw.is_some() && !s.summary.is_empty() { s.summary.clone() } else { describe_source(s) };
+    let (old, new): (Vec<String>, Vec<String>) =
+        (before.sources.iter().map(describe).collect(), after.sources.iter().map(describe).collect());
+    for s in &old {
+        if !new.contains(s) {
+            out.push(format!("− {s}"));
+        }
+    }
+    for s in &new {
+        if !old.contains(s) {
+            out.push(format!("+ {s}"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,5 +484,30 @@ mod tests {
         form.sources[0].who = "people".into();
         form.sources[0].people = "npub-nope".into();
         assert!(form.to_spec(None).unwrap_err().contains("npub"));
+    }
+
+    #[test]
+    fn diff_says_what_changed() {
+        let before = ColumnForm {
+            title: "Rust".into(),
+            sort: "recent".into(),
+            sources: vec![SourceForm {
+                kinds: vec![1],
+                who: "everyone".into(),
+                hashtags: "rust".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut after = before.clone();
+        assert!(diff(&before, &after).is_empty());
+        after.sort = "top".into();
+        after.media_only = true;
+        after.sources.push(SourceForm { kinds: vec![20], who: "follows".into(), ..Default::default() });
+        let lines = diff(&before, &after);
+        assert!(lines.contains(&"Order: recent → top".to_string()), "{lines:?}");
+        assert!(lines.contains(&"Media only: off → on".to_string()), "{lines:?}");
+        assert!(lines.contains(&"+ pictures from people you follow".to_string()), "{lines:?}");
+        assert_eq!(lines.len(), 3);
     }
 }

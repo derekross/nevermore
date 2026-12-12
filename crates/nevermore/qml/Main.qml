@@ -57,6 +57,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("column").length > 0) root.activeColumn = parseInt(root.arg("column"))
             if (Session.state === "signedIn" && root.arg("focus") === "1") root.focusMode = true
             if (Session.state === "signedIn" && root.arg("open") === "zap") zapHookTimer.start()
+            if (Session.state === "signedIn" && root.arg("open") === "refine") refineHookTimer.start()
             // Test hook: open a custom column spec (JSON) in the detail column.
             if (Session.state === "signedIn" && root.arg("spec").length > 0) detail.stack = ["spec:" + root.arg("spec")]
             if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
@@ -351,6 +352,13 @@ Window {
                             PopMenu {
                                 id: columnMenu
                                 PopItem { text: "Edit…"; enabled: col.shareable; onTriggered: columnBuilder.edit(col.columnId) }
+                                PopItem { text: "✦ Refine…"; enabled: col.shareable; onTriggered: refineDialog.refine(col.columnId, col.title) }
+                                PopItem {
+                                    text: "Undo refine"
+                                    visible: root.refineUndo[col.columnId] !== undefined
+                                    height: visible ? implicitHeight : 0
+                                    onTriggered: root.undoRefine(col.columnId)
+                                }
                                 PopItem { text: col.shared ? "Share again (update)" : "Share…"; enabled: col.shareable
                                     onTriggered: shareConfirm.ask(
                                         col.shared ? "Update the shared copy of “" + col.title + "”?" : "Share “" + col.title + "” publicly?",
@@ -539,6 +547,19 @@ Window {
     }
     ConfirmDialog { id: deleteConfirm }
     SignConfirmDialog {}
+    // Undo for ✦ Refine: each column's form before its last refine (this
+    // session only).
+    property var refineUndo: ({})
+    function undoRefine(id) {
+        const previous = refineUndo[id]
+        if (previous === undefined) return
+        Decks.saveForm(id, previous)
+        const u = Object.assign({}, refineUndo); delete u[id]; refineUndo = u
+    }
+    RefineDialog {
+        id: refineDialog
+        onApplied: (id, previous) => { const u = Object.assign({}, root.refineUndo); u[id] = previous; root.refineUndo = u }
+    }
     WelcomePrompt { ask: (q) => root.askAssistant(q) }
     ConfirmDialog { id: shareConfirm; danger: false }
     ShareDialog { id: shareDialog }
@@ -615,6 +636,19 @@ Window {
     readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     // Test hook (--open=zap): the zap dialog for the selected note.
+    // Test hook: ✦ Refine on the first column with a sample answer.
+    Timer { id: refineHookTimer; interval: 3000; onTriggered: {
+        if (deckModel.count === 0) return
+        const c = deckModel.get(0)
+        refineDialog.refine(c.columnId, c.colTitle)
+        const f = JSON.parse(JSON.stringify(refineDialog.before))
+        f.sort = "top"; f.media_only = true; f.exclude = "meme"
+        refineDialog.after = f
+        refineDialog.explanation = "Sorted by engagement, pictures and videos only, and posts mentioning memes left out."
+        if (root.arg("refine") === "apply") refineApplyTimer.start()
+    } }
+    Timer { id: refineApplyTimer; interval: 1500; onTriggered: { refineDialog.apply(); if (root.arg("undo") === "1") refineUndoTimer.start() } }
+    Timer { id: refineUndoTimer; interval: 3000; onTriggered: root.undoRefine(deckModel.get(0).columnId) }
     Timer { id: zapHookTimer; interval: 4000; onTriggered: { const n = root.selectedNote(); if (n) root.openZap(n.pubkey, n.id, n.author) } }
     Shortcut { sequence: "n"; enabled: root.keysLive; onActivated: composer.compose() }
     Shortcut { sequence: "Shift+F"; enabled: root.keysLive && deckModel.count > 0; onActivated: root.focusMode = !root.focusMode }

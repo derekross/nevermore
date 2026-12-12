@@ -91,6 +91,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "formFor"]
         fn form_for(self: &Decks, id: &QString) -> QString;
+        /// What changes between two column forms: a JSON list of lines.
+        #[qinvokable]
+        #[cxx_name = "formDiff"]
+        fn form_diff(self: &Decks, before: &QString, after: &QString) -> QString;
         /// A preset's form: "notes", "hashtag", "pow", "people", "list", "search".
         #[qinvokable]
         #[cxx_name = "presetForm"]
@@ -336,6 +340,12 @@ impl qobject::Decks {
                 }
             }
         });
+    }
+
+    pub fn form_diff(&self, before: &QString, after: &QString) -> QString {
+        let parse = |q: &QString| serde_json::from_str::<ColumnForm>(&q.to_string()).unwrap_or_default();
+        let lines = nm_core::colform::diff(&parse(before), &parse(after));
+        QString::from(&serde_json::to_string(&lines).unwrap_or_default())
     }
 
     pub fn form_for(&self, id: &QString) -> QString {
