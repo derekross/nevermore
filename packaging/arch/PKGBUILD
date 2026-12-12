@@ -4,7 +4,7 @@
 pkgname=nevermore
 pkgver=0.1.0.r0
 pkgrel=1
-pkgdesc="A Nostr desktop client: columns, a web of trust, and an assistant that organizes what you see"
+pkgdesc="An assistant powered Nostr desktop client with columns and web of trust"
 arch=('x86_64' 'aarch64')
 url="https://github.com/derekross/nevermore"
 license=('MIT')
