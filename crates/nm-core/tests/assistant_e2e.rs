@@ -247,3 +247,106 @@ async fn assistant_builds_a_column_you_approve() {
     assert!(bad.is_err());
     core.shutdown().await;
 }
+
+/// The list, vouch, deck and widget proposals, and the window and
+/// discovery reads.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn list_deck_and_widget_proposals() {
+    let relay = common::start_relay();
+    let (me, mara, other) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let seed = common::client(&relay.url).await;
+    let note = EventBuilder::new(Kind::TextNote, "Relays for beginners, a long thread #relays")
+        .tag(Tag::hashtag("relays"))
+        .finalize(&mara)
+        .unwrap();
+    seed.send_event(&note).await.unwrap();
+    for k in [&me, &mara] {
+        let list = EventBuilder::new(Kind::RelayList, "")
+            .tag(Tag::parse(["r", relay.url.as_str()]).unwrap())
+            .finalize(k)
+            .unwrap();
+        seed.send_event(&list).await.unwrap();
+    }
+    seed.send_event(
+        &EventBuilder::new(Kind::ContactList, "").tag(Tag::public_key(mara.public_key())).finalize(&me).unwrap(),
+    )
+    .await
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("nm-assistant-lists-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    common::sign_in(&core, &link).await;
+    // Approve, retrying while lists load (a failed approval is put back).
+    let approve_last = |core: std::sync::Arc<Core>| async move {
+        let id = core.proposals().await.last().expect("queued").id;
+        for _ in 0..40 {
+            if core.approve_proposal(id).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        panic!("approval kept failing");
+    };
+
+    for _ in 0..40 {
+        if !core.follows(&me.public_key()).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let window = core.call_tool("summarize_window", &json!({ "hours": 24, "hashtag": "#relays" })).await.unwrap();
+    assert!(window.to_string().contains("Relays for beginners"), "{window}");
+    assert_eq!(window["people"], 1);
+    let relays = core.call_tool("discover_relays", &json!({ "topic": "#relays" })).await.unwrap();
+    assert!(relays.to_string().contains("authors_checked"), "{relays}");
+    assert!(core.call_tool("discover_lists", &json!({ "topic": "relays" })).await.is_ok());
+
+    // Mute a word (private) and bookmark the note.
+    core.call_tool("propose_list_change", &json!({ "list": "mute", "what": "word", "value": "spoilers" }))
+        .await
+        .unwrap();
+    approve_last(core.clone()).await;
+    let spoiler = EventBuilder::new(Kind::TextNote, "big spoilers ahead").finalize(&mara).unwrap();
+    assert!(core.mutes().await.hides(&spoiler), "the word is muted");
+    let list = seed
+        .fetch_events(Filter::new().author(me.public_key()).kind(Kind::MuteList))
+        .timeout(Duration::from_secs(5))
+        .await
+        .unwrap();
+    let list = list.into_iter().max_by_key(|e| e.created_at).unwrap();
+    assert!(!list.content.is_empty() && list.tags.iter().all(|t| t.kind() != "word"), "kept private");
+    core.call_tool("propose_list_change", &json!({ "list": "bookmark", "value": note.id.to_hex() })).await.unwrap();
+    approve_last(core.clone()).await;
+    assert!(core.bookmarks().await.unwrap().contains(&note.id));
+
+    // A widget, then a deck: local, nothing signed.
+    core.call_tool("propose_widget", &json!({ "kind": "searches" })).await.unwrap();
+    approve_last(core.clone()).await;
+    let decks = core.decks().await;
+    assert_eq!(decks.decks[decks.active].columns.last().unwrap().title, "Saved searches");
+    core.call_tool(
+        "propose_deck",
+        &json!({ "name": "Morning", "widgets": ["summary", "trending"],
+                 "columns": [{ "title": "Relays", "sources": [{ "kinds": [1], "hashtags": "relays" }] }] }),
+    )
+    .await
+    .unwrap();
+    approve_last(core.clone()).await;
+    let decks = core.decks().await;
+    let deck = &decks.decks[decks.active];
+    assert_eq!((deck.name.as_str(), deck.columns.len()), ("Morning", 3));
+    assert!(core.call_tool("propose_widget", &json!({ "kind": "bogus" })).await.is_err());
+
+    // No claim from the new key: nothing to vouch for, so it isn't queued.
+    let vouch = core
+        .call_tool(
+            "propose_attestation",
+            &json!({ "old": other.public_key().to_hex(), "new": mara.public_key().to_hex(), "note": "called them" }),
+        )
+        .await;
+    assert!(vouch.is_err());
+    core.shutdown().await;
+}

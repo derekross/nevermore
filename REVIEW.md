@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] More assistant tools: summarize_window, discover_lists (follow packs/sets), discover_relays;
+  proposals for one mute/bookmark change (mutes private), a vouch (only if the new key posted a claim;
+  the tray warns to check with them first), a new deck of columns and widgets, and a widget column.
 - [ ] Audio rooms you start use the first server in your kind 10112 list (Nests' audio-server list;
   auth must be on the same site), else Nests' own.
 - [ ] Attestor proficiency (kind 11871): profiles' About tab shows what someone says they can verify;

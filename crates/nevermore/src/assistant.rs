@@ -88,6 +88,12 @@ fn tool_status(name: &str) -> String {
         "get_thread" => "Reading a thread".into(),
         "get_feed" | "read_column" => "Reading a column".into(),
         "trust_status" => "Checking trust".into(),
+        "explain_item" => "Working out why a note shows".into(),
+        "sample_feed" => "Trying a column".into(),
+        "summarize_window" => "Reading what your network posted".into(),
+        "discover_hashtags" | "discover_authors" | "discover_lists" | "discover_relays" => {
+            "Looking around Nostr".into()
+        }
         n if n.starts_with("propose_") => "Preparing something for your approval".into(),
         n => format!("Using {}", n.replace('_', " ")),
     }
@@ -204,6 +210,68 @@ impl qobject::Assistant {
                         };
                         (name, String::new())
                     }
+                    Action::Mute { what, value, .. } => {
+                        let shown = match what.as_str() {
+                            "person" => match PublicKey::from_hex(value).ok() {
+                                Some(pk) => core
+                                    .profiles(&[pk])
+                                    .await
+                                    .first()
+                                    .and_then(nm_core::display_name)
+                                    .unwrap_or_else(|| crate::rows::short_npub(&pk)),
+                                None => value.clone(),
+                            },
+                            "thread" => match EventId::from_hex(value).ok() {
+                                Some(id) => match core.event(&id).await {
+                                    Some(e) => nm_core::decks::clip(&e.content, 160),
+                                    None => "a thread that isn't stored here".into(),
+                                },
+                                None => value.clone(),
+                            },
+                            _ => value.clone(),
+                        };
+                        (shown, "Kept private: only you can see it in your mute list.".to_string())
+                    }
+                    Action::Bookmark { id, .. } => {
+                        let about = match EventId::from_hex(id).ok() {
+                            Some(id) => match core.event(&id).await {
+                                Some(e) => nm_core::decks::clip(&e.content, 200),
+                                None => "a note that isn't stored here".into(),
+                            },
+                            None => id.clone(),
+                        };
+                        (about, String::new())
+                    }
+                    Action::Vouch { old, new, note } => {
+                        let name = |hex: &str| {
+                            let core = core.clone();
+                            let hex = hex.to_string();
+                            async move {
+                                match PublicKey::from_hex(&hex).ok() {
+                                    Some(pk) => core
+                                        .profiles(&[pk])
+                                        .await
+                                        .first()
+                                        .and_then(nm_core::display_name)
+                                        .unwrap_or_else(|| crate::rows::short_npub(&pk)),
+                                    None => hex,
+                                }
+                            }
+                        };
+                        let (o, n) = (name(old).await, name(new).await);
+                        (
+                            note.clone(),
+                            format!(
+                                "That {o} moved to the new key {n}.\n⚠ Only approve if you checked with them yourself (a call, in person). Your vouch tells your followers it's really them."
+                            ),
+                        )
+                    }
+                    Action::Deck { columns, widgets, .. } => {
+                        let mut parts: Vec<String> = columns.iter().map(|c| c.title.clone()).collect();
+                        parts.extend(widgets.iter().map(|w| nm_core::assistant::widget_title(w).to_string()));
+                        (parts.join(", "), "A new deck on this computer; nothing is posted.".to_string())
+                    }
+                    Action::Widget { .. } => (String::new(), "Added to the deck you're looking at.".to_string()),
                     Action::Zap { recipient, event, message, warning, .. } => {
                         let name = match PublicKey::from_hex(recipient).ok() {
                             Some(pk) => core
