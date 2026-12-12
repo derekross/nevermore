@@ -598,6 +598,33 @@ Popup {
                         SmallButton { text: "Add"; enabled: providerKey.text.length > 0
                             onClicked: { Actions.setTrustProvider(providerKey.text, providerRelay.text, true); providerKey.text = ""; providerRelay.text = "" } }
                     }
+                    // Providers people you follow use: copy one (their view of trust).
+                    RowLayout {
+                        spacing: 10
+                        SmallButton { text: "See what people you follow use"; onClicked: Actions.loadFriendProviders() }
+                    }
+                    Repeater {
+                        model: Actions.friendProvidersJson.length > 0 ? JSON.parse(Actions.friendProvidersJson) : []
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text { Layout.fillWidth: true; text: modelData.service.slice(0, 16) + "…" + (modelData.relay.length > 0 ? "  " + modelData.relay : "")
+                                    textFormat: Text.PlainText; elide: Text.ElideRight; color: Skin.text; font.family: Skin.monoFont; font.pixelSize: 12 }
+                                Text { Layout.fillWidth: true
+                                    text: "Used by " + modelData.users.join(", ") + (modelData.count > modelData.users.length ? " and " + (modelData.count - modelData.users.length) + " more" : "")
+                                    textFormat: Text.PlainText; elide: Text.ElideRight; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                            }
+                            SmallButton { text: "Use"; onClicked: Actions.setTrustProvider(modelData.service, modelData.relay, true) }
+                        }
+                    }
+                    Quiet {
+                        visible: Actions.friendProvidersJson === "[]"
+                        text: "Nobody you follow has a trust provider list yet."
+                    }
 
                     Text { textFormat: Text.PlainText; text: "Not spam"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "People you marked \"Not spam\". Filters never collapse their posts. Kept with your settings." }

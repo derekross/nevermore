@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Trust providers: "See what people you follow use" lists the NIP-85 rank providers in your
+  follows' 10040 lists (most used first) with Use, which copies one into yours (their view of trust;
+  how to pick up someone's Brainstorm service key).
 - [ ] Proof of work as a trust signal (Settings › Safety & spam, off by default): strangers' replies
   with at least your ⛏ badge bits skip the out-of-network collapse; spam checks still apply.
 - [ ] Trust chip under a profile's name: "You follow them", "In your network: followed by N people

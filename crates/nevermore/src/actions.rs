@@ -50,6 +50,8 @@ pub mod qobject {
         #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
         /// Safety screen: {safelist: [{pubkey, name}], filtered: [{pubkey, name, reason, count}]}
         #[qproperty(QString, safety_json, cxx_name = "safetyJson", READ, NOTIFY = changed)]
+        /// Rank providers people you follow use: [{service, relay, users, count}].
+        #[qproperty(QString, friend_providers_json, cxx_name = "friendProvidersJson", READ, NOTIFY = changed)]
         /// GIF results: {query, loading, error, gifs: [{url, title, width, height, blurhash}]}
         #[qproperty(QString, gifs_json, cxx_name = "gifsJson", READ, NOTIFY = changed)]
         #[qproperty(bool, uploading, READ, NOTIFY = changed)]
@@ -279,6 +281,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setTrustProvider"]
         fn set_trust_provider(self: Pin<&mut Actions>, service: &QString, relay: &QString, add: bool);
+        /// Look up which rank providers people you follow use (friendProvidersJson).
+        #[qinvokable]
+        #[cxx_name = "loadFriendProviders"]
+        fn load_friend_providers(self: Pin<&mut Actions>);
         /// Load the Safety screen's lists into safetyJson.
         #[qinvokable]
         #[cxx_name = "refreshSafety"]
@@ -381,6 +387,7 @@ pub struct ActionsRust {
     attachments_json: QString,
     gifs_json: QString,
     safety_json: QString,
+    friend_providers_json: QString,
     uploading: bool,
     upload_status: QString,
     unread_notifications: i32,
@@ -1370,6 +1377,37 @@ impl qobject::Actions {
                 result
             },
         );
+    }
+
+    pub fn load_friend_providers(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let found = core.friends_trust_providers().await;
+            let people: Vec<PublicKey> = found.iter().flat_map(|(_, u)| u.iter().copied()).collect();
+            let names: std::collections::HashMap<PublicKey, String> = core
+                .profiles(&people)
+                .await
+                .iter()
+                .filter_map(|p| nm_core::display_name(p).map(|n| (p.pubkey, n)))
+                .collect();
+            let list: Vec<serde_json::Value> = found
+                .iter()
+                .map(|(p, users)| {
+                    let named: Vec<String> = users
+                        .iter()
+                        .take(3)
+                        .map(|u| names.get(u).cloned().unwrap_or_else(|| format!("{}…", &u.to_hex()[..8])))
+                        .collect();
+                    serde_json::json!({"service": p.service, "relay": p.relay, "users": named, "count": users.len()})
+                })
+                .collect();
+            let json = serde_json::to_string(&list).unwrap_or_default();
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().friend_providers_json = QString::from(&json);
+                this.changed();
+            });
+        });
     }
 
     pub fn set_trust_provider(self: Pin<&mut Self>, service: &QString, relay: &QString, add: bool) {

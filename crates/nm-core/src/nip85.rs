@@ -59,6 +59,46 @@ impl Core {
         out
     }
 
+    /// Rank providers people you follow use (their public 10040 entries),
+    /// most used first, without ones you already have: (provider, who uses it).
+    pub async fn friends_trust_providers(self: &Arc<Self>) -> Vec<(Provider, Vec<PublicKey>)> {
+        let Some(me) = self.account().await else { return Vec::new() };
+        let follows = self.follows(&me).await;
+        if follows.is_empty() {
+            return Vec::new();
+        }
+        let filter = Filter::new().kind(Kind::from(KIND_PROVIDERS)).authors(follows.clone());
+        // Fresh from relays (they're replaceable, one each), then the store.
+        if let Ok(events) = self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(5)).await {
+            use nm_store::nostr_database::NostrDatabase;
+            for e in events {
+                let _ = self.store.save_event(&e).await;
+            }
+        }
+        let lists = self.store.query(filter).await.map(|e| e.into_iter().collect::<Vec<_>>()).unwrap_or_default();
+        let mine: HashSet<String> = self.trust_providers().await.into_iter().map(|p| p.service).collect();
+        let mut by_service: HashMap<String, (Provider, Vec<PublicKey>)> = HashMap::new();
+        for list in lists {
+            let tags: Vec<Tag> = list.tags.iter().cloned().collect();
+            for p in rank_providers(&tags, false) {
+                if mine.contains(&p.service) {
+                    continue;
+                }
+                let entry = by_service.entry(p.service.clone()).or_insert_with(|| (p.clone(), Vec::new()));
+                if entry.0.relay.is_empty() {
+                    entry.0.relay = p.relay.clone();
+                }
+                if !entry.1.contains(&list.pubkey) {
+                    entry.1.push(list.pubkey);
+                }
+            }
+        }
+        let mut out: Vec<_> = by_service.into_values().collect();
+        out.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.service.cmp(&b.0.service)));
+        out.truncate(10);
+        out
+    }
+
     /// Add or remove a rank provider (a public entry). Everything else in
     /// the list, public and private, stays as it is.
     pub async fn set_trust_provider(

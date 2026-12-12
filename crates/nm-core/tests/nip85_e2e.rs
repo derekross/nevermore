@@ -103,6 +103,23 @@ async fn provider_ranks_strangers() {
         "a card from another service doesn't count"
     );
 
+    // A friend's provider list: offered to copy; yours isn't offered again.
+    let friends_service = Keys::generate();
+    send(
+        EventBuilder::new(Kind::from(10040), "")
+            .tags([
+                Tag::parse(["30382:rank", &friends_service.public_key().to_hex(), url.as_str()]).unwrap(),
+                Tag::parse(["30382:rank", &service.public_key().to_hex(), url.as_str()]).unwrap(),
+            ])
+            .finalize(&friend)
+            .unwrap(),
+    )
+    .await;
+    let offered = core.friends_trust_providers().await;
+    assert_eq!(offered.len(), 1, "{offered:?}");
+    assert_eq!(offered[0].0.service, friends_service.public_key().to_hex());
+    assert_eq!(offered[0].1, vec![friend.public_key()]);
+
     // Removing it: back to your network alone.
     core.set_trust_provider(&service.public_key().to_hex(), "", false).await.unwrap();
     assert!(core.trust_providers().await.is_empty());
