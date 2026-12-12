@@ -546,20 +546,22 @@ impl qobject::Timeline {
             }
             let first = judged_rows(&core, &kind, &page).await;
             let empty = first.is_empty();
-            let (first, names) = paint_prep(&core, &qt, first).await;
+            let (first, names, wants) = paint_prep(&core, first).await;
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().trusted = trusted;
                 this.as_mut().names(names);
                 this.as_mut().merge(first);
                 this.set_status(empty, if empty { "Looking on your relays…" } else { "" });
             });
+            resolve_quotes(&core, &qt, wants);
             if !rest.is_empty() {
                 let rows = judged_rows(&core, &kind, &rest).await;
-                let (rows, names) = paint_prep(&core, &qt, rows).await;
+                let (rows, names, wants) = paint_prep(&core, rows).await;
                 let _ = qt.queue(move |mut this| {
                     this.as_mut().names(names);
                     this.as_mut().merge(rows);
                 });
+                resolve_quotes(&core, &qt, wants);
             }
             // Trust changes come in bursts while the graph builds: re-judge
             // at most every couple of seconds.
@@ -587,7 +589,7 @@ impl qobject::Timeline {
                             page = core.feed_page(&feed, Some(until), OLDER_PAGE).await;
                         }
                         let rows = judged_rows(&core, &kind, &page).await;
-                        resolve_quotes(&core, &qt, &rows);
+                        let wants = quote_wants(&rows);
                         let authors: Vec<PublicKey> =
                             rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
                         let names = names_for(&core.profiles(&authors).await);
@@ -601,6 +603,7 @@ impl qobject::Timeline {
                         {
                             break;
                         }
+                        resolve_quotes(&core, &qt, wants);
                         continue;
                     }
                 };
@@ -664,7 +667,7 @@ impl qobject::Timeline {
                 let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
                 let matching: Vec<Event> = batch.iter().filter(|e| feed.matches(e)).cloned().collect();
                 let fresh: Vec<Row> = judged_rows(&core, &kind, &matching).await;
-                resolve_quotes(&core, &qt, &fresh);
+                let wants = quote_wants(&fresh);
                 let new_authors: Vec<PublicKey> = fresh
                     .iter()
                     .flat_map(|r| {
@@ -699,6 +702,7 @@ impl qobject::Timeline {
                 {
                     break; // the column was closed
                 }
+                resolve_quotes(&core, &qt, wants);
             }
             core.close_feed(&feed).await;
         });
@@ -891,9 +895,16 @@ async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, even
     out
 }
 
-/// Resolve quoted notes for these rows: from the store now, the rest fetched
-/// in the background (using nevent relay hints) and applied when they land.
-fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread<qobject::Timeline>, rows: &[Row]) {
+/// Quoted notes, reposted originals and what likes/replies are about, for
+/// these rows. Take it before the rows are handed to the model, and pass it
+/// to `resolve_quotes` only after queueing them: results applied before the
+/// rows exist would find nothing to fill ("Loading the reposted note…").
+struct QuoteWants {
+    wanted: Vec<(EventId, Vec<RelayUrl>)>,
+    originals: Vec<EventId>,
+}
+
+fn quote_wants(rows: &[Row]) -> QuoteWants {
     let mut wanted: Vec<(EventId, Vec<RelayUrl>)> =
         rows.iter().flat_map(|r| r.content.iter().flat_map(|c| c.quotes.iter().cloned())).collect();
     // Reposts whose original wasn't embedded.
@@ -905,6 +916,17 @@ fn resolve_quotes(core: &std::sync::Arc<nm_core::Core>, qt: &cxx_qt::CxxQtThread
     wanted.extend(originals.iter().map(|id| (*id, Vec::new())));
     // What likes, zaps and replies are about.
     wanted.extend(rows.iter().filter_map(|r| r.context.as_ref()).map(|c| (c.id, c.relays.clone())));
+    QuoteWants { wanted, originals }
+}
+
+/// Resolve what `quote_wants` found: from the store now, the rest fetched in
+/// the background (using nevent relay hints) and applied when they land.
+fn resolve_quotes(
+    core: &std::sync::Arc<nm_core::Core>,
+    qt: &cxx_qt::CxxQtThread<qobject::Timeline>,
+    wants: QuoteWants,
+) {
+    let QuoteWants { wanted, originals } = wants;
     if wanted.is_empty() {
         return;
     }
@@ -943,10 +965,9 @@ const TRUST_COALESCE: std::time::Duration = std::time::Duration::from_secs(2);
 /// Quotes, names and missing profiles for rows about to be shown.
 async fn paint_prep(
     core: &std::sync::Arc<nm_core::Core>,
-    qt: &cxx_qt::CxxQtThread<qobject::Timeline>,
     rows: Vec<Row>,
-) -> (Vec<Row>, HashMap<PublicKey, Who>) {
-    resolve_quotes(core, qt, &rows);
+) -> (Vec<Row>, HashMap<PublicKey, Who>, QuoteWants) {
+    let wants = quote_wants(&rows);
     let authors: Vec<PublicKey> = rows
         .iter()
         .flat_map(|r| {
@@ -957,7 +978,7 @@ async fn paint_prep(
         .collect();
     let names = names_for(&core.profiles(&authors).await);
     core.fetch_missing_profiles(authors);
-    (rows, names)
+    (rows, names, wants)
 }
 
 fn names_for(profiles: &[Event]) -> HashMap<PublicKey, Who> {
