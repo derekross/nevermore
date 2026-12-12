@@ -53,10 +53,13 @@ fn main() {
 
     let mut gui = QGuiApplication::new();
     if let Some(mut app) = gui.as_mut() {
-        // Used by QSettings for the config path: ~/.config/nevermore/nevermore.conf
+        // Used by QSettings for the config path: ~/.config/nevermore/nevermore.conf.
+        // Test runs (--ephemeral) keep their own file, so they never change
+        // your real preferences.
         app.as_mut().set_organization_name(&QString::from("nevermore"));
         app.as_mut().set_organization_domain(&QString::from("nevermore.app"));
-        app.as_mut().set_application_name(&QString::from("nevermore"));
+        let name = if app::get().ephemeral { "nevermore-ephemeral" } else { "nevermore" };
+        app.as_mut().set_application_name(&QString::from(name));
         app.as_mut().set_application_display_name(&QString::from("Nevermore"));
     }
     QGuiApplication::set_desktop_file_name(&QString::from("nevermore"));

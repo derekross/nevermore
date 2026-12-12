@@ -34,6 +34,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Accent colour (Settings › Appearance): eight swatches plus Default, kept per skin (Omarchy's
+  Default follows the desktop theme). Text on accent buttons picks black or white by contrast.
 - [ ] Zap splits: zapping a note with zap tags (NIP-57 appendix G) pays each listed person their
   share by weight, one zap each; the zap dialog shows "Split as the note asks: …". The compromised
   warning checks every recipient. Limits and budget apply to the total.

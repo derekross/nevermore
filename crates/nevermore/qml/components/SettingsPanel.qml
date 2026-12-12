@@ -323,6 +323,50 @@ Popup {
                               : "The Omarchy skin appears when Nevermore runs on Omarchy."
                     }
 
+                    Text { textFormat: Text.PlainText; text: "Accent colour"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                    Quiet { text: Skin.active === "omarchy" ? "For the Omarchy skin; Default follows your desktop theme's accent." : "For the " + Skin.active.charAt(0).toUpperCase() + Skin.active.slice(1) + " skin. Each skin keeps its own." }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            // Default first, then a small, considered set.
+                            model: [
+                                { name: "Default", color: "" }, { name: "Ember", color: "#e0566b" }, { name: "Amber", color: "#e8a33d" },
+                                { name: "Moss", color: "#6fbf73" }, { name: "Tide", color: "#3fb8c4" }, { name: "Cobalt", color: "#5b7cff" },
+                                { name: "Orchid", color: "#d36ee6" }, { name: "Bone", color: "#d9cfbf" }
+                            ]
+                            Button {
+                                id: swatch
+                                required property var modelData
+                                readonly property bool chosen: Skin.accentOverride === modelData.color
+                                implicitHeight: 34
+                                leftPadding: 10; rightPadding: 12
+                                onClicked: Skin.setAccent(modelData.color)
+                                Accessible.name: "Accent: " + modelData.name
+                                Accessible.checkable: true
+                                Accessible.checked: chosen
+                                contentItem: Row {
+                                    spacing: 8
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 14; height: 14; radius: 7
+                                        // Default shows the skin's own accent.
+                                        color: swatch.modelData.color.length > 0 ? swatch.modelData.color
+                                            : (Skin.active === "neon" ? Skin.neon.accent : Skin.active === "omarchy" ? Skin.omarchy.accent : Skin.gothic.accent)
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        textFormat: Text.PlainText; text: swatch.modelData.name; color: Skin.text
+                                        font.family: Skin.bodyFont; font.pixelSize: 13
+                                    }
+                                }
+                                background: Rectangle { radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
+                                    border.width: swatch.chosen || swatch.visualFocus ? 2 : 1
+                                    border.color: swatch.visualFocus ? Skin.link : (swatch.chosen ? Skin.accent : Skin.line) }
+                            }
+                        }
+                    }
+
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

@@ -27,6 +27,25 @@ QtObject {
     property Settings prefs: Settings {
         category: "appearance"
         property string skin: "gothic"
+        // Accent overrides per skin ("" = the skin's own; Omarchy's follows
+        // the system theme unless set).
+        property string accentGothic: ""
+        property string accentNeon: ""
+        property string accentOmarchy: ""
+    }
+
+    /// This skin's accent override, or "".
+    readonly property string accentOverride: active === "neon" ? prefs.accentNeon
+        : active === "omarchy" ? prefs.accentOmarchy : prefs.accentGothic
+    function setAccent(color) {
+        const c = /^#[0-9a-fA-F]{6}$/.test(color || "") ? color : ""
+        if (active === "neon") prefs.accentNeon = c
+        else if (active === "omarchy") prefs.accentOmarchy = c
+        else prefs.accentGothic = c
+    }
+    function luminance(c) {
+        const f = (v) => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
     }
 
     // Bundled OFL fonts (licences in assets/fonts).
@@ -107,9 +126,10 @@ QtObject {
     readonly property color lineActive: t.lineActive
     readonly property color text: t.text
     readonly property color textMuted: t.textMuted
-    readonly property color link: t.link
-    readonly property color accent: t.accent
-    readonly property color onAccent: t.onAccent
+    readonly property color accent: accentOverride.length > 0 ? accentOverride : t.accent
+    readonly property color link: accentOverride.length > 0 ? Qt.lighter(accentOverride, 1.35) : t.link
+    // Text on the accent: whichever of black or white reads better.
+    readonly property color onAccent: accentOverride.length > 0 ? (luminance(accent) > 0.25 ? "#08070b" : "#ffffff") : t.onAccent
     readonly property color danger: t.danger
     readonly property color dangerText: t.dangerText
     readonly property color dangerSurface: t.dangerSurface
