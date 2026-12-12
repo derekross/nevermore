@@ -302,6 +302,22 @@ impl Store {
     }
 
     /// Of these wraps, the ones not opened (or given up on) yet.
+    /// How many of these wraps became messages for this account.
+    pub async fn dm_opened_ok(&self, wrap_ids: Vec<[u8; 32]>, account: [u8; 32]) -> Result<usize, DatabaseError> {
+        self.blocking(move |c| {
+            let mut q =
+                c.prepare_cached("SELECT 1 FROM dm_messages WHERE wrap_id = ?1 AND account = ?2").map_err(storage)?;
+            let mut n = 0;
+            for id in wrap_ids {
+                if q.exists(params![id.to_vec(), account.to_vec()]).map_err(storage)? {
+                    n += 1;
+                }
+            }
+            Ok(n)
+        })
+        .await
+    }
+
     pub async fn dm_unopened(&self, wrap_ids: Vec<[u8; 32]>) -> Result<Vec<[u8; 32]>, DatabaseError> {
         self.blocking(move |c| {
             let mut seen = c

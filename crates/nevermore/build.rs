@@ -29,6 +29,8 @@ const QML: &[&str] = &[
     "qml/components/PeopleList.qml",
     "qml/components/Notice.qml",
     "qml/components/Rail.qml",
+    "qml/components/SendIndicator.qml",
+    "qml/components/ProgressRing.qml",
     "qml/components/ProfileAbout.qml",
     "qml/components/PromptDialog.qml",
     "qml/components/LinkCard.qml",

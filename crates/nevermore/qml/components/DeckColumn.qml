@@ -18,6 +18,14 @@ FocusScope {
     /// before it is joined by a thread line, and it's scrolled into view.
     property string focusId: ""
     property int focusIndex: -1
+    /// Smoothly back to the newest post (a long way: jump close, then glide).
+    function scrollToTop() {
+        if (list.contentY - list.originY > list.height * 3) list.contentY = list.originY + list.height
+        toTop.from = list.contentY
+        toTop.to = list.originY
+        toTop.restart()
+        list.currentIndex = 0
+    }
     function findFocus() {
         if (focusId.length === 0 || !list.model) return
         const i = list.model.indexOf(focusId)
@@ -113,10 +121,10 @@ FocusScope {
             height: item ? item.implicitHeight : 0
             Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         }
-        // Test hook (--scroll=N): scroll columns with a banner down N pixels.
+        // Test hook (--scroll=N): scroll columns down N pixels.
         Timer {
             interval: 7000
-            running: column.banner !== null && column.Window.window && column.Window.window.arg && column.Window.window.arg("scroll").length > 0
+            running: column.Window.window && column.Window.window.arg && column.Window.window.arg("scroll").length > 0
             onTriggered: list.contentY = list.originY + parseInt(column.Window.window.arg("scroll"))
         }
         Binding {
@@ -199,5 +207,39 @@ FocusScope {
                 current: column.active && ListView.isCurrentItem
             }
         }
+        // Scrolled a screen or more down: back to the top in one click.
+        AbstractButton {
+            id: topButton
+            readonly property bool wanted: list.visible && list.contentY - list.originY > list.height
+            anchors { right: list.right; bottom: list.bottom; rightMargin: 14; bottomMargin: 14 }
+            width: 40; height: 40
+            z: 5
+            opacity: wanted ? 1 : 0
+            visible: opacity > 0
+            enabled: wanted
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+            hoverEnabled: true
+            focusPolicy: Qt.TabFocus
+            Accessible.name: "Back to the top"
+            ToolTip.visible: hovered
+            ToolTip.text: "Back to the top"
+            ToolTip.delay: 500
+            onClicked: column.scrollToTop()
+            background: Rectangle {
+                radius: width / 2
+                color: topButton.hovered ? Skin.accent : Skin.surfaceRaised
+                border.width: topButton.visualFocus ? 2 : 1
+                border.color: topButton.visualFocus ? Skin.link : Skin.lineActive
+            }
+            contentItem: Text {
+                textFormat: Text.PlainText
+                text: "↑"
+                color: topButton.hovered ? Skin.onAccent : Skin.text
+                font.family: Skin.bodyFont; font.pixelSize: 18; font.weight: Font.DemiBold
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            }
+        }
+        NumberAnimation { id: toTop; target: list; property: "contentY"; duration: 260; easing.type: Easing.OutCubic
+            onFinished: { list.positionViewAtBeginning(); column.bannerCompact = false } }
     }
 }

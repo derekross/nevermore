@@ -64,7 +64,7 @@ use tokio::sync::{RwLock, broadcast};
 
 pub use accounts::Accounts;
 pub use badges::Badge;
-pub use blossom::{DEFAULT_BLOSSOM_SERVERS, Uploaded, note_with_media};
+pub use blossom::{DEFAULT_BLOSSOM_SERVERS, UploadProgress, UploadStage, Uploaded, note_with_media};
 pub use client_tag::{CLIENT_NAME, add_client_tag};
 pub use compose::{EventDraft, PollDraft, PostExtras};
 pub use engagement::Engagement;
@@ -227,6 +227,8 @@ pub struct Core {
     embedder: RwLock<Option<semantic::Embedder>>,
     /// The local LLM that judges column rules (started on first use).
     classifier: std::sync::OnceLock<Arc<classify::Classifier>>,
+    /// Gift wraps being opened right now (so the signer is asked once).
+    dm_opening: std::sync::Mutex<std::collections::HashSet<EventId>>,
     /// One model download at a time.
     embedder_download: tokio::sync::Mutex<()>,
     /// Authors waiting for an nspam score (scored in the background, so
@@ -331,6 +333,7 @@ impl Core {
             proposals: RwLock::new(Default::default()),
             embedder: RwLock::new(None),
             classifier: std::sync::OnceLock::new(),
+            dm_opening: Default::default(),
             embedder_download: tokio::sync::Mutex::new(()),
             nspam_jobs,
             confirmer: std::sync::RwLock::new(None),

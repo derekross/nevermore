@@ -8,6 +8,7 @@
 //! upload.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use base64::Engine;
@@ -167,6 +168,17 @@ impl Core {
     /// Upload a file to your first Blossom server and mirror it to the rest.
     /// Images lose their metadata (incl. location) first.
     pub async fn upload(self: &Arc<Self>, bytes: Vec<u8>, name: &str) -> Result<Uploaded, CoreError> {
+        self.upload_tracked(bytes, name, &UploadProgress::new()).await
+    }
+
+    /// [`Core::upload`], reporting its stage and bytes sent to `progress`.
+    pub async fn upload_tracked(
+        self: &Arc<Self>,
+        bytes: Vec<u8>,
+        name: &str,
+        progress: &Arc<UploadProgress>,
+    ) -> Result<Uploaded, CoreError> {
+        progress.set_stage(UploadStage::Preparing);
         let signer = self.signer.read().await.clone().ok_or(CoreError::SignedOut)?;
         let me = signer.account();
         let mime = mime_for(name);
@@ -183,6 +195,7 @@ impl Core {
                 Tag::expiration(expiration),
             ])
             .finalize_unsigned(me);
+        progress.set_stage(UploadStage::Signing);
         let auth = self.sign_only(auth, &format!("upload {name}")).await?;
         let header = format!("Nostr {}", base64::engine::general_purpose::STANDARD.encode(auth.as_json()));
 
@@ -193,13 +206,17 @@ impl Core {
             .map_err(|e| CoreError::Publish(e.to_string()))?;
         let mut uploaded: Option<BlobDescriptor> = None;
         let mut errors = Vec::new();
+        progress.total.store(size, Ordering::Relaxed);
+        progress.set_stage(UploadStage::Uploading);
         for server in &servers {
+            progress.sent.store(0, Ordering::Relaxed);
             let resp = http
                 .put(format!("{}/upload", server.trim_end_matches('/')))
                 .header("Authorization", &header)
                 .header("Content-Type", &mime)
                 .header("X-SHA-256", &sha)
-                .body(bytes.clone())
+                .header("Content-Length", size)
+                .body(counted_body(&bytes, progress))
                 .send()
                 .await;
             match resp {
@@ -220,6 +237,7 @@ impl Core {
         };
 
         // Mirror to the other servers (BUD-04).
+        progress.set_stage(UploadStage::Mirroring);
         let mut mirrors = Vec::new();
         for server in servers.iter().filter(|s| !first.url.starts_with(s.trim_end_matches('/'))) {
             let resp = http
@@ -350,5 +368,75 @@ mod tests {
         assert_eq!(t[0], "imeta");
         assert!(t.iter().any(|f| f == "fallback https://b.example/x.png"));
         assert_eq!(mime_for("Photo.JPG"), "image/jpeg");
+    }
+}
+
+/// Where an upload is, for a progress display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum UploadStage {
+    Preparing = 0,
+    Signing = 1,
+    Uploading = 2,
+    Mirroring = 3,
+}
+
+/// Shared with the UI while an upload runs.
+#[derive(Debug, Default)]
+pub struct UploadProgress {
+    stage: std::sync::atomic::AtomicU8,
+    pub sent: std::sync::atomic::AtomicU64,
+    pub total: std::sync::atomic::AtomicU64,
+}
+
+impl UploadProgress {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+    fn set_stage(&self, stage: UploadStage) {
+        self.stage.store(stage as u8, Ordering::Relaxed);
+    }
+    pub fn stage(&self) -> UploadStage {
+        match self.stage.load(Ordering::Relaxed) {
+            1 => UploadStage::Signing,
+            2 => UploadStage::Uploading,
+            3 => UploadStage::Mirroring,
+            _ => UploadStage::Preparing,
+        }
+    }
+    /// Share of the bytes sent, while uploading.
+    pub fn fraction(&self) -> Option<f64> {
+        let total = self.total.load(Ordering::Relaxed);
+        (self.stage() == UploadStage::Uploading && total > 0)
+            .then(|| (self.sent.load(Ordering::Relaxed) as f64 / total as f64).min(1.0))
+    }
+}
+
+/// The request body in 64 KiB pieces, counting what's been handed to the
+/// connection.
+fn counted_body(bytes: &[u8], progress: &Arc<UploadProgress>) -> reqwest::Body {
+    let chunks: Vec<bytes::Bytes> = bytes.chunks(64 * 1024).map(bytes::Bytes::copy_from_slice).collect();
+    let progress = progress.clone();
+    let stream = futures_util::stream::iter(chunks.into_iter().map(move |c| {
+        progress.sent.fetch_add(c.len() as u64, Ordering::Relaxed);
+        Ok::<_, std::io::Error>(c)
+    }));
+    reqwest::Body::wrap_stream(stream)
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn fraction_only_while_uploading() {
+        let p = UploadProgress::new();
+        p.total.store(200, Ordering::Relaxed);
+        p.sent.store(50, Ordering::Relaxed);
+        assert_eq!(p.fraction(), None);
+        p.set_stage(UploadStage::Uploading);
+        assert_eq!(p.fraction(), Some(0.25));
+        p.sent.store(500, Ordering::Relaxed);
+        assert_eq!(p.fraction(), Some(1.0));
     }
 }

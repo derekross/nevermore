@@ -67,6 +67,10 @@ pub mod qobject {
         #[qproperty(i32, unread_notifications, cxx_name = "unreadNotifications", READ, NOTIFY = changed)]
         /// While several files upload: "2 of 5".
         #[qproperty(QString, upload_status, cxx_name = "uploadStatus", READ, NOTIFY = changed)]
+        /// The file uploading now, and how far: 0..1, or -1 while it waits
+        /// (preparing, your signer, mirroring).
+        #[qproperty(QString, upload_name, cxx_name = "uploadName", READ, NOTIFY = changed)]
+        #[qproperty(f64, upload_fraction, cxx_name = "uploadFraction", READ, NOTIFY = changed)]
         /// Your Blossom servers as JSON: {servers: [...], mine: bool}.
         #[qproperty(QString, blossom_json, cxx_name = "blossomJson", READ, NOTIFY = prefs_changed)]
         /// Wallet state and limits as JSON: {connected, balance, spentToday,
@@ -432,6 +436,8 @@ pub struct ActionsRust {
     friend_providers_json: QString,
     uploading: bool,
     upload_status: QString,
+    upload_name: QString,
+    upload_fraction: f64,
     unread_notifications: i32,
     blossom_json: QString,
     attachments: Vec<nm_core::Uploaded>,
@@ -1003,25 +1009,60 @@ impl qobject::Actions {
         app::spawn(async move {
             let (mut done, mut failed): (usize, Vec<String>) = (0, Vec::new());
             for (i, path) in paths.into_iter().enumerate() {
-                if total > 1 {
-                    let status = format!("{} of {total}", i + 1);
-                    let _ = qt.queue(move |mut this| {
-                        this.as_mut().rust_mut().upload_status = QString::from(status.as_str());
-                        this.changed();
-                    });
-                }
                 let name = std::path::Path::new(&path)
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
+                let progress = nm_core::UploadProgress::new();
+                // Progress for the UI, four times a second.
+                let ticker = {
+                    let (qt, progress, name) = (qt.clone(), progress.clone(), name.clone());
+                    app::spawn(async move {
+                        loop {
+                            let fraction = progress.fraction().unwrap_or(-1.0);
+                            let stage = match progress.stage() {
+                                nm_core::UploadStage::Preparing => "Preparing",
+                                nm_core::UploadStage::Signing => "Waiting for your signer",
+                                nm_core::UploadStage::Uploading => "Uploading",
+                                nm_core::UploadStage::Mirroring => "Copying to your other servers",
+                            };
+                            let count = if total > 1 { format!(" ({} of {total})", i + 1) } else { String::new() };
+                            let pct = if fraction >= 0.0 {
+                                format!(" {}%", (fraction * 100.0).round())
+                            } else {
+                                String::new()
+                            };
+                            let status = format!("{stage}{pct}{count}");
+                            let name = name.clone();
+                            if qt
+                                .queue(move |mut this| {
+                                    {
+                                        let mut r = this.as_mut().rust_mut();
+                                        r.upload_status = QString::from(status.as_str());
+                                        r.upload_name = QString::from(name.as_str());
+                                        r.upload_fraction = fraction;
+                                    }
+                                    this.changed();
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        }
+                    })
+                };
                 let result = match tokio::fs::read(&path).await {
                     Ok(bytes) if bytes.len() <= 100 * 1024 * 1024 => {
-                        let (core, name) = (core.clone(), name.clone());
-                        guarded(async move { core.upload(bytes, &name).await }).await.map_err(|e| e.to_string())
+                        let (core, name, progress) = (core.clone(), name.clone(), progress.clone());
+                        guarded(async move { core.upload_tracked(bytes, &name, &progress).await })
+                            .await
+                            .map_err(|e| e.to_string())
                     }
                     Ok(_) => Err("it's over 100 MB".to_string()),
                     Err(e) => Err(format!("couldn't read it: {e}")),
                 };
+                ticker.abort();
                 match result {
                     Ok(up) => {
                         done += 1;
@@ -1036,6 +1077,8 @@ impl qobject::Actions {
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().uploading = false;
                 this.as_mut().rust_mut().upload_status = QString::default();
+                this.as_mut().rust_mut().upload_name = QString::default();
+                this.as_mut().rust_mut().upload_fraction = -1.0;
                 let msg = match (done, failed.len()) {
                     (_, 0) if total == 1 => "Uploaded".to_string(),
                     (_, 0) => format!("Uploaded {done} files"),

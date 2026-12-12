@@ -55,6 +55,18 @@ Item {
             }
             Item { Layout.fillWidth: true }
             Button {
+                id: readAllButton
+                visible: messages.unreadCount > 0 && !view.requests
+                text: "Mark all read"
+                onClicked: messages.markAllRead()
+                Accessible.name: "Mark all conversations as read"
+                contentItem: Text { textFormat: Text.PlainText; text: readAllButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { implicitHeight: 32; implicitWidth: readAllButton.contentItem.implicitWidth + 24; radius: Skin.pill > 0 ? 16 : 0
+                    color: readAllButton.hovered ? Qt.alpha(Skin.surfaceRaised, 0.6) : "transparent"
+                    border.width: readAllButton.visualFocus ? 2 : 1; border.color: readAllButton.visualFocus ? Skin.link : Skin.line }
+            }
+            Button {
                 id: newButton
                 text: "New message"
                 onClicked: picker.open()

@@ -10,6 +10,11 @@ Rectangle {
     property int unread: 0
     /// Notifications since you last looked.
     property int unreadNotifications: 0
+    /// A post sending in the background, or one that failed.
+    property bool sending: false
+    property bool sendFailed: false
+    property string sendProgress: ""
+    property real sendFraction: -1
     signal navigate(string target)
 
     implicitWidth: Skin.chrome === "floatingRail" ? 60 : 64
@@ -35,6 +40,8 @@ Rectangle {
         Item { Layout.preferredHeight: 14 }
 
         IconButton { Layout.alignment: Qt.AlignHCenter; iconPath: Icons.compose; label: "Write a note"; primary: Skin.glow
+            onClicked: rail.navigate("compose") }
+        SendIndicator { Layout.alignment: Qt.AlignHCenter; sending: rail.sending; failed: rail.sendFailed; progress: rail.sendProgress; fraction: rail.sendFraction
             onClicked: rail.navigate("compose") }
         Repeater {
             model: [

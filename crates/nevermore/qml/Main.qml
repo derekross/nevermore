@@ -239,6 +239,13 @@ Window {
             onDeckSelected: (i) => Decks.setActive(i)
             status: OmarchyTheme.themeName.length > 0 ? "theme: " + OmarchyTheme.themeName : ""
             onPaletteRequested: palette.open()
+            // Sending, or uploading with the composer closed.
+            readonly property bool uploadingAway: Actions.uploading && !composer.visible
+            sending: composer.sending || uploadingAway
+            sendFailed: composer.failure.length > 0
+            sendProgress: composer.sending ? Actions.progress : uploadingAway ? Actions.uploadStatus + " " + Actions.uploadName : ""
+            sendFraction: uploadingAway ? Actions.uploadFraction : -1
+            onSendOpened: composer.compose()
         }
 
         RowLayout {
@@ -251,6 +258,12 @@ Window {
                 Layout.fillHeight: true
                 unread: inbox.unreadCount
                 unreadNotifications: Actions.unreadNotifications
+                // Sending, or uploading with the composer closed.
+                readonly property bool uploadingAway: Actions.uploading && !composer.visible
+                sending: composer.sending || uploadingAway
+                sendFailed: composer.failure.length > 0
+                sendProgress: composer.sending ? Actions.progress : uploadingAway ? Actions.uploadStatus + " " + Actions.uploadName : ""
+                sendFraction: uploadingAway ? Actions.uploadFraction : -1
                 visible: Skin.chrome !== "workspaceBar"
                 onNavigate: (target) => {
                     if (target === "compose") composer.compose()
@@ -541,7 +554,10 @@ Window {
         const n = root.selectedNote(); if (!n) return
         composer.replyToNote(n)
         if (root.arg("pow").length > 0) composer.testSend("test reply with proof of work", parseInt(root.arg("pow")))
+        if (root.arg("cancel-after").length > 0) { cancelTimer.interval = parseInt(root.arg("cancel-after")); cancelTimer.start() }
     } }
+    // Test hook: stop the background send (it then shows as failed on the rail).
+    Timer { id: cancelTimer; onTriggered: if (Qt.application.arguments.indexOf("--ephemeral") >= 0) Actions.cancel() }
     Connections { target: Actions; enabled: root.arg("pow").length > 0
         function onChanged() { console.warn("TEST notice:", Actions.notice, "progress:", Actions.progress, "busy:", Actions.busy) } }
     PopMenu {
@@ -659,6 +675,7 @@ Window {
     Shortcut { sequence: "h"; enabled: root.keysLive; onActivated: root.activeColumn = Math.max(root.activeColumn - 1, 0) }
     Shortcut { sequence: "j"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.next() } }
     Shortcut { sequence: "k"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
+    Shortcut { sequences: ["g", "Home"]; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c && c.scrollToTop) c.scrollToTop() } }
     // Note actions on the selected note.
     readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }

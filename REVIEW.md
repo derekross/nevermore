@@ -34,6 +34,19 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Sending in the background: press Post (try 21 bits of proof of work) and the composer closes at once;
+  a turning ring under the pen on the rail (or "sending…" in the Omarchy bar) shows it's going; hover for
+  progress, click to reopen it (Stop is there). If it fails, the ring turns red with "!": click it for your
+  draft and the error, then Post again or Discard. Writing a new note while one is pending reopens that one.
+- [ ] Uploads: adding photos/video/audio shows a tile with a ring that fills (percent, file name); the stage
+  reads "Waiting for your signer" / "Uploading 45%" / "Copying to your other servers". Close the composer
+  mid-upload and the rail ring fills instead; Post waits ("Uploading…") until it's done.
+- [ ] Messages › "Mark all read" (shown when anything is unread in the Inbox).
+- [ ] Back to top: scroll a column more than a screen down and a ↑ button appears bottom-right; `g` or Home
+  does the same for the active column.
+- [ ] DMs: new messages now arrive live (the subscription reaches back past NIP-59's randomized times), and
+  your signer is asked once per message (it was sometimes asked twice). A dropped signer connection no
+  longer marks a message unreadable for good; it retries.
 - [ ] NIP-89 handler: client tags on public posts now read `["client","Nevermore","31990:<your hex>:nevermore"]`.
   Publish the handler event itself with `~/Projects/nak-scripts/publish-nevermore-handler.sh <relays>` (asks for your
   bunker URL, signs, refuses unless it's your key, then publishes). Check it on a relay with `nak req -k 31990 -a <you>`.

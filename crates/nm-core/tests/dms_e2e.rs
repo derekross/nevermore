@@ -31,7 +31,8 @@ async fn messages_round_trip() {
         .tag(Tag::public_key(me.public_key()))
         .finalize_unsigned(stranger.public_key());
     let wrap = GiftWrapBuilder::new(me.public_key(), rumor).finalize(&stranger).unwrap();
-    theirs.send_event(&wrap).await.unwrap();
+    let out = theirs.send_event(&wrap).await.unwrap();
+    assert!(!out.success.is_empty(), "relay didn't take the wrap: {:?}", out.failed);
     // A forged one: sealed by the stranger, claiming to be from someone else.
     let liar = Keys::generate();
     let fake_rumor = EventBuilder::new(Kind::PrivateDirectMessage, "I'm someone else")
@@ -48,7 +49,8 @@ async fn messages_round_trip() {
     .tag(Tag::public_key(me.public_key()))
     .finalize(&once)
     .unwrap();
-    theirs.send_event(&forged).await.unwrap();
+    let out = theirs.send_event(&forged).await.unwrap();
+    assert!(!out.success.is_empty(), "relay didn't take the forged: {:?}", out.failed);
 
     let dir = std::env::temp_dir().join(format!("nm-dms-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -85,11 +87,40 @@ async fn messages_round_trip() {
         .custom_created_at(Timestamp::now() + 5)
         .finalize_unsigned(stranger.public_key());
     theirs.send_event(&GiftWrapBuilder::new(me.public_key(), again).finalize(&stranger).unwrap()).await.unwrap();
-    assert_eq!(core.sync_messages().await, 1);
+    // It arrives live (the subscription opened by the sync above), or the
+    // next sync picks it up: either way it's there once, and only once.
+    let mut arrived = 0;
+    for _ in 0..20 {
+        core.sync_messages().await;
+        arrived = core.messages(&core.conversations().await[0].id, 50).await.len();
+        if arrived >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(arrived, 3, "the answer arrived, once");
     let convs = core.conversations().await;
     assert!(convs[0].unread);
     assert!(core.messages_in_use().await, "Messages was used: it syncs at startup from now on");
     core.mark_conversation_read(&convs[0].id, convs[0].last_at).await;
+    assert!(!core.conversations().await[0].unread);
+    assert_eq!(core.mark_all_conversations_read().await, 0, "nothing left unread");
+
+    // Another one, then "Mark all read".
+    let more = EventBuilder::new(Kind::PrivateDirectMessage, "one more")
+        .tag(Tag::public_key(me.public_key()))
+        .custom_created_at(Timestamp::now() + 10)
+        .finalize_unsigned(stranger.public_key());
+    theirs.send_event(&GiftWrapBuilder::new(me.public_key(), more).finalize(&stranger).unwrap()).await.unwrap();
+    for _ in 0..20 {
+        core.sync_messages().await;
+        if core.conversations().await[0].unread {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(core.conversations().await[0].unread);
+    assert_eq!(core.mark_all_conversations_read().await, 1);
     assert!(!core.conversations().await[0].unread);
 
     // The stranger opens the answer with rust-nostr.

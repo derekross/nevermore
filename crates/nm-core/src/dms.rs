@@ -102,6 +102,46 @@ enum Unopened {
     Later,
 }
 
+/// Wraps one `open_wraps` call is opening; released when it ends.
+struct Claim<'a> {
+    core: &'a Core,
+    ids: Vec<EventId>,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut busy = self.core.dm_opening.lock().unwrap_or_else(|e| e.into_inner());
+        for id in &self.ids {
+            busy.remove(id);
+        }
+    }
+}
+
+/// Why the signer couldn't decrypt. Only a signer saying the payload itself
+/// is bad marks a message unreadable for good; a refusal, a timeout or a
+/// connection problem leaves it to try again later.
+fn unopened(e: nm_signer::SignerError, bad: &'static str) -> Unopened {
+    use nm_signer::SignerError as E;
+    match &e {
+        E::Connection(text) => {
+            let t = text.to_lowercase();
+            let payload = ["mac", "decrypt", "padding", "base64", "invalid payload", "malformed", "version"];
+            if payload.iter().any(|w| t.contains(w)) && !t.contains("relay") && !t.contains("connect") {
+                tracing::info!("signer couldn't decrypt a message: {text}");
+                Unopened::Bad(bad)
+            } else {
+                tracing::info!("signer unavailable while opening a message, will retry: {text}");
+                Unopened::Later
+            }
+        }
+        E::Tampered(_) | E::InvalidLink => Unopened::Bad(bad),
+        _ => {
+            tracing::info!("signer didn't open a message, will retry: {e}");
+            Unopened::Later
+        }
+    }
+}
+
 impl Core {
     /// Open one gift wrap: wrap → seal (signed by the sender) → rumor.
     async fn open_wrap(&self, wrap: &Event) -> Result<UnsignedEvent, Unopened> {
@@ -109,19 +149,19 @@ impl Core {
         if wrap.kind != Kind::GiftWrap {
             return Err(Unopened::Bad("not a gift wrap"));
         }
-        let seal_json = signer.nip44_decrypt(&wrap.pubkey, &wrap.content).await.map_err(|e| match e {
-            nm_signer::SignerError::Declined(_) | nm_signer::SignerError::Timeout => Unopened::Later,
-            _ => Unopened::Bad("couldn't open the wrap"),
-        })?;
+        let seal_json = signer
+            .nip44_decrypt(&wrap.pubkey, &wrap.content)
+            .await
+            .map_err(|e| unopened(e, "couldn't open the wrap"))?;
         let seal = Event::from_json(&seal_json).map_err(|_| Unopened::Bad("unreadable seal"))?;
         if seal.kind != Kind::Seal {
             return Err(Unopened::Bad("not a seal"));
         }
         seal.verify().map_err(|_| Unopened::Bad("forged seal"))?;
-        let rumor_json = signer.nip44_decrypt(&seal.pubkey, &seal.content).await.map_err(|e| match e {
-            nm_signer::SignerError::Declined(_) | nm_signer::SignerError::Timeout => Unopened::Later,
-            _ => Unopened::Bad("couldn't open the seal"),
-        })?;
+        let rumor_json = signer
+            .nip44_decrypt(&seal.pubkey, &seal.content)
+            .await
+            .map_err(|e| unopened(e, "couldn't open the seal"))?;
         let mut rumor = UnsignedEvent::from_json(&rumor_json).map_err(|_| Unopened::Bad("unreadable message"))?;
         // The seal's signer is the sender; a rumor claiming otherwise is forged.
         if rumor.pubkey != seal.pubkey {
@@ -148,6 +188,46 @@ impl Core {
         wraps.retain(|w| unopened.contains(&w.id.to_bytes()));
         wraps.sort_by_key(|w| std::cmp::Reverse(w.created_at));
         wraps.dedup_by_key(|w| w.id);
+        // Another call (a sync and the live feed see the same wraps) may be
+        // opening some already: leave those to it, then count them below.
+        let elsewhere: Vec<EventId> = {
+            let mut busy = self.dm_opening.lock().unwrap_or_else(|e| e.into_inner());
+            let (theirs, mine): (Vec<Event>, Vec<Event>) = wraps.into_iter().partition(|w| busy.contains(&w.id));
+            for w in &mine {
+                busy.insert(w.id);
+            }
+            wraps = mine;
+            theirs.into_iter().map(|w| w.id).collect()
+        };
+        // Released even if this call is cancelled part way.
+        let _claim = Claim { core: self, ids: wraps.iter().map(|w| w.id).collect() };
+        let added = self.open_mine(&me, wraps).await;
+        added + self.wait_for_others(&me, elsewhere).await
+    }
+
+    /// Wraps another call is opening: wait for it, then count the ones that
+    /// turned into messages.
+    async fn wait_for_others(&self, me: &PublicKey, ids: Vec<EventId>) -> usize {
+        if ids.is_empty() {
+            return 0;
+        }
+        for _ in 0..600 {
+            let busy = self.dm_opening.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|i| ids.contains(i));
+            if !busy {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let bytes: Vec<[u8; 32]> = ids.iter().map(|i| i.to_bytes()).collect();
+        let still: std::collections::HashSet<[u8; 32]> =
+            self.store.dm_unopened(bytes.clone()).await.unwrap_or_default().into_iter().collect();
+        let opened: Vec<[u8; 32]> = bytes.into_iter().filter(|b| !still.contains(b)).collect();
+        self.store.dm_opened_ok(opened, me.to_bytes()).await.unwrap_or(0)
+    }
+
+    /// Open the wraps this call claimed (see `open_wraps`).
+    async fn open_mine(self: &Arc<Self>, me: &PublicKey, wraps: Vec<Event>) -> usize {
+        let me = *me;
         let total = wraps.len();
         let mut added = 0;
         let mut done = 0;
@@ -179,6 +259,12 @@ impl Core {
                         let _ = self.store.mark_dm_unreadable(wrap.id.to_bytes(), me.to_bytes(), why).await;
                     }
                     Err(Unopened::Later) => {}
+                }
+            }
+            {
+                let mut busy = self.dm_opening.lock().unwrap_or_else(|e| e.into_inner());
+                for w in chunk {
+                    busy.remove(&w.id);
                 }
             }
             let _ = self.events.send(CoreEvent::Messages { opened: done, total });
@@ -227,12 +313,19 @@ impl Core {
         for w in &wraps {
             let _ = self.store.save_event(w).await;
         }
+        tracing::debug!("messages: {} wraps from {} relays, {} stored", wraps.len(), relays.len(), stored.len());
         let mut all = wraps;
         all.extend(stored);
         let added = self.open_wraps(all).await;
         let _ = self.store.set_value(&scope, "fetched", &started.as_secs().to_string()).await;
-        // New wraps from now on, live.
-        let live = Filter::new().kind(Kind::GiftWrap).pubkey(me).since(Timestamp::now());
+        // New wraps from now on, live. Their time is backdated at random (up
+        // to two days), so `since` reaches back further; `limit(0)` asks for
+        // nothing stored, only what arrives from now on.
+        let live = Filter::new()
+            .kind(Kind::GiftWrap)
+            .pubkey(me)
+            .since(Timestamp::from_secs(Timestamp::now().as_secs().saturating_sub(3 * 24 * 3600)))
+            .limit(0);
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![live.clone()])));
         let _ = self.client.subscribe(target).await;
         added
@@ -248,6 +341,25 @@ impl Core {
             // Badges elsewhere refresh.
             let _ = self.events.send(crate::CoreEvent::Messages { opened: 0, total: 0 });
         }
+    }
+
+    /// Mark every conversation read up to its last message. Returns how many
+    /// changed.
+    pub async fn mark_all_conversations_read(self: &Arc<Self>) -> usize {
+        let Some(me) = self.account().await else { return 0 };
+        let scope = format!("dmread:{}", me.to_hex());
+        let mut changed = 0;
+        for c in self.conversations().await {
+            let before = self.store.get_value(&scope, &c.id).await.ok().flatten().and_then(|v| v.parse::<u64>().ok());
+            if before.is_none_or(|b| c.last_at > b) {
+                let _ = self.store.set_value(&scope, &c.id, &c.last_at.to_string()).await;
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            let _ = self.events.send(crate::CoreEvent::Messages { opened: 0, total: 0 });
+        }
+        changed
     }
 
     /// Whether Messages was ever opened for this account (only then does

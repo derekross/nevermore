@@ -50,15 +50,28 @@ Popup {
         }
         return out
     }
-    onClosed: { if (voiceRecorder.active) { voiceRecorder.discard = true; voiceRecorder.item.finish() } discardVoice() }
+    // Sending carries on with the window closed (the rail shows it); a failed
+    // post keeps its draft until you retry or discard it.
+    property bool sending: false
+    property string failure: ""
+    property bool stopped: false
+    /// Reopen the post that's sending or failed instead of starting another.
+    function resume() { if (sending || failure.length > 0 || Actions.uploading) { open(); return true } return false }
+    function discardDraft() { failure = ""; editor.text = ""; mentions.reset(); replyTo = null; quoting = null; reset(); close() }
+    onClosed: {
+        if (sending) return  // keep the recording: it's being sent
+        if (voiceRecorder.active) { voiceRecorder.discard = true; voiceRecorder.item.finish() }
+        if (failure.length === 0) discardVoice()
+    }
     function reset() { discardVoice(); pow = -1; mode = "note"; customEmoji = ({}); warn = false; cwReason.text = ""
         pollOptions = ["", ""]; pollMultiple = false; pollHours = 24
         eventTitle.text = ""; eventAllDay = false; eventLocation.text = ""
         const t = new Date(Date.now() + 86400000); eventDate.text = isoDate(t); eventTime.text = "19:00"; eventEndDate.text = ""; eventEndTime.text = "" }
-    function compose() { replyTo = null; quoting = null; reset(); open() }
-    function replyToNote(note) { replyTo = note; quoting = null; reset(); open() }
+    function compose() { if (resume()) return; replyTo = null; quoting = null; reset(); open() }
+    function replyToNote(note) { if (resume()) return; replyTo = note; quoting = null; reset(); open() }
     /// Quote a note: the composer opens with its link below, to write above it.
     function quoteNote(eventId, authorHex, authorName, text) {
+        if (resume()) return
         compose()
         const link = Nav.quoteLink(eventId, authorHex)
         if (link.length === 0) return
@@ -112,13 +125,21 @@ Popup {
     modal: true
     focus: true
     padding: 0
-    closePolicy: Actions.busy ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     onOpened: editor.forceActiveFocus()
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
 
     Connections {
         target: Actions
-        function onFinished(ok) { if (ok) { editor.text = ""; mentions.reset(); composer.close() } }
+        function onFinished(ok) {
+            if (!composer.sending) return
+            composer.sending = false
+            if (ok) { composer.failure = ""; editor.text = ""; mentions.reset(); composer.replyTo = null; composer.quoting = null; composer.reset(); composer.close() }
+            // Stopped while watching: back to the draft, nothing failed.
+            else if (composer.stopped) composer.failure = ""
+            else composer.failure = Actions.notice.length > 0 ? Actions.notice : "Couldn't post."
+            composer.stopped = false
+        }
     }
 
     background: Rectangle {
@@ -387,6 +408,37 @@ Popup {
                     }
                     IconButton { anchors.top: parent.top; anchors.right: parent.right; iconPath: Icons.close; label: "Remove attachment"
                         onClicked: Actions.removeAttachment(index) }
+                }
+            }
+            // The file uploading now: a ring that fills, its name and stage.
+            Rectangle {
+                visible: Actions.uploading && composer.mode === "note"
+                width: 96; height: 96
+                radius: Skin.radius / 3
+                color: Skin.inset
+                border.width: 1; border.color: Skin.lineActive
+                Accessible.name: "Uploading " + Actions.uploadName + ". " + Actions.uploadStatus
+                ProgressRing {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 14
+                    width: 40; height: 40
+                    fraction: Actions.uploadFraction
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 26
+                    visible: Actions.uploadFraction >= 0
+                    textFormat: Text.PlainText
+                    text: Math.round(Actions.uploadFraction * 100) + "%"
+                    color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 11
+                }
+                Text {
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 6 }
+                    textFormat: Text.PlainText
+                    text: Actions.uploadName
+                    elide: Text.ElideMiddle
+                    horizontalAlignment: Text.AlignHCenter
+                    color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 11
                 }
             }
         }
@@ -730,18 +782,22 @@ Popup {
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: Actions.busy ? Actions.progress : "Your signer will ask you to approve.  Ctrl+Enter to post."
-                color: Skin.textMuted
+                text: composer.failure.length > 0 ? composer.failure
+                    : composer.sending ? Actions.progress + "  Esc keeps it going in the background."
+                    : Actions.busy ? Actions.progress : "Your signer will ask you to approve.  Ctrl+Enter to post."
+                color: composer.failure.length > 0 ? Skin.dangerText : Skin.textMuted
                 font.family: Skin.bodyFont
                 font.pixelSize: 13
                 elide: Text.ElideRight
             }
             Button {
                 id: cancelButton
-                text: voiceRecorder.active ? "Discard" : Actions.busy ? "Stop" : "Cancel"
+                text: voiceRecorder.active ? "Discard" : composer.sending ? "Stop" : composer.failure.length > 0 ? "Discard" : "Cancel"
                 onClicked: {
                     if (voiceRecorder.active) { voiceRecorder.discard = true; voiceRecorder.item.finish(); return }
-                    Actions.busy ? Actions.cancel() : composer.close()
+                    if (composer.sending) { composer.stopped = true; Actions.cancel() }
+                    else if (composer.failure.length > 0) composer.discardDraft()
+                    else composer.close()
                 }
                 contentItem: Text {
                     textFormat: Text.PlainText; text: cancelButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14
@@ -756,10 +812,13 @@ Popup {
                     : composer.mode === "poll" ? editor.text.trim().length > 0 && composer.filledOptions >= 2
                     : composer.mode === "event" ? composer.eventProblem.length === 0
                     : (editor.text.trim().length > 0 || composer.quoting !== null || (Actions.attachmentsJson !== "[]" && Actions.attachmentsJson !== "")))
-                text: composer.mode === "voice" ? (composer.replyTo ? "Send voice reply" : "Post voice note")
+                text: Actions.uploading && composer.mode === "note" ? "Uploading…"
+                    : composer.mode === "voice" ? (composer.replyTo ? "Send voice reply" : "Post voice note")
                     : composer.replyTo ? "Reply" : composer.mode === "poll" ? "Post poll" : composer.mode === "event" ? "Post event"
                     : composer.quoting ? "Post quote" : "Post"
                 onClicked: composer.send()
+                ToolTip.visible: hovered && Actions.busy && !composer.sending
+                ToolTip.text: "Waiting for the last action to finish"
                 contentItem: Text {
                     textFormat: Text.PlainText; text: sendButton.text; color: sendButton.enabled ? Skin.onAccent : Skin.textMuted
                     font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold
@@ -804,6 +863,12 @@ Popup {
     Timer { id: voiceStop; onTriggered: if (voiceRecorder.item) voiceRecorder.item.finish() }
     function send() {
         if (!sendButton.enabled) return
+        failure = ""; stopped = false
+        sendNow()
+        // Started: carry on in the background, shown on the rail.
+        if (Actions.busy) { sending = true; close() }
+    }
+    function sendNow() {
         if (mode === "voice") {
             Actions.postVoice(recordedUrl, recordedMs, replyTo ? replyTo.id : "")
             // The upload takes the file (and removes it when done).

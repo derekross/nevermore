@@ -11,6 +11,11 @@ Rectangle {
     property string status: ""
     signal deckSelected(int index)
     signal paletteRequested()
+    signal sendOpened()
+    property bool sending: false
+    property bool sendFailed: false
+    property string sendProgress: ""
+    property real sendFraction: -1
 
     implicitHeight: 40
     color: Skin.bg
@@ -61,6 +66,7 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         Text { textFormat: Text.PlainText; text: bar.status; color: Skin.textMuted; font.family: Skin.monoFont; font.pixelSize: 12 }
+        SendIndicator { bar: true; sending: bar.sending; failed: bar.sendFailed; progress: bar.sendProgress; fraction: bar.sendFraction; onClicked: bar.sendOpened() }
 
         AbstractButton {
             id: paletteBtn

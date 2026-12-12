@@ -45,6 +45,10 @@ pub mod qobject {
         /// Show a conversation (its id: the people in it).
         #[qinvokable]
         fn open(self: Pin<&mut Messages>, conversation: &QString);
+        /// Mark every conversation read.
+        #[qinvokable]
+        #[cxx_name = "markAllRead"]
+        fn mark_all_read(self: Pin<&mut Messages>);
         #[qinvokable]
         fn send(self: Pin<&mut Messages>, text: &QString);
         /// Send a file (a file:// URL or path). Recordings made in the private
@@ -155,6 +159,15 @@ impl cxx_qt::Initialize for qobject::Messages {
 }
 
 impl qobject::Messages {
+    pub fn mark_all_read(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            core.mark_all_conversations_read().await;
+            let _ = qt.queue(|this| this.reload());
+        });
+    }
+
     /// Reload the list and the open conversation from the store.
     fn reload(self: Pin<&mut Self>) {
         let Some(core) = app::core() else { return };

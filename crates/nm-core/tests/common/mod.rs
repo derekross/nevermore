@@ -26,6 +26,10 @@ pub fn free_port() -> u16 {
 
 #[allow(clippy::zombie_processes)] // reaped in Relay::drop
 pub fn start_relay() -> Relay {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_test_writer()
+        .try_init();
     start_relay_with(&[])
 }
 
@@ -98,7 +102,9 @@ pub fn start_signer(user: &Keys, relay: &str) -> (Bunker, String) {
 pub async fn client(relay: &str) -> Client {
     let c = Client::default();
     c.add_relay(relay).await.unwrap();
-    c.connect().await;
+    // Wait: sends before the socket is up fail quietly (Ok, with the relay
+    // listed as failed), which made tests flaky.
+    c.connect().and_wait(Duration::from_secs(10)).await;
     c
 }
 
