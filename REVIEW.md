@@ -34,6 +34,10 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] NIP-77 rank cards: with a trust provider set, cards for people two or more of your follows
+  follow sync into the local store by negentropy (only missing/changed ones download); later
+  launches read ranks from the store before asking relays. Relays without NIP-77 fall back to the
+  batch fetch.
 - [ ] NIP-89 handler: `nevermore --handler-event <npub>` prints the unsigned kind 31990 event (kinds
   Nevermore shows, nostr: links). Sign and publish it with the key that represents Nevermore, then
   set `client_tag::HANDLER` so client tags point at it (`31990:<pubkey>:nevermore` + relay).

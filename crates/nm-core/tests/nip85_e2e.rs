@@ -126,3 +126,54 @@ async fn provider_ranks_strangers() {
     assert!(matches!(core.judge(&note(&ranked), policy, None).await, Verdict::Collapse(_)));
     core.shutdown().await;
 }
+
+/// NIP-77: rank cards for your wider network sync into the store once;
+/// a second sync downloads nothing new.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn rank_cards_sync_with_negentropy() {
+    let relay = common::start_relay_with(&["--negentropy"]);
+    let url = relay.url.clone();
+    let (me, f1, f2, service) = (Keys::generate(), Keys::generate(), Keys::generate(), Keys::generate());
+    let (stranger, other) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&url).await;
+    let contacts = |who: &Keys, follows: &[&Keys]| {
+        EventBuilder::new(Kind::ContactList, "")
+            .tags(follows.iter().map(|k| Tag::public_key(k.public_key())))
+            .finalize(who)
+            .unwrap()
+    };
+    for e in [contacts(&me, &[&f1, &f2]), contacts(&f1, &[&stranger, &other]), contacts(&f2, &[&stranger])] {
+        seed.send_event(&e).await.unwrap();
+    }
+    // Cards: the stranger two follows follow (synced), and someone only one
+    // follows (outside the sync set).
+    for (who, rank) in [(&stranger, "70"), (&other, "40")] {
+        let card = EventBuilder::new(Kind::from(30382), "")
+            .tags([Tag::identifier(who.public_key().to_hex()), Tag::parse(["rank", rank]).unwrap()])
+            .finalize(&service)
+            .unwrap();
+        seed.send_event(&card).await.unwrap();
+    }
+
+    let dir = std::env::temp_dir().join(format!("nm-nip77-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let (_bunker, link) = common::start_signer(&me, &url);
+    common::sign_in(&core, &link).await;
+    for _ in 0..40 {
+        core.refresh_trust().await;
+        if core.score(&stranger.public_key()).await.followed_by == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(core.score(&stranger.public_key()).await.followed_by, 2);
+
+    let first = core.sync_rank_cards(&[service.public_key()], &[RelayUrl::parse(&url).unwrap()]).await;
+    assert_eq!(first, 1, "only the wider network's card comes down");
+    let again = core.sync_rank_cards(&[service.public_key()], &[RelayUrl::parse(&url).unwrap()]).await;
+    assert_eq!(again, 0, "nothing new the second time");
+    core.shutdown().await;
+}
