@@ -211,7 +211,8 @@ impl qobject::Timeline {
     /// were new.
     fn merge(mut self: Pin<&mut Self>, incoming: Vec<Row>) -> usize {
         let ascending = self.ascending;
-        let key = |r: &Row| (r.created_at, std::cmp::Reverse(r.id));
+        // Ranked columns (top, trusted) put rank first; others have rank 0.
+        let key = |r: &Row| (r.rank, r.created_at, std::cmp::Reverse(r.id));
         // `a` shows above `b`.
         let before = move |a: &Row, b: &Row| if ascending { key(a) < key(b) } else { key(a) > key(b) };
         let mut seen = HashSet::new();
@@ -245,7 +246,10 @@ impl qobject::Timeline {
         if self.ascending || self.older_busy || self.older_done {
             return;
         }
-        let (Some(tx), Some(oldest)) = (self.older_tx.clone(), self.rows.last().map(|r| r.created_at)) else { return };
+        // Ranked columns aren't in time order: page back from the oldest row.
+        let (Some(tx), Some(oldest)) = (self.older_tx.clone(), self.rows.iter().map(|r| r.created_at).min()) else {
+            return;
+        };
         if tx.send(oldest).is_ok() {
             self.as_mut().rust_mut().older_busy = true;
         }
@@ -825,11 +829,23 @@ impl qobject::Timeline {
 
 /// Rows for events, judged by the trust layer for this column. Muted authors
 /// are dropped; collapsed ones carry their reason.
-async fn judged_rows(core: &nm_core::Core, kind: &FeedKind, events: &[Event]) -> Vec<Row> {
+async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, events: &[Event]) -> Vec<Row> {
     use nm_core::nm_trust::verdict::Verdict;
     let policy = kind.policy();
+    // Filters that need counts or trust, and the rank for sorted columns.
+    let ranks = match kind {
+        FeedKind::Spec(spec) => Some(core.arrange(spec, events).await),
+        _ => None,
+    };
     let mut out = Vec::with_capacity(events.len());
     for e in events {
+        let rank = match &ranks {
+            Some(ranks) => match ranks.get(&e.id) {
+                Some(rank) => *rank,
+                None => continue,
+            },
+            None => 0,
+        };
         // For replies, when the parent was posted (instant-reply check).
         let parent_at = if policy.min_rank > 0 {
             match nm_core::reply_parents(e).last() {
@@ -854,6 +870,7 @@ async fn judged_rows(core: &nm_core::Core, kind: &FeedKind, events: &[Event]) ->
         };
         let judged = original.as_ref().unwrap_or(e);
         let mut r = shown;
+        r.rank = rank;
         match core.judge(judged, policy, parent_at).await {
             Verdict::Hide => continue,
             Verdict::Show => {}

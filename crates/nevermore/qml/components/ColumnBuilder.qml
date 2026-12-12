@@ -374,6 +374,65 @@ Popup {
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 12
+                    Picker {
+                        Layout.preferredWidth: 170
+                        model: ["Newest first", "Most engagement", "Most trusted"]
+                        readonly property var values: ["recent", "top", "trusted"]
+                        currentIndex: Math.max(0, values.indexOf(builder.form.sort || "recent"))
+                        onActivated: (i) => builder.form.sort = values[i]
+                        Accessible.name: "Order"
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        visible: (builder.form.sort || "recent") !== "recent"
+                        text: builder.form.sort === "top"
+                              ? "Reactions, reposts, replies and zaps this computer has seen."
+                              : "People you trust most first, then engagement."
+                        color: Skin.textMuted
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Toggle {
+                        text: "Leave out posts with a content warning"
+                        checked: !!builder.form.hide_warned
+                        onToggled: builder.form.hide_warned = checked
+                    }
+                    Toggle {
+                        text: "Leave out compromised keys"
+                        checked: !!builder.form.hide_compromised
+                        onToggled: builder.form.hide_compromised = checked
+                        Accessible.description: "Hides posts from keys that people you trust say were compromised or replaced."
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Field {
+                        Layout.fillWidth: true
+                        placeholderText: "Only these languages (e.g. eng, spa, deu)"
+                        text: builder.form.languages || ""
+                        onTextEdited: builder.form.languages = text
+                        Accessible.description: "Three-letter language codes. Posts too short to tell stay in."
+                    }
+                    Label { textFormat: Text.PlainText; Layout.fillWidth: false; text: "Zapped at least" }
+                    Stepper {
+                        from: 0; to: 1000000; stepSize: 100
+                        value: builder.form.min_zap_sats || 0
+                        onValueModified: builder.form.min_zap_sats = value
+                        implicitHeight: 28
+                        font.pixelSize: 12
+                        Accessible.name: "Minimum sats zapped"
+                    }
+                    Label { textFormat: Text.PlainText; Layout.fillWidth: false; text: "sats" }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
                     spacing: 8
                     Field {
                         Layout.fillWidth: true

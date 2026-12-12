@@ -90,3 +90,47 @@ async fn notes_show_what_happened_to_them() {
     assert_eq!(n.reactions, 2);
     core.shutdown().await;
 }
+
+/// Columns sorted by engagement rank busy notes above quiet ones, and a
+/// minimum-zap filter leaves out notes nobody zapped.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn sorted_columns_rank_by_engagement() {
+    let relay = common::start_relay();
+    let (mara, otto, ines) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let busy = EventBuilder::new(Kind::TextNote, "Busy note").finalize(&mara).unwrap();
+    let quiet = EventBuilder::new(Kind::TextNote, "Quiet note").finalize(&mara).unwrap();
+    let mut events = vec![busy.clone(), quiet.clone()];
+    for who in [&otto, &ines] {
+        events.push(
+            EventBuilder::new(Kind::Reaction, "+")
+                .tags([Tag::event(busy.id), Tag::public_key(mara.public_key())])
+                .finalize(who)
+                .unwrap(),
+        );
+    }
+    let c = common::client(&relay.url).await;
+    for ev in &events {
+        c.send_event(ev).await.unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nm-arrange-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    core.fetch_by_ids(&[busy.id, quiet.id], &[]).await;
+    core.fetch_engagement(&[busy.id, quiet.id]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let mut spec = nm_core::FeedSpec { sort: nm_core::feedspec::Sort::Top, ..Default::default() };
+    let repost = EventBuilder::new(Kind::Repost, "")
+        .tags([Tag::event(busy.id), Tag::public_key(mara.public_key())])
+        .finalize(&otto)
+        .unwrap();
+    let notes = [busy.clone(), quiet.clone(), repost.clone()];
+    let ranks = core.arrange(&spec, &notes).await;
+    assert!(ranks[&busy.id] > ranks[&quiet.id], "{ranks:?}");
+    assert!(!ranks.contains_key(&repost.id), "a note shows once in a ranked column");
+
+    spec.filters.min_zap_sats = 1;
+    assert!(core.arrange(&spec, &notes).await.is_empty(), "nobody zapped either note");
+}

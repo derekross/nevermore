@@ -69,6 +69,17 @@ pub struct PostFilters {
     pub exclude_words: Vec<String>,
     /// If set, only posts containing at least one of these words.
     pub include_words: Vec<String>,
+    /// If set, only posts in these languages (ISO 639-3 codes as whatlang
+    /// names them, e.g. "eng", "spa"). Posts too short to tell stay.
+    pub languages: Vec<String>,
+    /// Only posts zapped at least this many sats (counted from receipts
+    /// this computer has).
+    pub min_zap_sats: u64,
+    /// Posts with a content warning (NIP-36): shown behind it (default) or
+    /// left out of this column.
+    pub hide_warned: bool,
+    /// Leave out posts from keys people you trust say were compromised.
+    pub hide_compromised: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +87,16 @@ pub struct PostFilters {
 pub enum Sort {
     #[default]
     Recent,
+    /// Most engagement first (reactions, reposts, replies, zaps).
+    Top,
+    /// Most trusted authors first, then engagement.
+    Trusted,
+}
+
+impl Sort {
+    pub fn ranked(self) -> bool {
+        self != Sort::Recent
+    }
 }
 
 /// A topic filter run by the local model (M3 embeddings): keep posts close
@@ -231,6 +252,15 @@ impl FeedSpec {
         }
         if !f.include_words.is_empty()
             && !f.include_words.iter().any(|w| !w.trim().is_empty() && lower.contains(&w.trim().to_lowercase()))
+        {
+            return false;
+        }
+        if f.hide_warned && event.tags.iter().any(|t| t.kind() == "content-warning") {
+            return false;
+        }
+        if !f.languages.is_empty()
+            && let Some(lang) = language(event)
+            && !f.languages.iter().any(|l| l.eq_ignore_ascii_case(&lang))
         {
             return false;
         }
@@ -395,6 +425,22 @@ impl crate::Core {
     }
 }
 
+/// The language a post is written in (ISO 639-3), when it's long enough to
+/// tell with confidence. Links, mentions and hashtags are left out first.
+pub fn language(event: &Event) -> Option<String> {
+    let text: String = event
+        .content
+        .split_whitespace()
+        .filter(|w| !(w.starts_with("http") || w.starts_with("nostr:") || w.starts_with('#') || w.starts_with('@')))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.chars().filter(|c| c.is_alphabetic()).count() < 24 {
+        return None;
+    }
+    let info = whatlang::detect(&text)?;
+    info.is_reliable().then(|| info.lang().code().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +466,50 @@ mod tests {
         assert_eq!(f.authors.as_ref().unwrap().len(), 1, "$me only");
         vars.remove("$contacts");
         assert!(matches!(spec.sources[0].to_filter(&vars, Timestamp::now()), Err(SpecError::UnknownVariable(_))));
+    }
+
+    #[test]
+    fn language_and_warning_filters() {
+        let k = Keys::generate();
+        let note = |c: &str| EventBuilder::new(Kind::TextNote, c).finalize(&k).unwrap();
+        let english = note("The relay was down all morning, so I rewrote the reconnect logic and it works now.");
+        let spanish =
+            note("El relé estuvo caído toda la mañana, así que reescribí la lógica de reconexión y ahora funciona.");
+        let short = note("gm https://example.com/a-very-long-link-that-should-not-count-as-words");
+        let mut spec = FeedSpec::default();
+        spec.filters.languages = vec!["eng".into()];
+        assert!(spec.passes(&english));
+        assert!(!spec.passes(&spanish), "other languages left out");
+        assert!(spec.passes(&short), "too short to tell: kept");
+        assert_eq!(language(&spanish).as_deref(), Some("spa"));
+
+        let warned = EventBuilder::new(Kind::TextNote, "spoilers")
+            .tag(Tag::parse(["content-warning", "spoilers"]).unwrap())
+            .finalize(&k)
+            .unwrap();
+        let mut spec = FeedSpec::default();
+        assert!(spec.passes(&warned), "shown behind the warning by default");
+        spec.filters.hide_warned = true;
+        assert!(!spec.passes(&warned));
+    }
+
+    #[test]
+    fn new_fields_round_trip_through_the_form() {
+        let mut spec = presets::notes();
+        spec.sort = Sort::Trusted;
+        spec.filters.languages = vec!["eng".into(), "deu".into()];
+        spec.filters.min_zap_sats = 500;
+        spec.filters.hide_compromised = true;
+        let form = crate::colform::ColumnForm::from_spec(&spec);
+        assert_eq!(form.sort, "trusted");
+        let back = form.to_spec(None).unwrap();
+        assert_eq!(back.sort, Sort::Trusted);
+        assert_eq!(back.filters.languages, vec!["eng".to_string(), "deu".to_string()]);
+        assert_eq!(back.filters.min_zap_sats, 500);
+        assert!(back.filters.hide_compromised);
+        // Old specs without these fields still load.
+        let old = FeedSpec::from_json(r#"{"title":"x","sort":"recent"}"#).unwrap();
+        assert_eq!(old.filters.min_zap_sats, 0);
     }
 
     #[test]

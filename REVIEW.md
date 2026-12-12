@@ -147,6 +147,11 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Compromised keys: the banner adds "View claim" and, if you follow the old key, "Follow new,
   unfollow old" (one change to your follow list). Replying to or messaging a key people you trust
   say is compromised shows a warning above the text box.
+- [ ] Column order and filters (column ⋯ › Edit): order by Newest first, Most engagement (each note
+  once, ranked by reactions, reposts, replies and zaps this computer has seen) or Most trusted;
+  leave out content-warned posts or compromised keys; only certain languages (eng, spa…; posts
+  too short to tell stay); a minimum of sats zapped. The assistant can set these too ("the best
+  Spanish posts about bitcoin this week").
 - [ ] Relay sign-in (NIP-42): relays that ask who you are are listed in Settings › Relays › Relay
   sign-in; Nevermore signs in (through your signer) only where you press Allow. Stop takes it back.
 - [ ] Proxy (Tor): Settings › Relays › Proxy. "Everything" sends relays, pictures, link previews,

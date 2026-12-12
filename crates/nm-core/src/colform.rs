@@ -5,7 +5,7 @@
 use nostr_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::feedspec::{FeedSpec, PostFilters, Query, Replies, Variable};
+use crate::feedspec::{FeedSpec, PostFilters, Query, Replies, Sort, Variable};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +49,13 @@ pub struct ColumnForm {
     pub about: String,
     /// How close a post must be to `about` (0.1 loose – 0.6 strict; 0 = default).
     pub closeness: f32,
+    /// "recent", "top" or "trusted".
+    pub sort: String,
+    /// Languages to keep, as codes ("eng, spa"); empty = any.
+    pub languages: String,
+    pub min_zap_sats: u64,
+    pub hide_warned: bool,
+    pub hide_compromised: bool,
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -90,6 +97,16 @@ impl ColumnForm {
             compact: spec.compact,
             about: spec.ai.as_ref().map(|a| a.description.clone()).unwrap_or_default(),
             closeness: spec.ai.as_ref().map(|a| a.threshold).unwrap_or(0.0),
+            sort: match spec.sort {
+                Sort::Recent => "recent",
+                Sort::Top => "top",
+                Sort::Trusted => "trusted",
+            }
+            .into(),
+            languages: f.languages.join(", "),
+            min_zap_sats: f.min_zap_sats,
+            hide_warned: f.hide_warned,
+            hide_compromised: f.hide_compromised,
         }
     }
 
@@ -116,6 +133,19 @@ impl ColumnForm {
                 media_only: self.media_only,
                 include_words: words(&self.include),
                 exclude_words: words(&self.exclude),
+                languages: tokens(&self.languages)
+                    .into_iter()
+                    .map(|l| l.to_lowercase())
+                    .filter(|l| l.len() == 3 && l.chars().all(|c| c.is_ascii_lowercase()))
+                    .collect(),
+                min_zap_sats: self.min_zap_sats.min(10_000_000),
+                hide_warned: self.hide_warned,
+                hide_compromised: self.hide_compromised,
+            },
+            sort: match self.sort.as_str() {
+                "top" => Sort::Top,
+                "trusted" => Sort::Trusted,
+                _ => Sort::Recent,
             },
             compact: self.compact,
             // The form's "about" decides; examples saved before are kept.

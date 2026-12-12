@@ -65,6 +65,69 @@ const KINDS: [Kind; 7] = [
 
 impl Core {
     /// Counts for these notes, from what's stored.
+    /// A column's filters that need counts or trust (minimum zaps, hiding
+    /// compromised keys), then its rank for each post that stays (0 for
+    /// newest-first columns). Reposts are judged by the reposted note.
+    pub async fn arrange(self: &Arc<Self>, spec: &crate::FeedSpec, events: &[Event]) -> HashMap<EventId, i64> {
+        use crate::feedspec::Sort;
+        let f = &spec.filters;
+        let target = |e: &Event| -> (EventId, PublicKey) {
+            if matches!(e.kind, Kind::Repost | Kind::GenericRepost)
+                && let Some(id) = e.tags.event_ids().next()
+            {
+                let author = e.tags.public_keys().next().unwrap_or(e.pubkey);
+                return (id, author);
+            }
+            (e.id, e.pubkey)
+        };
+        let needs_counts = f.min_zap_sats > 0 || spec.sort.ranked();
+        let ids: Vec<EventId> = events.iter().map(|e| target(e).0).collect();
+        let counts = if needs_counts { self.engagement(&ids).await } else { HashMap::new() };
+        let mut compromised: HashMap<PublicKey, bool> = HashMap::new();
+        let mut out = HashMap::new();
+        // Ranked columns show each note once: the note itself if it's here,
+        // otherwise its first repost.
+        let originals: std::collections::HashSet<EventId> = events.iter().map(|e| e.id).collect();
+        let mut shown: std::collections::HashSet<EventId> = std::collections::HashSet::new();
+        for e in events {
+            let (id, author) = target(e);
+            if spec.sort.ranked() && ((id != e.id && originals.contains(&id)) || !shown.insert(id)) {
+                continue;
+            }
+            let n = counts.get(&id).cloned().unwrap_or_default();
+            if f.min_zap_sats > 0 && n.zap_sats < f.min_zap_sats {
+                continue;
+            }
+            if f.hide_compromised {
+                let bad = match compromised.get(&author) {
+                    Some(b) => *b,
+                    None => {
+                        use nm_trust::attest::Status;
+                        let status = self.attestation_status_local(&author).await;
+                        let b = status.is_confident()
+                            && matches!(status, Status::Migrated { .. } | Status::Compromised { .. });
+                        compromised.insert(author, b);
+                        b
+                    }
+                };
+                if bad {
+                    continue;
+                }
+            }
+            let engagement = i64::from(n.reactions)
+                + 2 * i64::from(n.reposts)
+                + 3 * i64::from(n.replies)
+                + (n.zap_sats / 100) as i64;
+            let rank = match spec.sort {
+                Sort::Recent => 0,
+                Sort::Top => engagement,
+                Sort::Trusted => i64::from(self.score(&author).await.rank) * 1_000_000 + engagement,
+            };
+            out.insert(e.id, rank);
+        }
+        out
+    }
+
     pub async fn engagement(self: &Arc<Self>, ids: &[EventId]) -> HashMap<EventId, Engagement> {
         let mut out: HashMap<EventId, Engagement> = ids.iter().map(|id| (*id, Engagement::default())).collect();
         if ids.is_empty() {

@@ -41,6 +41,9 @@ pub struct Row {
     pub media: (Vec<String>, Vec<String>),
     /// A reaction with a custom emoji (NIP-30): its image URL.
     pub reaction_image: Option<String>,
+    /// Columns sorted by engagement or trust: higher shows first (0 for
+    /// newest-first columns, which sort by time alone).
+    pub rank: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +122,7 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             card: String::new(),
             media: Default::default(),
             reaction_image: None,
+            rank: 0,
         },
     };
     r.subject = original.map(|o| o.id).or_else(|| reposted_id(repost));
@@ -274,6 +278,7 @@ pub fn row(event: &Event) -> Row {
         card,
         media,
         reaction_image: if event.kind == Kind::Reaction { reaction_image(event) } else { None },
+        rank: 0,
     }
 }
 

@@ -143,7 +143,12 @@ pub fn tools() -> Vec<Tool> {
                     "min_rank":{"type":"integer","maximum":100},
                     "include":{"type":"string"},
                     "exclude":{"type":"string"},
-                    "about":{"type":"string"}},
+                    "about":{"type":"string"},
+                    "sort":{"type":"string","enum":["recent","top","trusted"]},
+                    "languages":{"type":"string","description":"ISO 639-3 codes, e.g. \"eng, spa\""},
+                    "min_zap_sats":{"type":"integer"},
+                    "hide_warned":{"type":"boolean"},
+                    "hide_compromised":{"type":"boolean"}},
                     "required":["title","sources"]},
                 "why":{"type":"string"}},"required":["column"]})
             },
