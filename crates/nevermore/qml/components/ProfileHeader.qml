@@ -145,6 +145,18 @@ Item {
                     font.family: Skin.monoFont
                     font.pixelSize: 11
                 }
+                // Where they sit in your web of trust.
+                Text {
+                    visible: !header.compact && profile.trustChip.length > 0
+                    Layout.fillWidth: true
+                    text: profile.trustChip
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: profile.trustWarn ? Skin.dangerText : header.fgMuted
+                    font.family: Skin.bodyFont
+                    font.pixelSize: 12
+                    Accessible.name: "Trust: " + profile.trustChip
+                }
             }
             // The actions sit beside the name when there's room, else
             // on their own line (so the name isn't cut short).

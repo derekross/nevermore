@@ -34,6 +34,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Trust chip under a profile's name: "You follow them", "In your network: followed by N people
+  you follow (trust R)", "Outside your network", or in red "Muted or reported by N people you follow".
 - [ ] Accent colour (Settings › Appearance): eight swatches plus Default, kept per skin (Omarchy's
   Default follows the desktop theme). Text on accent buttons picks black or white by contrast.
 - [ ] Zap splits: zapping a note with zap tags (NIP-57 appendix G) pays each listed person their

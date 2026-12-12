@@ -53,6 +53,10 @@ pub mod qobject {
         #[qproperty(QString, fields_json, cxx_name = "fieldsJson", READ, NOTIFY = changed)]
         /// You muted this person.
         #[qproperty(bool, muted, READ, NOTIFY = changed)]
+        /// Where they sit in your web of trust, in a few words ("" for you).
+        #[qproperty(QString, trust_chip, cxx_name = "trustChip", READ, NOTIFY = changed)]
+        /// The chip is a warning (people you follow muted or reported them).
+        #[qproperty(bool, trust_warn, cxx_name = "trustWarn", READ, NOTIFY = changed)]
         #[qproperty(bool, busy, READ, NOTIFY = changed)]
         /// Attestation status: "", "migrated", "compromised", "migratedFrom", "disputed".
         #[qproperty(QString, attest, READ, NOTIFY = changed)]
@@ -196,6 +200,8 @@ pub struct ProfileRust {
     is_me: bool,
     muted: bool,
     fields_json: QString,
+    trust_chip: QString,
+    trust_warn: bool,
     busy: bool,
     attest: QString,
     attest_count: i32,
@@ -391,8 +397,11 @@ impl qobject::Profile {
             let is_me = me == Some(pk);
             let muted = core.mutes().await.people.contains(&pk);
             let theme = theme_json(core.profile_theme(&pk).await);
+            let (chip, warn) = trust_chip(core.score(&pk).await);
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().muted = muted;
+                this.as_mut().rust_mut().trust_chip = QString::from(&chip);
+                this.as_mut().rust_mut().trust_warn = warn;
                 this.as_mut().rust_mut().theme_json = QString::from(theme.as_str());
             });
             if qt.queue(move |this| this.apply(profile, Some(followed), is_me)).is_err() {
@@ -683,4 +692,43 @@ async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> At
 
 fn theme_json(theme: Option<nm_core::ProfileTheme>) -> String {
     theme.and_then(|t| serde_json::to_string(&t).ok()).unwrap_or_default()
+}
+
+/// The profile header's trust chip: where someone sits in your web of trust.
+fn trust_chip(score: nm_core::nm_trust::wot::Score) -> (String, bool) {
+    use nm_core::nm_trust::wot::Hop;
+    let people = |n: u32| if n == 1 { "1 person you follow".to_string() } else { format!("{n} people you follow") };
+    if score.flagged_by > 0 && score.hop != Hop::Me {
+        return (format!("Muted or reported by {}", people(score.flagged_by)), true);
+    }
+    let text = match score.hop {
+        Hop::Me => String::new(),
+        Hop::Follow => "You follow them".into(),
+        Hop::FollowOfFollow => {
+            format!("In your network: followed by {} (trust {})", people(score.followed_by), score.rank)
+        }
+        Hop::Unknown => "Outside your network".into(),
+    };
+    (text, false)
+}
+
+#[cfg(test)]
+mod chip_tests {
+    use super::trust_chip;
+    use nm_core::nm_trust::wot::{Hop, Score};
+
+    #[test]
+    fn chips_say_where_someone_sits() {
+        let s = |hop, rank, followed_by, flagged_by| Score { hop, rank, followed_by, flagged_by };
+        assert_eq!(trust_chip(s(Hop::Me, 100, 0, 0)).0, "");
+        assert_eq!(trust_chip(s(Hop::Follow, 100, 0, 0)).0, "You follow them");
+        assert_eq!(
+            trust_chip(s(Hop::FollowOfFollow, 42, 7, 0)).0,
+            "In your network: followed by 7 people you follow (trust 42)"
+        );
+        assert_eq!(trust_chip(s(Hop::Unknown, 0, 0, 0)).0, "Outside your network");
+        let (text, warn) = trust_chip(s(Hop::FollowOfFollow, 10, 3, 1));
+        assert!(warn);
+        assert_eq!(text, "Muted or reported by 1 person you follow");
+    }
 }
