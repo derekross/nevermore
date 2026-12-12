@@ -261,7 +261,7 @@ ScrollView {
                     iconPath: modelData.path
                     label: modelData.label
                     onClicked: {
-                        if (modelData.label === "Reply") reader.replyRequested({ id: article.eventId, author: article.author, content: article.title })
+                        if (modelData.label === "Reply") reader.replyRequested({ id: article.eventId, author: article.author, content: article.title, pubkey: article.pubkey })
                         else if (modelData.label === "Repost") Actions.repost(article.eventId)
                         else if (modelData.label === "Zap") reader.Window.window.openZap(article.pubkey, article.eventId, article.author)
                         else if (modelData.label === "Like") Actions.like(article.eventId)

@@ -58,3 +58,17 @@ fn rejects_links_that_are_not_bunker_links() {
     let r = rt.block_on(connect_bunker("https://example.com", &kr, Duration::from_secs(1)));
     assert!(matches!(r, Err(SignerError::InvalidLink)));
 }
+
+#[test]
+fn refuses_events_dated_far_from_now() {
+    let keys = Keys::generate();
+    let ev = unsigned(&keys, "hi"); // dated 1_765_000_000
+    let at = |secs: u64| Timestamp::from_secs(secs);
+    assert!(check_time(&ev, at(1_765_000_000)).is_ok());
+    // A list edit a second ahead, and a seal two days back, are fine.
+    assert!(check_time(&ev, at(1_765_000_000 - 1)).is_ok());
+    assert!(check_time(&ev, at(1_765_000_000 + 2 * 86_400)).is_ok());
+    // Far ahead of the clock, or long ago: refused.
+    assert!(check_time(&ev, at(1_765_000_000 - MAX_FUTURE_SECS - 1)).is_err());
+    assert!(check_time(&ev, at(1_765_000_000 + MAX_PAST_SECS + 1)).is_err());
+}

@@ -64,6 +64,8 @@ pub mod qobject {
         /// Names of in-network vouchers, comma separated (first few).
         #[qproperty(QString, attest_names, cxx_name = "attestNames", READ, NOTIFY = changed)]
         #[qproperty(QString, attest_since, cxx_name = "attestSince", READ, NOTIFY = changed)]
+        /// The migration claim note (hex id), when this computer has it.
+        #[qproperty(QString, attest_claim, cxx_name = "attestClaim", READ, NOTIFY = changed)]
         /// My own attestation on this migration: "", "valid", "revoked",
         /// "invalid", or "self" (it's my own key change).
         #[qproperty(QString, my_vouch, cxx_name = "myVouch", READ, NOTIFY = changed)]
@@ -104,6 +106,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "toggleFollow"]
         fn toggle_follow(self: Pin<&mut Profile>);
+        /// For a key vouched as moved: follow the new key and unfollow this
+        /// one, in one change to your follow list.
+        #[qinvokable]
+        #[cxx_name = "switchFollow"]
+        fn switch_follow(self: Pin<&mut Profile>);
 
         /// Attest to this migration: "valid" (vouch), "revoked", or "invalid"
         /// (the claim is false). `note` says how you checked.
@@ -196,6 +203,7 @@ pub struct ProfileRust {
     attest_other_name: QString,
     attest_names: QString,
     attest_since: QString,
+    attest_claim: QString,
     my_vouch: QString,
     tabs_json: QString,
     people_json: QString,
@@ -324,6 +332,7 @@ impl qobject::Profile {
             r.attest_other_name = QString::from(a.other_name.as_str());
             r.attest_names = QString::from(a.names.as_str());
             r.attest_since = QString::from(a.since.as_str());
+            r.attest_claim = QString::from(a.claim.as_str());
             r.my_vouch = QString::from(a.mine);
         }
         self.changed();
@@ -501,6 +510,35 @@ impl qobject::Profile {
         });
     }
 
+    pub fn switch_follow(mut self: Pin<&mut Self>) {
+        if self.busy || self.attest.to_string() != "migrated" {
+            return;
+        }
+        let Ok(old) = PublicKey::from_hex(&self.pubkey.to_string()) else { return };
+        let Ok(new) = PublicKey::from_hex(&self.attest_other.to_string()) else { return };
+        let Some(core) = app::core() else { return };
+        self.as_mut().rust_mut().busy = true;
+        self.as_mut().changed();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.switch_follow(&old, &new).await;
+            if let Err(e) = &result {
+                tracing::warn!("switching follows failed: {e}");
+            }
+            let ok = result.is_ok();
+            let _ = qt.queue(move |mut this| {
+                {
+                    let mut r = this.as_mut().rust_mut();
+                    r.busy = false;
+                    if ok {
+                        r.followed = false;
+                    }
+                }
+                this.as_mut().changed();
+            });
+        });
+    }
+
     pub fn toggle_follow(mut self: Pin<&mut Self>) {
         if self.busy {
             return;
@@ -540,6 +578,7 @@ struct AttestView {
     other_name: String,
     names: String,
     since: String,
+    claim: String,
     /// My own attestation on it.
     mine: &'static str,
 }
@@ -633,6 +672,7 @@ async fn attest_view(core: &std::sync::Arc<nm_core::Core>, pk: &PublicKey) -> At
         _ => (None, None),
     };
     if let (Some(old), Some(new)) = (old, new) {
+        view.claim = core.migration_claim(&old, &new).await.map(|id| id.to_hex()).unwrap_or_default();
         let me = core.account().await;
         // You can't vouch for your own key change.
         view.mine =

@@ -168,6 +168,7 @@ impl RemoteSigner {
         if unsigned.pubkey != self.account {
             return Err(SignerError::Tampered("event is for a different account"));
         }
+        check_time(&unsigned, Timestamp::now())?;
         let signed = self.connect.sign_event_async(unsigned.clone()).await.map_err(from_connect)?;
         check_signed(&unsigned, &signed)?;
         Ok(signed)
@@ -185,6 +186,25 @@ impl RemoteSigner {
     pub async fn nip44_decrypt(&self, from: &PublicKey, payload: &str) -> Result<String, SignerError> {
         self.connect.nip44_decrypt_async(from, payload).await.map_err(from_connect)
     }
+}
+
+/// How far ahead of this computer's clock an event may be dated (a list
+/// edit is dated one second after the version it replaces).
+pub const MAX_FUTURE_SECS: u64 = 10 * 60;
+/// How far back: NIP-59 seals are dated up to two days back on purpose.
+pub const MAX_PAST_SECS: u64 = 3 * 24 * 60 * 60;
+
+/// Never sign something dated far from now: a backdated or future event
+/// could replace newer lists or pose as old writing.
+pub fn check_time(unsigned: &UnsignedEvent, now: Timestamp) -> Result<(), SignerError> {
+    let (at, now) = (unsigned.created_at.as_secs(), now.as_secs());
+    if at > now + MAX_FUTURE_SECS {
+        return Err(SignerError::Tampered("dated in the future"));
+    }
+    if at + MAX_PAST_SECS < now {
+        return Err(SignerError::Tampered("dated too far in the past"));
+    }
+    Ok(())
 }
 
 /// A signed event must be exactly the requested one, with a valid signature.

@@ -42,6 +42,8 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "emoji") { composer.compose(); emojiTimer.start() }
             if (Session.state === "signedIn" && root.arg("open") === "myprofile") detail.open("nostr:" + Session.npub)
             if (Session.state === "signedIn" && root.arg("open").startsWith("profile:")) detail.open(root.arg("open"))
+            if (Session.state === "signedIn" && root.arg("replyto").length > 0)
+                composer.replyToNote({ id: "", author: "Test", content: "A note to reply to.", pubkey: root.arg("replyto") })
             if (Session.state === "signedIn" && root.arg("open") === "quote") quoteTimer.start()
             if (Session.state === "signedIn" && root.arg("gallery").length > 0)
                 testGallery.showAll(root.arg("gallery").split(",").map(u => ({ url: u, video: /\.(mp4|webm|mov)$/i.test(u) })), 1, "Test")

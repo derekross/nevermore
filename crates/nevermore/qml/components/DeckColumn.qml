@@ -194,7 +194,7 @@ FocusScope {
                 images: model.images
                 autoload: model.autoload
                 onLinkActivated: (link) => column.linkActivated(link)
-                onReplyRequested: column.replyRequested({ id: eventId, author: author, content: content })
+                onReplyRequested: column.replyRequested({ id: eventId, author: author, content: content, pubkey: pubkey })
                 width: ListView.view.width
                 current: column.active && ListView.isCurrentItem
             }

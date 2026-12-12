@@ -338,6 +338,15 @@ impl Core {
 
     /// Attestation status of an account: compromised, migrated, the new key
     /// of someone, disputed, or nothing. Fetches claims and vouches about it.
+    /// The newest migration claim (kind 1 from `new`, naming `old` as its
+    /// previous key), if this computer has it.
+    pub async fn migration_claim(&self, old: &PublicKey, new: &PublicKey) -> Option<EventId> {
+        let f = Filter::new().author(*new).kind(Kind::TextNote).hashtag("key-migration").pubkey(*old);
+        let mut found: Vec<Event> = self.store.query(f).await.ok()?.into_iter().collect();
+        found.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+        found.first().map(|e| e.id)
+    }
+
     pub async fn attestation_status(self: &Arc<Self>, subject: &PublicKey) -> Status {
         let about_them = Filter::new()
             .pubkey(*subject)

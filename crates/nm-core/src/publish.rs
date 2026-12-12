@@ -67,7 +67,11 @@ impl Core {
             if unsigned.kind.is_addressable() {
                 head = head.identifier(unsigned.tags.identifier().unwrap_or_default());
             }
-            if let Some(current) = self.store.query(head).await.ok().and_then(|s| s.into_iter().next())
+            let current = self.store.query(head).await.ok().and_then(|s| s.into_iter().next());
+            if let Some(current) = &current {
+                guard_list_shrink(current, &unsigned)?;
+            }
+            if let Some(current) = current
                 && current.created_at >= unsigned.created_at
             {
                 unsigned.created_at = current.created_at + 1u64;
@@ -343,6 +347,52 @@ impl Core {
         let builder = EventBuilder::new(Kind::ContactList, current.content.clone()).tags(tags);
         self.publish(builder, PowChoice::Off, MiningJob::new()).await
     }
+
+    /// Follow someone's new key and unfollow their old one, in one change
+    /// (one approval). Everything else in the list is kept.
+    pub async fn switch_follow(self: &Arc<Self>, old: &PublicKey, new: &PublicKey) -> Result<Published, CoreError> {
+        use nm_store::nostr_database::NostrDatabase;
+        let account = self.account().await.ok_or(CoreError::SignedOut)?;
+        if !self.lists_ready().await {
+            return Err(CoreError::Publish(
+                "your lists haven't loaded from your relays yet, so changing follows now could erase them. Try again in a moment.".into(),
+            ));
+        }
+        let filter = Filter::new().author(account).kind(Kind::ContactList).limit(1);
+        let current = self.store.query(filter).await.ok().and_then(|s| s.into_iter().next()).ok_or_else(|| {
+            CoreError::Publish(
+                "your follow list hasn't loaded yet, so changing it now could erase it. Try again in a moment.".into(),
+            )
+        })?;
+        let tags = switch_contact_tags(&current, old, new);
+        let builder = EventBuilder::new(Kind::ContactList, current.content.clone()).tags(tags);
+        self.publish(builder, PowChoice::Off, MiningJob::new()).await
+    }
+}
+
+/// The contact list's tags with `old` swapped for `new` (kept in old's
+/// place, with its relay hint and petname dropped since they were for the
+/// old key). Nothing else changes.
+pub(crate) fn switch_contact_tags(list: &Event, old: &PublicKey, new: &PublicKey) -> Vec<Tag> {
+    let (old_hex, new_hex) = (old.to_hex(), new.to_hex());
+    let is = |t: &Tag, hex: &str| t.kind() == "p" && t.content() == Some(hex);
+    let had_new = list.tags.iter().any(|t| is(t, &new_hex));
+    let mut tags = Vec::new();
+    let mut placed = had_new;
+    for t in list.tags.iter() {
+        if is(t, &old_hex) {
+            if !placed {
+                tags.push(Tag::public_key(*new));
+                placed = true;
+            }
+        } else {
+            tags.push(t.clone());
+        }
+    }
+    if !placed {
+        tags.push(Tag::public_key(*new));
+    }
+    tags
 }
 
 /// The contact list's tags with exactly one follow added or removed.
@@ -356,9 +406,52 @@ pub(crate) fn edit_contact_tags(list: &Event, who: &PublicKey, follow: bool) -> 
     tags
 }
 
+/// Follow and mute lists only ever change a little at a time (one follow,
+/// one mute, or a batch added). A new version that drops much of the
+/// current one is refused: a bug or a half-loaded list must never wipe
+/// someone's contacts or mutes.
+pub(crate) fn guard_list_shrink(current: &Event, next: &UnsignedEvent) -> Result<(), CoreError> {
+    if !matches!(next.kind, Kind::ContactList | Kind::MuteList) {
+        return Ok(());
+    }
+    let (before, after) = (current.tags.len(), next.tags.len());
+    // (The private part of a mute list is guarded where it's edited: the
+    // edit is refused if that part can't be read.)
+    let dropped = before.saturating_sub(after);
+    if dropped > 5 && dropped * 5 > before {
+        let what = if next.kind == Kind::ContactList { "follow" } else { "mute" };
+        return Err(CoreError::Publish(format!(
+            "not publishing: this would shrink your {what} list from {before} to {after} entries"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod follow_tests {
     use super::*;
+
+    #[test]
+    fn switching_keys_swaps_one_follow_and_keeps_the_rest() {
+        let me = Keys::generate();
+        let (old, new, other) =
+            (Keys::generate().public_key(), Keys::generate().public_key(), Keys::generate().public_key());
+        let list = EventBuilder::new(Kind::ContactList, "{}")
+            .tags([Tag::public_key(other), Tag::public_key(old), Tag::hashtag("keep")])
+            .finalize(&me)
+            .unwrap();
+        let tags = switch_contact_tags(&list, &old, &new);
+        let ps: Vec<PublicKey> = Tags::from_list(tags.clone()).public_keys().collect();
+        assert_eq!(ps, vec![other, new]);
+        assert_eq!(tags.len(), 3, "other tags kept");
+        // Already following the new key: just drop the old one.
+        let both = EventBuilder::new(Kind::ContactList, "")
+            .tags([Tag::public_key(old), Tag::public_key(new)])
+            .finalize(&me)
+            .unwrap();
+        let ps: Vec<PublicKey> = Tags::from_list(switch_contact_tags(&both, &old, &new)).public_keys().collect();
+        assert_eq!(ps, vec![new]);
+    }
 
     #[test]
     fn editing_follows_keeps_everything_else() {
@@ -446,5 +539,39 @@ mod profile_tests {
         assert_eq!(merged["name"], "derek");
         assert!(merged.get("lud16").is_none(), "emptied field removed");
         assert!(merged.get("evil").is_none(), "only known fields are edited");
+    }
+}
+
+#[cfg(test)]
+mod shrink_tests {
+    use super::*;
+
+    fn list(keys: &Keys, kind: Kind, n: usize, content: &str) -> Event {
+        let tags = (0..n).map(|_| Tag::public_key(Keys::generate().public_key()));
+        EventBuilder::new(kind, content).tags(tags).finalize(keys).unwrap()
+    }
+
+    #[test]
+    fn small_edits_pass_and_big_drops_are_refused() {
+        let me = Keys::generate();
+        let current = list(&me, Kind::ContactList, 100, "");
+        let next = |n| list(&me, Kind::ContactList, n, "").unsigned_for_test();
+        assert!(guard_list_shrink(&current, &next(99)).is_ok(), "unfollow one");
+        assert!(guard_list_shrink(&current, &next(150)).is_ok(), "follow many");
+        assert!(guard_list_shrink(&current, &next(85)).is_ok(), "drop 15 of 100");
+        assert!(guard_list_shrink(&current, &next(0)).is_err(), "wipe");
+        assert!(guard_list_shrink(&current, &next(70)).is_err(), "drop 30 of 100");
+        // A small list can lose a few.
+        let small = list(&me, Kind::ContactList, 4, "");
+        assert!(guard_list_shrink(&small, &next(0)).is_ok());
+    }
+
+    trait ForTest {
+        fn unsigned_for_test(self) -> UnsignedEvent;
+    }
+    impl ForTest for Event {
+        fn unsigned_for_test(self) -> UnsignedEvent {
+            EventBuilder::new(self.kind, self.content.clone()).tags(self.tags.clone()).finalize_unsigned(self.pubkey)
+        }
     }
 }

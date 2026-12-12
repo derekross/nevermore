@@ -141,6 +141,12 @@ needs polish as you go; one combined list afterwards is all that's needed.
   after a restart; shows the size and has Clear.
 - [ ] Profiles of people you don't follow: tap their picture's initial to load it (hover says which
   server it contacts). Only that picture loads; the setting stays off.
+- [ ] Signing safeguards: nothing dated more than 10 minutes ahead or 3 days back is sent to your
+  signer; a follow or mute list that would drop more than a fifth of its entries (and more than 5)
+  is refused instead of published.
+- [ ] Compromised keys: the banner adds "View claim" and, if you follow the old key, "Follow new,
+  unfollow old" (one change to your follow list). Replying to or messaging a key people you trust
+  say is compromised shows a warning above the text box.
 - [ ] Rows reused while scrolling no longer keep an empty avatar or a "Show preview" link
   for people you follow.
 

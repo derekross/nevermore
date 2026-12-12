@@ -201,6 +201,29 @@ impl Core {
 
     /// Why this zap needs an explicit "yes" first, if it does: a large
     /// amount, or an account your network says was compromised.
+    /// A warning to show when writing to someone (a reply or a message):
+    /// people you trust say their key was compromised, so whoever reads it
+    /// may not be them. Fetches the claims and vouches about them first.
+    pub async fn key_warning(self: &Arc<Self>, who: &PublicKey) -> Option<String> {
+        use nm_trust::attest::Status;
+        let status = self.attestation_status(who).await;
+        if !status.is_confident() {
+            return None;
+        }
+        match status {
+            Status::Migrated { .. } => Some(
+                "People you trust say this key was compromised and its owner moved to a new account. \
+                 Whoever reads this may not be them."
+                    .into(),
+            ),
+            Status::Compromised { .. } => {
+                Some("People you trust say this key was compromised. Whoever reads this may not be them.".into())
+            }
+            Status::Disputed { .. } => Some("People you trust disagree about whether this key was compromised.".into()),
+            _ => None,
+        }
+    }
+
     pub async fn zap_warning(self: &Arc<Self>, target: &ZapTarget) -> Option<String> {
         use nm_trust::attest::Status;
         match self.attestation_status(&target.recipient).await {

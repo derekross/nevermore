@@ -263,7 +263,8 @@ Item {
                     font.family: header.bodyFont
                     font.pixelSize: 12
                 }
-                RowLayout {
+                Flow {
+                Layout.fillWidth: true
                 spacing: 8
                 Button {
                     id: gotoNew
@@ -291,6 +292,31 @@ Item {
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { implicitWidth: 130; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
                         border.width: vouchToggle.visualFocus ? 2 : 1; border.color: vouchToggle.visualFocus ? Skin.link : Skin.line }
+                }
+                // One change to your follow list: the new key in, this one out.
+                Button {
+                    id: switchFollow
+                    visible: profile.attest === "migrated" && profile.followed && profile.myVouch !== "self"
+                    enabled: !profile.busy
+                    text: "Follow new, unfollow old"
+                    onClicked: profile.switchFollow()
+                    Accessible.description: "Follows " + profile.attestOtherName + " and unfollows this key in one change"
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: switchFollow.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 170; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
+                        border.width: switchFollow.visualFocus ? 2 : 1; border.color: switchFollow.visualFocus ? Skin.link : Skin.line }
+                }
+                Button {
+                    id: viewClaim
+                    visible: profile.attestClaim.length > 0 && profile.attest !== "disputed"
+                    text: "View claim"
+                    onClicked: header.openLink("thread:" + profile.attestClaim)
+                    contentItem: Text {
+                        textFormat: Text.PlainText; text: viewClaim.text; color: header.fg; font.family: header.bodyFont; font.pixelSize: 13
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 110; implicitHeight: 34; radius: Skin.pill > 0 ? 17 : 0; color: "transparent"
+                        border.width: viewClaim.visualFocus ? 2 : 1; border.color: viewClaim.visualFocus ? Skin.link : Skin.line }
                 }
                 }
             }

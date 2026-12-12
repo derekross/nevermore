@@ -14,6 +14,13 @@ Popup {
     /// The note being quoted ({id, pubkey, author, text, link}), or null.
     /// Its link is added below the text when posting.
     property var quoting: null
+    // People you trust say the person you're replying to has a compromised key.
+    property string keyWarning: ""
+    onReplyToChanged: { keyWarning = ""; if (replyTo && replyTo.pubkey) Actions.checkKeyWarning(replyTo.pubkey) }
+    Connections {
+        target: Actions
+        function onKeyWarning(keys, warning) { if (composer.replyTo && keys === composer.replyTo.pubkey) composer.keyWarning = warning }
+    }
     // -1 = my default, 0 = off, n = custom bits.
     property int pow: -1
     // "note", "poll" or "event" (replies are always notes).
@@ -179,6 +186,18 @@ Popup {
             color: Skin.textMuted
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 1
+        }
+        Text {
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            visible: composer.replyTo !== null && composer.keyWarning.length > 0
+            text: "⚠ " + composer.keyWarning
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Skin.dangerText
+            font.family: Skin.bodyFont
+            font.pixelSize: Skin.bodySize - 2
         }
 
         TextField {

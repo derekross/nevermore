@@ -9,6 +9,14 @@ import app.nevermore
 Item {
     id: view
     property string conversation: ""
+    // People you trust say someone here has a compromised key.
+    property string keyWarning: ""
+    onConversationChanged: { keyWarning = ""; if (conversation.length > 0) Actions.checkKeyWarning(conversation) }
+    Component.onCompleted: if (conversation.length > 0) Actions.checkKeyWarning(conversation)
+    Connections {
+        target: Actions
+        function onKeyWarning(keys, warning) { if (keys === conversation) keyWarning = warning }
+    }
     signal linkActivated(string link)
     readonly property alias title: messages.title
 
@@ -214,6 +222,18 @@ Item {
             visible: recorder.active
             Layout.leftMargin: 14
             text: "● Recording… " + (recorder.item ? Math.round(recorder.item.duration / 1000) : 0) + " s (press ■ to send)"
+            color: Skin.dangerText
+            font.family: Skin.bodyFont
+            font.pixelSize: 12
+        }
+        Text {
+            textFormat: Text.PlainText
+            visible: keyWarning.length > 0
+            Layout.fillWidth: true
+            Layout.leftMargin: 14
+            Layout.rightMargin: 14
+            wrapMode: Text.Wrap
+            text: "⚠ " + keyWarning
             color: Skin.dangerText
             font.family: Skin.bodyFont
             font.pixelSize: 12

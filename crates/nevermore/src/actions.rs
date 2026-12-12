@@ -216,6 +216,15 @@ pub mod qobject {
             message: QString,
             reason: QString,
         );
+        /// Look up whether people you trust say these keys (hex, comma
+        /// separated) were compromised; answers with keyWarning.
+        #[qinvokable]
+        #[cxx_name = "checkKeyWarning"]
+        fn check_key_warning(self: Pin<&mut Actions>, pubkeys: &QString);
+        /// The warning for `pubkeys` (empty if none).
+        #[qsignal]
+        #[cxx_name = "keyWarning"]
+        fn key_warning(self: Pin<&mut Actions>, pubkeys: QString, warning: QString);
         #[qinvokable]
         #[cxx_name = "searchPeople"]
         fn search_people(self: Pin<&mut Actions>, text: &QString);
@@ -326,7 +335,7 @@ use std::sync::Arc;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use nm_core::nostr_sdk::prelude::EventId;
+use nm_core::nostr_sdk::prelude::{EventId, PublicKey};
 use nm_core::pow::{self, MiningJob};
 use nm_core::{Core, CoreError, PowChoice, Published};
 
@@ -416,6 +425,24 @@ static VOICE_LEVEL: std::sync::Mutex<Option<(nm_nests::device::Microphone, tokio
     std::sync::Mutex::new(None);
 
 impl qobject::Actions {
+    pub fn check_key_warning(self: Pin<&mut Self>, pubkeys: &QString) {
+        let asked = pubkeys.clone();
+        let keys: Vec<PublicKey> =
+            pubkeys.to_string().split(',').filter_map(|h| PublicKey::from_hex(h.trim()).ok()).collect();
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut warning = String::new();
+            for k in &keys {
+                if let Some(w) = core.key_warning(k).await {
+                    warning = w;
+                    break;
+                }
+            }
+            let _ = qt.queue(move |this| this.key_warning(asked, QString::from(warning.as_str())));
+        });
+    }
+
     fn apply_prefs(mut self: Pin<&mut Self>, prefs: &nm_core::Prefs) {
         {
             let mut r = self.as_mut().rust_mut();
