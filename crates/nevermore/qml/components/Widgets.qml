@@ -9,6 +9,7 @@ QtObject {
         { key: "live", title: "Live now", subtitle: "Streams and rooms in your network" },
         { key: "trending", title: "Trending", subtitle: "In your network, last 24 hours" },
         { key: "stats", title: "Your week", subtitle: "What you posted and what came back" },
-        { key: "readlater", title: "Read later", subtitle: "Articles you bookmarked" }
+        { key: "readlater", title: "Read later", subtitle: "Articles you bookmarked" },
+        { key: "searches", title: "Saved searches", subtitle: "New matches today" }
     ]
 }

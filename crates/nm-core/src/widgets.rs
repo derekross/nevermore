@@ -293,4 +293,51 @@ impl Core {
         out.sort_by_key(|e| std::cmp::Reverse(e.created_at));
         out
     }
+
+    /// Searches you kept as columns (any deck), with how many matches
+    /// arrived in the last day and the newest one.
+    pub async fn saved_searches(&self) -> Vec<SavedSearch> {
+        let decks = self.decks().await;
+        let mutes = self.mutes().await;
+        let mut out: Vec<SavedSearch> = Vec::new();
+        for deck in &decks.decks {
+            for column in &deck.columns {
+                let Some(spec) = column.as_spec() else { continue };
+                for q in &spec.sources {
+                    let Some(query) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+                    if out.iter().any(|s| s.query.eq_ignore_ascii_case(query)) {
+                        continue;
+                    }
+                    let kinds: Vec<Kind> = if q.kinds.is_empty() {
+                        vec![Kind::TextNote, Kind::LongFormTextNote]
+                    } else {
+                        q.kinds.iter().map(|k| Kind::from(*k)).collect()
+                    };
+                    let day = Timestamp::from_secs(Timestamp::now().as_secs().saturating_sub(86_400));
+                    let f = Filter::new().search(query).kinds(kinds).since(day).limit(200);
+                    let mut found: Vec<Event> =
+                        self.store.query(f).await.map(|e| e.into_iter().collect()).unwrap_or_default();
+                    found.retain(|e| !mutes.hides(e));
+                    found.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+                    out.push(SavedSearch {
+                        query: query.to_string(),
+                        column: column.title.clone(),
+                        today: found.len(),
+                        newest: found.into_iter().next(),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SavedSearch {
+    pub query: String,
+    /// The column it's in.
+    pub column: String,
+    /// Matches stored in the last 24 hours.
+    pub today: usize,
+    pub newest: Option<Event>,
 }

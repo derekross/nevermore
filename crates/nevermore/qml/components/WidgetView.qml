@@ -174,6 +174,29 @@ ScrollView {
         }
         Muted { visible: wv.kind === "readlater" && !widget.busy && wv.d.length === 0; text: "Bookmark an article and it shows up here." }
 
+        // Saved searches.
+        Repeater {
+            model: wv.kind === "searches" ? wv.d : []
+            Row2 {
+                required property var modelData
+                onTapped: wv.linkActivated("search:" + modelData.query)
+                content: [
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text { Layout.fillWidth: true; text: "“" + modelData.query + "”"; textFormat: Text.PlainText; elide: Text.ElideRight
+                            color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; font.weight: Font.DemiBold }
+                        Muted { Layout.fillWidth: true
+                            text: (modelData.today === 0 ? "Nothing new today" : modelData.today + " new today") + ", in “" + modelData.column + "”" }
+                        Muted { Layout.fillWidth: true; visible: !!modelData.newest; maximumLineCount: 2; elide: Text.ElideRight; opacity: 0.85
+                            text: modelData.newest ? modelData.newest.by.name + ": " + modelData.newest.text : "" }
+                    }
+                ]
+            }
+        }
+        Muted { visible: wv.kind === "searches" && !widget.busy && wv.d.length === 0
+            text: "Search for something and keep the results as a column: it shows up here with what's new." }
+
         // Summary.
         Text {
             visible: wv.kind === "summary" && (wv.d.html || "").length > 0

@@ -58,6 +58,8 @@ Window {
             if (Session.state === "signedIn" && root.arg("focus") === "1") root.focusMode = true
             if (Session.state === "signedIn" && root.arg("open") === "zap") zapHookTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "refine") refineHookTimer.start()
+            // Test hook: a dashboard deck from a request ("--dashboard=searches trending").
+            if (Session.state === "signedIn" && root.arg("dashboard").length > 0) dashboardHookTimer.start()
             // Test hook: open a custom column spec (JSON) in the detail column.
             if (Session.state === "signedIn" && root.arg("spec").length > 0) detail.stack = ["spec:" + root.arg("spec")]
             if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
@@ -467,7 +469,8 @@ Window {
         const want = {
             summary: /summar|happened|digest|overnight|catch/i, people: /people|follow|who/i,
             live: /live|stream|room|nests/i, trending: /trend|popular|hot/i,
-            stats: /stat|week|zap|engagement|numbers/i, readlater: /read|bookmark|article/i
+            stats: /stat|week|zap|engagement|numbers/i, readlater: /read|bookmark|article/i,
+            searches: /search|keyword|watch/i
         }
         let picked = Widgets.kinds.filter(k => want[k.key].test(q || ""))
         if (picked.length === 0) picked = Widgets.kinds
@@ -636,6 +639,14 @@ Window {
     readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     // Test hook (--open=zap): the zap dialog for the selected note.
+    Timer { id: dashboardHookTimer; interval: 2500; onTriggered: {
+        if (root.arg("savedsearch").length > 0) {
+            const f = JSON.parse(Decks.presetForm("search")); f.title = "Search: " + root.arg("savedsearch")
+            f.sources[0].search = root.arg("savedsearch"); Decks.saveForm("", JSON.stringify(f))
+        }
+        dashboardSecondTimer.start()
+    } }
+    Timer { id: dashboardSecondTimer; interval: 1500; onTriggered: root.addDashboard(root.arg("dashboard")) }
     // Test hook: ✦ Refine on the first column with a sample answer.
     Timer { id: refineHookTimer; interval: 3000; onTriggered: {
         if (deckModel.count === 0) return

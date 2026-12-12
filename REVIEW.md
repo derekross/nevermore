@@ -34,6 +34,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Saved searches widget (Add column › widgets, or "dashboard with my searches"): each search you
+  kept as a column, with how many matches arrived today and the newest; click to open the search.
 - [ ] ✦ Refine (column ⋯ menu): say a change in plain words ("less memes"); the assistant rewrites
   the column and you see each change (Order: recent → top, + new source, − removed source) before
   Apply. "Undo refine" in the same menu puts the previous version back (this session).

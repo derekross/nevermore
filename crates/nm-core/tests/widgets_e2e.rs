@@ -78,6 +78,24 @@ async fn widgets_from_the_network() {
     assert_eq!((w.notes, w.reactions), (1, 1));
     assert_eq!(w.best.as_deref(), Some(mine.id.to_hex().as_str()));
 
+    // A search kept as a column: the "borrowing" notes are stored (trending
+    // read them), so it has two today; a search nothing matches has none.
+    let mut decks = core.decks().await;
+    for q in ["borrowing", "zeppelin"] {
+        let spec: nm_core::feedspec::FeedSpec = serde_json::from_value(serde_json::json!({
+            "title": format!("Search {q}"),
+            "sources": [{ "kinds": [1], "search": q }],
+        }))
+        .unwrap();
+        decks.decks[0].columns.push(nm_core::decks::Column::custom(spec));
+    }
+    core.save_decks(decks).await.unwrap();
+    let searches = core.saved_searches().await;
+    let find = |q: &str| searches.iter().find(|s| s.query == q).unwrap_or_else(|| panic!("{q}: {searches:?}"));
+    assert_eq!(find("borrowing").today, 2);
+    assert!(find("borrowing").newest.as_ref().unwrap().content.contains("borrowing"));
+    assert_eq!((find("zeppelin").today, find("zeppelin").column.as_str()), (0, "Search zeppelin"));
+
     let live = core.live_now().await;
     assert!(live.iter().any(|l| l.title == "On air"), "{live:?}");
     tokio::time::sleep(Duration::from_millis(10)).await;

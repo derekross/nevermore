@@ -166,6 +166,18 @@ async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, Str
                 })
                 .collect::<Vec<_>>()))
         }
+        "searches" => {
+            let list = core.saved_searches().await;
+            let pks: Vec<PublicKey> = list.iter().filter_map(|s| s.newest.as_ref().map(|e| e.pubkey)).collect();
+            let who = people(core, &pks).await;
+            Ok(json!(list
+                .iter()
+                .map(|s| json!({
+                    "query": s.query, "column": s.column, "today": s.today,
+                    "newest": s.newest.as_ref().map(|e| json!({ "id": e.id.to_hex(), "text": snippet(e), "by": person(&who, &e.pubkey) })),
+                }))
+                .collect::<Vec<_>>()))
+        }
         "summary" => {
             // Kept until you ask for a new one (asking uses your assistant).
             let me = core.account().await.map(|m| m.to_hex()).unwrap_or_default();
