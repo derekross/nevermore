@@ -13,7 +13,8 @@ pub const CLIENT_NAME: &str = "Nevermore";
 /// Nevermore's NIP-89 handler event (kind 31990), once it's published:
 /// (author pubkey hex, `d`, relay hint). The client tag then points at it.
 /// Set this after signing and publishing `nevermore --handler-event`.
-pub const HANDLER: Option<(&str, &str, &str)> = None;
+pub const HANDLER: Option<(&str, &str, &str)> =
+    Some(("6e479b7a5671f58a7a5d04ecedb00c1345b8918a8f8e270dc807ddb2818dba28", HANDLER_D, ""));
 /// The handler's `d`.
 pub const HANDLER_D: &str = "nevermore";
 
@@ -27,6 +28,11 @@ pub const HANDLED_KINDS: [u16; 22] = [
 /// which kinds it shows, and how to open them. Signed by whoever
 /// publishes Nevermore.
 pub fn handler_event(author: PublicKey) -> UnsignedEvent {
+    handler_builder().finalize_unsigned(author)
+}
+
+/// The handler event's builder (see [`handler_event`]).
+pub fn handler_builder() -> EventBuilder {
     let meta = serde_json::json!({
         "name": CLIENT_NAME,
         "display_name": CLIENT_NAME,
@@ -46,11 +52,12 @@ pub fn handler_event(author: PublicKey) -> UnsignedEvent {
     ] {
         tags.push(Tag::parse(["desktop", path, kind]).expect("tag"));
     }
-    EventBuilder::new(Kind::from(31990), meta.to_string()).tags(tags).finalize_unsigned(author)
+    EventBuilder::new(Kind::from(31990), meta.to_string()).tags(tags)
 }
 
 fn client_tag() -> Tag {
     match HANDLER {
+        Some((pk, d, "")) => Tag::parse(["client", CLIENT_NAME, &format!("31990:{pk}:{d}")]).expect("valid tag"),
         Some((pk, d, relay)) => {
             Tag::parse(["client", CLIENT_NAME, &format!("31990:{pk}:{d}"), relay]).expect("valid tag")
         }
@@ -73,7 +80,12 @@ fn private_kind(kind: Kind) -> bool {
 /// Add `["client", "Nevermore"]` to an outgoing event if appropriate and not
 /// already present. Call before signing.
 pub fn add_client_tag(mut unsigned: UnsignedEvent, enabled: bool) -> UnsignedEvent {
-    if !enabled || private_kind(unsigned.kind) || unsigned.tags.iter().any(|t| t.kind() == "client") {
+    // The handler event itself doesn't name a client.
+    if !enabled
+        || private_kind(unsigned.kind)
+        || unsigned.kind.as_u16() == 31990
+        || unsigned.tags.iter().any(|t| t.kind() == "client")
+    {
         return unsigned;
     }
     let tag = client_tag();
@@ -121,6 +133,16 @@ mod tests {
         assert!(e.tags.iter().any(|t| t.as_slice() == ["k", "1"]));
         assert!(!has_client(&add_client_tag(e.clone(), false)));
         assert!(serde_json::from_str::<serde_json::Value>(&e.content).is_ok());
+    }
+
+    #[test]
+    fn client_tags_point_at_the_handler() {
+        let e = add_client_tag(unsigned(1), true);
+        let tag = e.tags.iter().find(|t| t.kind() == "client").unwrap();
+        if let Some((pk, d, _)) = HANDLER {
+            assert_eq!(tag.as_slice().get(2).map(String::as_str), Some(format!("31990:{pk}:{d}").as_str()));
+            assert!(PublicKey::from_hex(pk).is_ok());
+        }
     }
 
     #[test]

@@ -34,6 +34,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] NIP-89 handler: client tags on public posts now read `["client","Nevermore","31990:<your hex>:nevermore"]`.
+  Publish the handler event itself with `~/Projects/nak-scripts/publish-nevermore-handler.sh <relays>` (asks for your
+  bunker URL, signs, refuses unless it's your key, then publishes). Check it on a relay with `nak req -k 31990 -a <you>`.
 - [ ] mpv for live streams: Settings › Media › "Play live streams with mpv" (shown when this build
   has libmpv and no proxy is set; mpv can't use a SOCKS proxy, so it stays off then). Live view then
   plays through libmpv (hardware decoding, reconnects, 64 MiB cache) with the same Pause/Unmute
