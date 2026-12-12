@@ -556,6 +556,12 @@ Window {
         if (root.arg("pow").length > 0) composer.testSend("test reply with proof of work", parseInt(root.arg("pow")))
         if (root.arg("cancel-after").length > 0) { cancelTimer.interval = parseInt(root.arg("cancel-after")); cancelTimer.start() }
     } }
+    // Test hook (--attach=<path>, throwaway runs only): open the composer and
+    // upload a file, logging its progress.
+    Timer { id: attachTimer; interval: 5000; running: root.arg("attach").length > 0 && Qt.application.arguments.indexOf("--ephemeral") >= 0
+        onTriggered: { composer.compose(); Actions.attach(JSON.stringify(["file://" + root.arg("attach")])) } }
+    Connections { target: Actions; enabled: root.arg("attach").length > 0
+        function onChanged() { if (Actions.uploading) console.info("upload", Actions.uploadName, Actions.uploadStatus, Actions.uploadFraction.toFixed(2)) } }
     // Test hook: stop the background send (it then shows as failed on the rail).
     Timer { id: cancelTimer; onTriggered: if (Qt.application.arguments.indexOf("--ephemeral") >= 0) Actions.cancel() }
     Connections { target: Actions; enabled: root.arg("pow").length > 0

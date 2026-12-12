@@ -784,6 +784,7 @@ Popup {
                 Layout.fillWidth: true
                 text: composer.failure.length > 0 ? composer.failure
                     : composer.sending ? Actions.progress + "  Esc keeps it going in the background."
+                    : Actions.uploading ? Actions.uploadStatus + (Actions.uploadName.length > 0 ? ": " + Actions.uploadName : "")
                     : Actions.busy ? "Post waits for your last action: " + Actions.progress : "Your signer will ask you to approve.  Ctrl+Enter to post."
                 color: composer.failure.length > 0 ? Skin.dangerText : Skin.textMuted
                 font.family: Skin.bodyFont
