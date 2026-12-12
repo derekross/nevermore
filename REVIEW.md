@@ -34,6 +34,11 @@ needs polish as you go; one combined list afterwards is all that's needed.
 
 ## M1 Foundation
 
+- [ ] Audio rooms you start use the first server in your kind 10112 list (Nests' audio-server list;
+  auth must be on the same site), else Nests' own.
+- [ ] Attestor proficiency (kind 11871): profiles' About tab shows what someone says they can verify;
+  Settings › Compromised key › "I check key migrations for people I know" publishes yours; the
+  compromised-key wizard marks friends who verify key moves.
 - [ ] Live streams: a zap goal (NIP-75) shows as a bar under the title (raised of target, genuine
   receipts only); raids (1312) and clips (1313) appear in the chat as links.
 - [ ] Flooding relays: a relay (not one of yours) whose notes are mostly duplicate floods (20+, a

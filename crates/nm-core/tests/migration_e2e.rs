@@ -39,6 +39,15 @@ async fn compromised_wizard() {
     send(EventBuilder::new(Kind::ContactList, "").tags(follows).finalize(&old).unwrap()).await;
     send(EventBuilder::new(Kind::ContactList, "").tag(Tag::public_key(old.public_key())).finalize(&friend).unwrap())
         .await;
+    // The friend says they verify key migrations (kind 11871, with the
+    // stray comma some clients write).
+    send(
+        EventBuilder::new(Kind::from(11871), "ask me")
+            .tags([Tag::parse(["k", "1,"]).unwrap(), Tag::parse(["k", "30402"]).unwrap()])
+            .finalize(&friend)
+            .unwrap(),
+    )
+    .await;
     // The new key already has a name and one follow, with a relay map in content.
     send(EventBuilder::new(Kind::Metadata, r#"{"name":"raven (new)"}"#).finalize(&new).unwrap()).await;
     send(
@@ -62,7 +71,18 @@ async fn compromised_wizard() {
     assert_eq!(acct.to_follow, 172);
     assert_eq!(acct.friends.len(), 1, "only the mutual: {:?}", acct.friends);
     assert_eq!(acct.friends[0].pubkey, friend.public_key().to_hex());
+    assert!(acct.friends[0].verifies, "their 11871 says so");
     assert!(acct.claim.is_none());
+    let about = core.profile_about(&friend.public_key(), false).await;
+    assert_eq!(about.verifies, vec!["key migrations".to_string(), "listings".to_string()]);
+    assert_eq!(about.verifies_note, "ask me");
+
+    // Declaring your own: on, then off; other kinds would be kept.
+    assert!(!core.verifies_migrations().await);
+    core.set_verifies_migrations(true).await.unwrap();
+    assert!(core.verifies_migrations().await);
+    core.set_verifies_migrations(false).await.unwrap();
+    assert!(!core.verifies_migrations().await);
 
     // Asking before there's a claim is refused.
     assert!(core.request_vouches(&old.public_key(), &[friend.public_key()]).await.is_err());

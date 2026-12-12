@@ -18,6 +18,50 @@ pub const KIND_PRESENCE: u16 = 10312;
 /// Nests' own servers, for rooms that don't say (and for new rooms).
 pub const DEFAULT_SERVER: &str = "https://moq.nostrnests.com:4443";
 pub const DEFAULT_AUTH: &str = "https://moq-auth.nostrnests.com";
+/// Your audio servers (NIP-51 style list): `["server", <moq url>, <auth url>]`.
+pub const KIND_SERVER_LIST: u16 = 10112;
+
+/// Same site (last two host labels), so a token from `auth` only goes to
+/// `server`'s operator.
+fn same_site(a: &str, b: &str) -> bool {
+    fn site(u: &str) -> Option<String> {
+        let host = Url::parse(u).ok()?.host_str()?.to_lowercase();
+        let labels: Vec<&str> = host.split('.').collect();
+        Some(labels[labels.len().saturating_sub(2)..].join("."))
+    }
+    site(a).is_some() && site(a) == site(b)
+}
+
+/// The auth service for a MoQ server when the list doesn't say (Nests'
+/// convention: `moq.` → `moq-auth.`, no port).
+pub fn derive_auth(server: &str) -> Option<String> {
+    let url = Url::parse(server).ok()?;
+    let host = url.host_str()?;
+    let auth = match host.strip_prefix("moq.") {
+        Some(rest) => format!("moq-auth.{rest}"),
+        None => format!("moq-auth.{host}"),
+    };
+    Some(format!("{}://{auth}", url.scheme()))
+}
+
+/// Audio servers in a kind 10112 list, in order: (server, auth). Only https,
+/// and only pairs whose auth is on the server's own site.
+pub fn server_list(list: &Event) -> Vec<(String, String)> {
+    list.tags
+        .iter()
+        .filter(|t| matches!(t.kind().as_ref(), "server" | "relay"))
+        .filter_map(|t| {
+            let s = t.as_slice();
+            let server = s.get(1)?.trim().to_string();
+            if !server.starts_with("https://") {
+                return None;
+            }
+            let auth =
+                s.get(2).map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).or_else(|| derive_auth(&server))?;
+            (auth.starts_with("https://") && same_site(&auth, &server)).then_some((server, auth))
+        })
+        .collect()
+}
 /// Presence older than this doesn't count as "in the room".
 pub const PRESENCE_WINDOW: Duration = Duration::from_secs(5 * 60);
 
@@ -104,12 +148,7 @@ impl Room {
     /// room could point "auth" at another service's login and have the
     /// token (your session there) sent to a server it controls.
     pub fn auth_matches_server(&self) -> bool {
-        fn site(u: &str) -> Option<String> {
-            let host = Url::parse(u).ok()?.host_str()?.to_lowercase();
-            let labels: Vec<&str> = host.split('.').collect();
-            Some(labels[labels.len().saturating_sub(2)..].join("."))
-        }
-        site(&self.auth).is_some() && site(&self.auth) == site(&self.server)
+        same_site(&self.auth, &self.server)
     }
 
     /// The MoQ namespace for the room.
@@ -252,7 +291,26 @@ impl Core {
         self.sign_only(auth_event(&room.auth, me), &format!("Speak in an audio room (sign in to {host})")).await
     }
 
-    /// Start a room you host (live now), on Nests' servers.
+    /// The audio server to host rooms on: the first in your kind 10112
+    /// list, else Nests' own.
+    pub async fn my_audio_server(&self, me: &PublicKey) -> (String, String) {
+        use nm_store::nostr_database::NostrDatabase;
+        let f = Filter::new().author(*me).kind(Kind::from(KIND_SERVER_LIST)).limit(1);
+        let mut list = self.store.query(f.clone()).await.ok().and_then(|e| e.into_iter().next());
+        if list.is_none()
+            && let Ok(found) = self.client.fetch_events(f).timeout(Duration::from_secs(4)).await
+        {
+            list = found.into_iter().max_by_key(|e| e.created_at);
+            if let Some(l) = &list {
+                let _ = self.store.save_event(l).await;
+            }
+        }
+        list.as_ref()
+            .and_then(|l| server_list(l).into_iter().next())
+            .unwrap_or_else(|| (DEFAULT_SERVER.into(), DEFAULT_AUTH.into()))
+    }
+
+    /// Start a room you host (live now), on your audio server (10112) or Nests'.
     pub async fn create_room(self: &Arc<Self>, title: &str, summary: &str) -> Result<(Room, Published), CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
         let title = title.trim();
@@ -264,6 +322,7 @@ impl Core {
             let mut r = rand::rng();
             (0..12).map(|_| char::from(b"abcdefghijklmnopqrstuvwxyz0123456789"[r.random_range(0..36)])).collect()
         };
+        let (server, auth) = self.my_audio_server(&me).await;
         let mut relays: Vec<String> = self.own_relays(&me).await.into_iter().map(|r| r.to_string()).collect();
         relays.extend(self.bootstrap_relays.iter().map(|r| r.to_string()));
         relays.sort();
@@ -274,8 +333,8 @@ impl Core {
             Tag::parse(["title", title]).expect("tag"),
             Tag::parse(["status", "live"]).expect("tag"),
             Tag::parse(["starts", &Timestamp::now().as_secs().to_string()]).expect("tag"),
-            Tag::parse(["streaming", DEFAULT_SERVER]).expect("tag"),
-            Tag::parse(["auth", DEFAULT_AUTH]).expect("tag"),
+            Tag::parse(["streaming", &server]).expect("tag"),
+            Tag::parse(["auth", &auth]).expect("tag"),
             Tag::parse(["p", &me.to_hex(), "", "host"]).expect("tag"),
             Tag::parse(["alt", "Audio room"]).expect("tag"),
         ];
@@ -380,5 +439,27 @@ mod tests {
         assert!(!evil.auth_matches_server());
         let a = auth_event("https://auth.example/", host.public_key());
         assert!(a.tags.iter().any(|t| t.content() == Some("https://auth.example/auth")));
+    }
+
+    #[test]
+    fn audio_server_lists_keep_safe_pairs_in_order() {
+        let k = Keys::generate();
+        let list = EventBuilder::new(Kind::from(KIND_SERVER_LIST), "")
+            .tags([
+                Tag::parse(["server", "https://moq.example.org:4443"]).unwrap(),
+                Tag::parse(["server", "https://moq.other.net", "https://login.bank.com"]).unwrap(),
+                Tag::parse(["relay", "http://moq.plain.net"]).unwrap(),
+                Tag::parse(["server", "https://audio.mine.io", "https://auth.mine.io"]).unwrap(),
+            ])
+            .finalize(&k)
+            .unwrap();
+        assert_eq!(
+            server_list(&list),
+            vec![
+                ("https://moq.example.org:4443".to_string(), "https://moq-auth.example.org".to_string()),
+                ("https://audio.mine.io".to_string(), "https://auth.mine.io".to_string()),
+            ]
+        );
+        assert_eq!(derive_auth("https://moq.nostrnests.com:4443").as_deref(), Some(DEFAULT_AUTH));
     }
 }

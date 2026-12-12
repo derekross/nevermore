@@ -18,6 +18,34 @@ use crate::publish::{PowChoice, Published};
 use crate::{Core, CoreError};
 
 pub const KIND_ATTESTATION_REQUEST: u16 = 31872;
+/// Attestor proficiency declaration: "I can verify kinds X, Y" (`k` tags).
+pub const KIND_PROFICIENCY: u16 = 11871;
+
+/// The kinds a proficiency declaration says its author can verify.
+pub fn proficiency_kinds(e: &Event) -> Vec<u16> {
+    let mut out: Vec<u16> = e
+        .tags
+        .iter()
+        .filter(|t| t.kind() == "k")
+        .filter_map(|t| t.content())
+        .filter_map(|k| k.trim().trim_end_matches(',').parse().ok())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A kind, as a person would say what they verify.
+pub fn verify_label(kind: u16) -> String {
+    match kind {
+        1 => "key migrations".into(),
+        0 => "profiles".into(),
+        30402 => "listings".into(),
+        30023 => "articles".into(),
+        30078 => "app claims".into(),
+        k => format!("kind {k}"),
+    }
+}
 /// Follows added per published contact list.
 pub const FOLLOW_BATCH: usize = 150;
 
@@ -42,6 +70,8 @@ pub struct OldAccount {
 pub struct Friend {
     pub pubkey: String,
     pub name: String,
+    /// They declared they verify key migrations (kind 11871, `k` 1).
+    pub verifies: bool,
 }
 
 /// Tags for a request asking `friends` to vouch for a claim.
@@ -65,6 +95,60 @@ pub fn follows_to_add(current: &[PublicKey], wanted: &[PublicKey], me: &PublicKe
 }
 
 impl Core {
+    /// Proficiency declarations (11871) of these people: kinds and note.
+    pub async fn proficiencies(&self, who: &[PublicKey], fetch: bool) -> HashMap<PublicKey, (Vec<u16>, String)> {
+        use nm_store::nostr_database::NostrDatabase;
+        if who.is_empty() {
+            return HashMap::new();
+        }
+        let f = Filter::new().kind(Kind::from(KIND_PROFICIENCY)).authors(who.to_vec());
+        if fetch && let Ok(found) = self.client.fetch_events(f.clone()).timeout(Duration::from_secs(4)).await {
+            for e in found {
+                let _ = self.store.save_event(&e).await;
+            }
+        }
+        let mut out: HashMap<PublicKey, (Event, Vec<u16>)> = HashMap::new();
+        for e in self.store.query(f).await.map(|e| e.into_iter().collect::<Vec<_>>()).unwrap_or_default() {
+            if out.get(&e.pubkey).is_none_or(|(old, _)| e.created_at > old.created_at) {
+                let kinds = proficiency_kinds(&e);
+                out.insert(e.pubkey, (e, kinds));
+            }
+        }
+        out.into_iter().map(|(pk, (e, k))| (pk, (k, e.content.chars().take(280).collect()))).collect()
+    }
+
+    /// Say (or stop saying) that you verify key migrations for people you
+    /// know: your 11871 gains or loses `k` 1; its other kinds and note stay.
+    pub async fn set_verifies_migrations(self: &Arc<Self>, on: bool) -> Result<(), CoreError> {
+        let me = self.account().await.ok_or(CoreError::SignedOut)?;
+        let current = self.proficiencies(&[me], true).await.remove(&me);
+        let (mut kinds, note) = current.unwrap_or_default();
+        kinds.retain(|k| *k != 1);
+        if on {
+            kinds.push(1);
+            kinds.sort_unstable();
+        }
+        let note = if note.trim().is_empty() && on {
+            "I can check key migrations for people I know: get in touch another way before I vouch.".to_string()
+        } else {
+            note
+        };
+        let tags: Vec<Tag> = kinds.iter().map(|k| Tag::parse(["k", &k.to_string()]).expect("tag")).collect();
+        self.publish(
+            EventBuilder::new(Kind::from(KIND_PROFICIENCY), note).tags(tags),
+            PowChoice::Off,
+            MiningJob::default(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Whether your own 11871 says you verify key migrations.
+    pub async fn verifies_migrations(&self) -> bool {
+        let Some(me) = self.account().await else { return false };
+        self.proficiencies(&[me], false).await.get(&me).is_some_and(|(k, _)| k.contains(&1))
+    }
+
     /// The old key's newest event of `kind` from your relays, discovery
     /// relays and its own outbox.
     async fn old_list(&self, old: &PublicKey, kind: Kind) -> Option<Event> {
@@ -140,9 +224,11 @@ impl Core {
             .iter()
             .filter_map(|p| crate::display_name(p).map(|n| (p.pubkey, n)))
             .collect();
+        let verifiers = self.proficiencies(&mutuals, true).await;
         out.friends = mutuals
             .iter()
             .map(|p| Friend {
+                verifies: verifiers.get(p).is_some_and(|(k, _)| k.contains(&1)),
                 pubkey: p.to_hex(),
                 name: names
                     .get(p)

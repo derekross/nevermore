@@ -69,6 +69,17 @@ ScrollView {
             text: aboutView.a && aboutView.a.first_seen ? "Oldest post seen: " + new Date(aboutView.a.first_seen * 1000).toLocaleDateString() : ""
         }
 
+        Heading { visible: !!aboutView.a && (aboutView.a.verifies || []).length > 0; text: "Verifies" }
+        Line {
+            visible: !!aboutView.a && (aboutView.a.verifies || []).length > 0
+            text: aboutView.a ? "Says they can check " + (aboutView.a.verifies || []).join(", ") + " for others." : ""
+            color: Skin.text
+        }
+        Line {
+            visible: !!aboutView.a && (aboutView.a.verifies_note || "").length > 0
+            text: aboutView.a ? "“" + (aboutView.a.verifies_note || "") + "”" : ""
+        }
+
         Heading { visible: !!aboutView.a && (aboutView.a.badges || []).length > 0; text: "Badges" }
         Repeater {
             model: aboutView.a ? (aboutView.a.badges || []) : []

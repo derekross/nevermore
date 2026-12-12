@@ -20,6 +20,8 @@ pub mod qobject {
         #[qproperty(QString, message, READ, NOTIFY = changed)]
         /// A claim the assistant drafted, for you to edit.
         #[qproperty(QString, draft, READ, NOTIFY = changed)]
+        /// Your 11871 says you verify key migrations for people you know.
+        #[qproperty(bool, verifies, READ, NOTIFY = changed)]
         type Migration = super::MigrationRust;
 
         #[qsignal]
@@ -45,6 +47,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "adoptFollows"]
         fn adopt_follows(self: Pin<&mut Migration>);
+        /// Read your proficiency declaration (sets `verifies`).
+        #[qinvokable]
+        #[cxx_name = "loadVerifies"]
+        fn load_verifies(self: Pin<&mut Migration>);
+        /// Declare (or stop declaring) that you verify key migrations.
+        #[qinvokable]
+        #[cxx_name = "setVerifies"]
+        fn set_verifies(self: Pin<&mut Migration>, on: bool);
     }
 
     impl cxx_qt::Threading for Migration {}
@@ -65,6 +75,7 @@ pub struct MigrationRust {
     busy: bool,
     message: QString,
     draft: QString,
+    verifies: bool,
     old: Option<PublicKey>,
 }
 
@@ -108,6 +119,41 @@ impl qobject::Migration {
                     Ok(m) => this.set(false, &m),
                     Err(e) => this.set(false, &e.to_string()),
                 }
+            });
+        });
+    }
+
+    pub fn load_verifies(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let on = core.verifies_migrations().await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().verifies = on;
+                this.changed();
+            });
+        });
+    }
+
+    pub fn set_verifies(mut self: Pin<&mut Self>, on: bool) {
+        let Some(core) = app::core() else { return };
+        self.as_mut().set(true, if on { "Publishing that you verify key migrations…" } else { "Taking that back…" });
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = core.set_verifies_migrations(on).await;
+            let _ = qt.queue(move |mut this| match result {
+                Ok(()) => {
+                    this.as_mut().rust_mut().verifies = on;
+                    this.set(
+                        false,
+                        if on {
+                            "Published: people can see you verify key migrations."
+                        } else {
+                            "Done: you no longer say you verify key migrations."
+                        },
+                    );
+                }
+                Err(e) => this.set(false, &e.to_string()),
             });
         });
     }

@@ -845,7 +845,7 @@ Popup {
                             spacing: 2
                             Text { textFormat: Text.PlainText; text: settings.about.name; color: Skin.text; font.family: Skin.displayFont
                                 font.pixelSize: Skin.bodySize + 10; font.weight: Skin.titleWeight }
-                            Quiet { text: "A Nostr client that never holds your key." }
+                            Quiet { text: "An assistant powered Nostr desktop client with columns and web of trust." }
                         }
                     }
                     GridLayout {
@@ -897,7 +897,7 @@ Popup {
                     // ---- Compromised key
                     SectionTitle { text: "My key was compromised" }
                     Quiet { text: "If your old key was compromised: sign in with your new key, then work through these steps. People who know you vouch for the new key, and their followers see a warning on your old profile pointing here." }
-                    Migration { id: migration }
+                    Migration { id: migration; Component.onCompleted: loadVerifies() }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -968,7 +968,7 @@ Popup {
                                     width: chipText.implicitWidth + 22
                                     color: on ? Skin.accent : Skin.inset
                                     border.width: 1; border.color: on ? Skin.accent : Skin.line
-                                    Text { id: chipText; anchors.centerIn: parent; text: (asked ? "✓ " : "") + modelData.name; textFormat: Text.PlainText
+                                    Text { id: chipText; anchors.centerIn: parent; text: (asked ? "✓ " : "") + modelData.name + (modelData.verifies ? "  · verifies key moves" : ""); textFormat: Text.PlainText
                                         color: parent.on ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12 }
                                     TapHandler { enabled: !parent.asked; onTapped: { const p = Object.assign({}, friendFlow.picked); p[modelData.pubkey] = !p[modelData.pubkey]; friendFlow.picked = p } }
                                     HoverHandler { cursorShape: parent.asked ? Qt.ArrowCursor : Qt.PointingHandCursor }
@@ -994,6 +994,16 @@ Popup {
                             SmallButton { text: wiz.acct && wiz.acct.to_follow > 0 ? "Follow " + wiz.acct.to_follow + " people" : "Follows up to date"
                                 enabled: !migration.busy && !!wiz.acct && wiz.acct.to_follow > 0; onClicked: migration.adoptFollows() }
                         }
+                    }
+
+                    // ---- Helping others (kind 11871)
+                    SectionTitle { text: "Helping friends who lost their key" }
+                    Quiet { text: "When someone you know moves to a new key, they ask people to vouch for it. Saying you check key migrations shows on your profile and marks you in their list of people to ask. Only vouch after checking with them another way: a call, in person, or something only they would know." }
+                    Toggle {
+                        text: "I check key migrations for people I know"
+                        checked: migration.verifies
+                        enabled: !migration.busy
+                        onToggled: migration.setVerifies(checked)
                     }
 
                 }

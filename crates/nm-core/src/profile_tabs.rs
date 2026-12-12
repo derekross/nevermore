@@ -129,6 +129,9 @@ pub struct About {
     pub vouches_received: Vec<Vouch>,
     pub vouches_given: Vec<Vouch>,
     pub first_seen: Option<u64>,
+    /// What they say they can verify (kind 11871), in words, and their note.
+    pub verifies: Vec<String>,
+    pub verifies_note: String,
 }
 
 impl Core {
@@ -141,6 +144,7 @@ impl Core {
             Kind::BlossomServerList,
             Kind::ContactList,
             Kind::Custom(crate::KIND_ACTIVE_THEME),
+            Kind::from(crate::migration::KIND_PROFICIENCY),
         ]);
         let core = self.clone();
         tokio::spawn(async move {
@@ -299,6 +303,10 @@ impl Core {
         }
         // Oldest of their recent-most 2000 stored events: loading everything
         // they ever posted just for this made the tab slow.
+        if let Some((kinds, note)) = self.proficiencies(&[*pk], false).await.remove(pk) {
+            about.verifies = kinds.into_iter().map(crate::migration::verify_label).collect();
+            about.verifies_note = note;
+        }
         if let Ok(oldest) = self.store.query(Filter::new().author(*pk).limit(2000)).await {
             about.first_seen = oldest.into_iter().map(|e| e.created_at.as_secs()).min();
         }
