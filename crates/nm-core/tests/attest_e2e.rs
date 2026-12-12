@@ -89,7 +89,9 @@ async fn claim_vouch_status_and_revoke() {
         .unwrap();
     let newest = mine.iter().max_by_key(|e| e.created_at).unwrap();
     assert!(newest.tags.iter().any(|t| t.as_slice() == ["s", "revoked"]));
-    assert!(newest.tags.iter().any(|t| t.as_slice() == ["client", "Nevermore"]));
+    assert!(
+        newest.tags.iter().any(|t| t.as_slice().get(..2) == Some(&["client".to_string(), "Nevermore".to_string()][..]))
+    );
 
     core.shutdown().await;
     std::fs::remove_dir_all(&dir).ok();

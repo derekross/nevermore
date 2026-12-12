@@ -28,7 +28,7 @@ pub fn proficiency_kinds(e: &Event) -> Vec<u16> {
         .iter()
         .filter(|t| t.kind() == "k")
         .filter_map(|t| t.content())
-        .filter_map(|k| k.trim().trim_end_matches(',').parse().ok())
+        .filter_map(|k| k.trim().trim_end_matches(',').parse::<u16>().ok())
         .collect();
     out.sort_unstable();
     out.dedup();

@@ -5,3 +5,9 @@ target/
 .env
 .qmlls.ini
 node_modules
+# makepkg output
+packaging/arch/nevermore/
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/*.pkg.tar.*
+packaging/arch/*.log

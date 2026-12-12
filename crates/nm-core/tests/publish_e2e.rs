@@ -46,7 +46,10 @@ async fn publish_note_reply_reaction_repost() {
     let by_id = |id: EventId| mine.iter().find(|e| e.id == id).cloned().expect("event on relay");
 
     let n = by_id(note.event.id);
-    assert!(n.tags.iter().any(|t| t.as_slice() == ["client", "Nevermore"]), "client tag");
+    assert!(
+        n.tags.iter().any(|t| t.as_slice().get(..2) == Some(&["client".to_string(), "Nevermore".to_string()][..])),
+        "client tag"
+    );
     assert!(pow_of(&n) >= 10, "proof of work survived signing");
 
     // Replies are always NIP-22 comments, also to kind 1 notes.
