@@ -1,13 +1,11 @@
 name: ci
 
-# The repo is private, so runner minutes are billed: macOS counts 10x and
-# Windows 2x. Linux checks run on every push to main and on pull requests
-# (not for docs-only changes); the macOS and Windows builds run weekly, on
-# version tags, or by hand (Actions › ci › Run workflow).
+# Linux checks run on every push to main and on pull requests (not for
+# docs-only changes); the macOS and Windows builds run weekly or by hand
+# (Actions › ci › Run workflow). Version tags are built by release.yml.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
     paths-ignore: ["**.md", "docs/**", "dist/*.svg"]
   pull_request:
     paths-ignore: ["**.md", "docs/**"]
@@ -71,7 +69,7 @@ jobs:
         run: cargo install cargo-audit --locked && cargo audit
 
   macos:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -88,7 +86,7 @@ jobs:
         run: cargo test --locked --workspace --exclude nevermore
 
   windows:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:

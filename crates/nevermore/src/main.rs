@@ -1,5 +1,9 @@
 //! Nevermore desktop entry point.
 
+// Release builds on Windows open no console window (a parent that pipes
+// stdio, like an assistant using --mcp-bridge, still gets it).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod actions;
 mod app;
 mod article;
