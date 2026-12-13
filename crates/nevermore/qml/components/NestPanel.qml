@@ -179,6 +179,17 @@ ColumnLayout {
             PillButton { visible: !nest.canSpeak; text: nest.hand ? "Lower hand" : "✋ Raise hand"; onClicked: nest.setHand(!nest.hand) }
             PillButton { visible: nest.canSpeak && nest.state !== "speaking"; primary: true; text: "🎙 Speak"; onClicked: nest.setSpeaking(true) }
             PillButton { visible: nest.state === "speaking"; text: nest.muted ? "Unmute" : "Mute"; primary: nest.muted; onClicked: nest.setMuted(!nest.muted) }
+            // Talking into a muted microphone.
+            Text {
+                textFormat: Text.PlainText
+                visible: nest.state === "speaking" && nest.muted && nest.micActive
+                text: "You're muted"
+                color: Skin.dangerText
+                font.family: Skin.bodyFont
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.AlertMessage
+            }
             PillButton { visible: nest.state === "speaking" && !nest.isHost; text: "Back to the audience"; onClicked: nest.setSpeaking(false) }
             Item { Layout.fillWidth: true }
             PillButton { visible: nest.isHost; danger: true; text: "End room"; onClicked: endConfirm.open() }

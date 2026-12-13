@@ -4,8 +4,15 @@ import QtQuick.Layouts
 import app.nevermore
 
 // One widget column's body.
-ScrollView {
+Flickable {
     id: wv
+    // A plain Flickable, not a ScrollView: a ScrollView keeps sideways
+    // wheel and touchpad scrolling, so the deck couldn't scroll over it.
+    flickableDirection: Flickable.VerticalFlick
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar {}
+    readonly property real availableWidth: width
+    contentHeight: pageBody.y + pageBody.implicitHeight + 10
     property string kind: ""
     signal linkActivated(string link)
     clip: true
@@ -40,7 +47,47 @@ ScrollView {
         RowLayout { id: inner; x: 8; y: 8; width: parent.width - 16; spacing: 10 }
     }
 
+    // A note: author, text, link preview and media; click for its thread.
+    // Media and previews load by themselves only for people you follow.
+    component NoteRow: Row2 {
+        id: tn
+        property var note: ({})
+        property string byline: tn.note.by ? tn.note.by.name : ""
+        onTapped: wv.linkActivated("thread:" + tn.note.id)
+        content: [
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Avatar { size: 24; url: tn.note.by ? tn.note.by.picture : ""; shape: tn.note.by ? tn.note.by.shape : ""; name: tn.note.by ? tn.note.by.name : ""
+                        allowed: !!tn.note.trusted || MediaPrefs.strangerMedia }
+                    Muted { Layout.fillWidth: true; text: tn.byline; elide: Text.ElideRight; maximumLineCount: 1 }
+                }
+                Text { Layout.fillWidth: true; visible: text.length > 0; text: tn.note.text || ""; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 4; elide: Text.ElideRight
+                    color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 }
+                LinkCard {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    visible: (tn.note.link || "").length > 0 && available
+                    url: tn.note.link || ""
+                    trusted: !!tn.note.trusted
+                }
+                MediaStrip {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    images: tn.note.images || []
+                    videos: tn.note.videos || []
+                    autoload: !!tn.note.trusted
+                    author: tn.note.by ? tn.note.by.pubkey : ""
+                }
+            }
+        ]
+    }
+
     ColumnLayout {
+        id: pageBody
         width: wv.availableWidth - 24
         x: 12
         y: 10
@@ -137,18 +184,10 @@ ScrollView {
         }
         Repeater {
             model: wv.kind === "trending" ? (wv.d.notes || []) : []
-            Row2 {
+            NoteRow {
                 required property var modelData
-                onTapped: wv.linkActivated("thread:" + modelData.id)
-                content: [
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        Muted { Layout.fillWidth: true; text: modelData.by.name + " · passed around by " + modelData.count + " you follow" }
-                        Text { Layout.fillWidth: true; text: modelData.text; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 4; elide: Text.ElideRight
-                            color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1 }
-                    }
-                ]
+                note: modelData
+                byline: modelData.by.name + " · passed around by " + modelData.count + " you follow"
             }
         }
         Muted { visible: wv.kind === "trending" && !widget.busy && (wv.d.hashtags || []).length === 0 && (wv.d.notes || []).length === 0
@@ -208,6 +247,14 @@ ScrollView {
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 1
             onLinkActivated: (link) => wv.linkActivated(link)
+        }
+        Muted { visible: wv.kind === "summary" && (wv.d.notes || []).length > 0; Layout.topMargin: 6; text: "Notes mentioned" }
+        Repeater {
+            model: wv.kind === "summary" ? (wv.d.notes || []) : []
+            NoteRow {
+                required property var modelData
+                note: modelData
+            }
         }
         Muted { visible: wv.kind === "summary" && (wv.d.at || 0) > 0; text: "Summarized " + wv.ago(wv.d.at) + " by your assistant." }
         Muted { visible: wv.kind === "summary" && !widget.busy && !(wv.d.at > 0)

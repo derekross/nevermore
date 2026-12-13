@@ -39,7 +39,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("voice").length > 0) { composer.compose(); composer.testVoice(parseInt(root.arg("voice"))) }
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") { columnBuilder.create(); if (root.arg("who").length > 0) columnBuilder.update(f => f.sources[0].who = root.arg("who")); if (root.arg("rule").length > 0) columnBuilder.update(f => f.rule = root.arg("rule")) }
-            if (Session.state === "signedIn" && root.arg("open") === "palette") palette.open()
+            if (Session.state === "signedIn" && root.arg("open") === "palette") commandPalette.open()
             if (root.arg("mpv").length > 0 && Qt.application.arguments.indexOf("--ephemeral") >= 0) MediaPrefs.mpvLive = root.arg("mpv") === "1"
             if (Session.state === "signedIn" && root.arg("open") === "dashboard") dashTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "deckmenu") deckMenu.popup(90, 200)
@@ -238,7 +238,7 @@ Window {
             currentDeck: Decks.active
             onDeckSelected: (i) => Decks.setActive(i)
             status: OmarchyTheme.themeName.length > 0 ? "theme: " + OmarchyTheme.themeName : ""
-            onPaletteRequested: palette.open()
+            onPaletteRequested: commandPalette.open()
             // Sending, or uploading with the composer closed.
             readonly property bool uploadingAway: Actions.uploading && !composer.visible
             sending: composer.sending || uploadingAway
@@ -455,7 +455,7 @@ Window {
     }
 
     CommandPalette {
-        id: palette
+        id: commandPalette
         openLinkWith: (link) => root.openLink(link.startsWith("nostr:") ? link : "nostr:" + link)
         searchWith: (q) => detail.open("search:" + q)
         // The assistant arrives with the feed compiler; until then, search.
@@ -539,7 +539,11 @@ Window {
     function importColumn(link) { columnBuilder.startImport(link) }
     function copyText(text) { clip.text = text; clip.selectAll(); clip.copy(); Actions.notify("Copied") }
     TextEdit { id: clip; visible: false }
-    Composer { id: composer }
+    Composer {
+        id: composer
+        onArticleRequested: (text) => articleEditor.startWith(text)
+        onRoomRequested: (text) => startRoom.openWith(text)
+    }
     ColumnBuilder { id: columnBuilder }
     PromptDialog { id: prompt }
     // Test hook (--gallery=url,url…): the large viewer with several items.
@@ -683,7 +687,7 @@ Window {
     Shortcut { sequence: "k"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
     Shortcut { sequences: ["g", "Home"]; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c && c.scrollToTop) c.scrollToTop() } }
     // Note actions on the selected note.
-    readonly property bool keysLive: Session.state === "signedIn" && !palette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
+    readonly property bool keysLive: Session.state === "signedIn" && !commandPalette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     // Test hook (--open=zap): the zap dialog for the selected note.
     Timer { id: dashboardHookTimer; interval: 2500; onTriggered: {
@@ -721,6 +725,6 @@ Window {
     Shortcut { sequence: "b"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) Actions.repost(n.id) } }
     Shortcut { sequence: "q"; enabled: root.keysLive; onActivated: { const n = root.selectedNote(); if (n) composer.quoteNote(n.id, n.pubkey || "", n.author, n.content) } }
     Shortcut { sequence: "Ctrl+,"; enabled: Session.state === "signedIn"; onActivated: settingsPanel.open() }
-    Shortcut { sequence: "Ctrl+K"; onActivated: palette.visible ? palette.close() : palette.open() }
+    Shortcut { sequence: "Ctrl+K"; onActivated: commandPalette.visible ? commandPalette.close() : commandPalette.open() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: Skin.cycle() }
 }

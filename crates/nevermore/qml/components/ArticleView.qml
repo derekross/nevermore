@@ -6,8 +6,15 @@ import app.nevermore
 // Reading a long-form article (NIP-23). Text is rendered in Rust from the
 // markdown (no HTML from the article); images load lazily, and only for you
 // and people you follow unless "load media from everyone" is on.
-ScrollView {
+Flickable {
     id: reader
+    // A plain Flickable, not a ScrollView: a ScrollView keeps sideways
+    // wheel and touchpad scrolling, so the deck couldn't scroll over it.
+    flickableDirection: Flickable.VerticalFlick
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar {}
+    readonly property real availableWidth: width
+    contentHeight: pageBody.y + pageBody.implicitHeight + 16
     property string spec: ""
     signal linkActivated(string link)
     signal replyRequested(var note)
@@ -28,6 +35,7 @@ ScrollView {
     readonly property int measure: Math.min(availableWidth - 40, 680)
 
     ColumnLayout {
+        id: pageBody
         width: reader.measure
         x: Math.round((reader.availableWidth - width) / 2)
         y: 16

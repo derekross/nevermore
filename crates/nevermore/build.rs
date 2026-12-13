@@ -139,6 +139,7 @@ fn main() {
         .qt_module("Multimedia")
         .qt_module("Network")
         .cpp_file("cpp/media_cache.cpp")
+        .cpp_file("cpp/clipboard.cpp")
         .cpp_file("cpp/mpv_video.cpp");
     if mpv {
         let flags = std::process::Command::new("pkg-config").args(["--cflags", "mpv"]).output().ok();
@@ -177,6 +178,7 @@ fn main() {
             "src/session.rs",
             "src/timeline.rs",
             "src/media_cache.rs",
+            "src/clipboard.rs",
             "src/vault.rs",
             "src/confirm.rs",
         ])

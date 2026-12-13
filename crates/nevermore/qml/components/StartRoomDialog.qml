@@ -14,7 +14,10 @@ Popup {
     modal: true
     focus: true
     padding: 20
-    onOpened: { title.text = ""; summary.text = ""; title.forceActiveFocus() }
+    property string presetTitle: ""
+    /// Open with a name already filled in (from the composer).
+    function openWith(name) { presetTitle = name; open() }
+    onOpened: { title.text = presetTitle; presetTitle = ""; summary.text = ""; title.forceActiveFocus() }
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
     background: Rectangle { color: Skin.surface; radius: Skin.radius; border.width: Skin.borderWidth; border.color: Skin.lineActive }
 

@@ -4,8 +4,15 @@ import QtQuick.Layouts
 import app.nevermore
 
 // A profile's About tab: trust, badges, key-migration vouches, zaps, relays.
-ScrollView {
+Flickable {
     id: aboutView
+    // A plain Flickable, not a ScrollView: a ScrollView keeps sideways
+    // wheel and touchpad scrolling, so the deck couldn't scroll over it.
+    flickableDirection: Flickable.VerticalFlick
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar {}
+    readonly property real availableWidth: width
+    contentHeight: pageBody.y + pageBody.implicitHeight + 12
     property var profile: null
     signal openProfile(string hex)
     readonly property var a: profile && profile.aboutJson.length > 0 ? JSON.parse(profile.aboutJson) : null
@@ -38,6 +45,7 @@ ScrollView {
     }
 
     ColumnLayout {
+        id: pageBody
         width: aboutView.availableWidth - 32
         x: 16
         y: 12

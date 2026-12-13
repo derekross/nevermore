@@ -6,9 +6,14 @@ import QtMultimedia
 import app.nevermore
 
 // Write a note, a poll or an event, or reply to a note. Proof of work is
-// optional per post.
+// optional per post. Articles and audio rooms have their own editors: their
+// tabs hand what's been typed over to them.
 Popup {
     id: composer
+    /// Write an article instead; `text` (what was typed) starts its body.
+    signal articleRequested(string text)
+    /// Start an audio room instead; `text` (what was typed) names it.
+    signal roomRequested(string text)
     // Set when replying: { id, author, content }.
     property var replyTo: null
     /// The note being quoted ({id, pubkey, author, text, link}), or null.
@@ -163,18 +168,34 @@ Popup {
             Repeater {
                 model: composer.replyTo
                     ? [{ key: "note", label: "Text" }, { key: "voice", label: "Voice" }]
-                    : [{ key: "note", label: "Note" }, { key: "poll", label: "Poll" }, { key: "event", label: "Event" }, { key: "voice", label: "Voice" }]
+                    : [{ key: "note", label: "Note" }, { key: "poll", label: "Poll" }, { key: "event", label: "Event" }, { key: "voice", label: "Voice" },
+                       { key: "article", label: "Article", tip: "Write a long-form article in the article editor" },
+                       { key: "room", label: "Room", tip: "Start a live audio room" }]
                 Chip {
                     required property var modelData
                     text: modelData.label
                     checked: composer.mode === modelData.key
                     enabled: !composer.sending && composer.voiceState !== "recording"
+                    ToolTip.visible: hovered && !!modelData.tip
+                    ToolTip.delay: 500
+                    ToolTip.text: modelData.tip || ""
                     onClicked: {
+                        if (modelData.key === "article" || modelData.key === "room") {
+                            // Hand over to its own editor, taking what was typed along.
+                            const text = mentions.expand(editor.text).trim()
+                            const article = modelData.key === "article"
+                            checked = false
+                            editor.text = ""; mentions.reset(); composer.close()
+                            if (article) composer.articleRequested(text)
+                            else composer.roomRequested(text.split("\n")[0].slice(0, 120))
+                            return
+                        }
                         composer.mode = modelData.key
                         if (modelData.key === "event") eventTitle.forceActiveFocus()
                         else if (modelData.key !== "voice") editor.forceActiveFocus()
                     }
-                    Accessible.name: composer.replyTo ? "Reply with " + modelData.label.toLowerCase() : "Write a " + modelData.label.toLowerCase()
+                    Accessible.name: composer.replyTo ? "Reply with " + modelData.label.toLowerCase()
+                        : modelData.key === "article" ? "Write an article" : modelData.key === "room" ? "Start an audio room" : "Write a " + modelData.label.toLowerCase()
                 }
             }
             Item { Layout.fillWidth: true }
@@ -260,6 +281,11 @@ Popup {
                 Keys.onShortcutOverride: (e) => mentions.override(e)
                 Keys.onPressed: (e) => {
                     if (mentions.key(e)) return
+                    // A copied picture (or picture files) attaches and starts
+                    // uploading; anything else pastes as text.
+                    if (e.matches(StandardKey.Paste) && composer.mode === "note" && !composer.sending && Actions.pasteMedia()) {
+                        e.accepted = true; return
+                    }
                     if ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) {
                         composer.send(); e.accepted = true
                     }

@@ -8,6 +8,7 @@ mod actions;
 mod app;
 mod article;
 mod assistant;
+mod clipboard;
 mod confirm;
 mod content;
 mod decks;

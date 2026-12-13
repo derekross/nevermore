@@ -360,19 +360,30 @@ fn event_id(s: &str) -> Result<EventId, CoreError> {
     }
 }
 
+/// How to link to a note, said once per result.
+const LINK_HINT: &str = "To link to a note, write its `link` exactly as given (nostr:nevent1…); never a bare hex id.";
+
 fn clip(s: &str, n: usize) -> String {
     crate::decks::clip(s, n)
 }
 
 impl Core {
     fn note_json(&self, e: &Event, names: &std::collections::HashMap<PublicKey, String>) -> Value {
+        Self::note_json_clipped(e, names, 1500)
+    }
+
+    /// A note for the model. `link` is what to write to link to it: the model
+    /// can't encode bech32 itself, so it gets the nevent ready-made.
+    fn note_json_clipped(e: &Event, names: &std::collections::HashMap<PublicKey, String>, max: usize) -> Value {
+        let nevent = Nip19Event::new(e.id).author(e.pubkey).kind(e.kind).to_bech32().unwrap_or_default();
         json!({
             "id": e.id.to_hex(),
+            "link": format!("nostr:{nevent}"),
             "author": names.get(&e.pubkey).cloned().unwrap_or_default(),
             "author_npub": e.pubkey.to_bech32().unwrap_or_default(),
             "kind": e.kind.as_u16(),
             "created_at": e.created_at.as_secs(),
-            "text": clip(&e.content, 1500),
+            "text": clip(&e.content, max),
         })
     }
 
@@ -398,7 +409,11 @@ impl Core {
             kept.push(e);
         }
         let names = self.names_for(&kept).await;
-        json!({ "note": UNTRUSTED, "notes": kept.iter().map(|e| self.note_json(e, &names)).collect::<Vec<_>>() })
+        // Many notes, shorter text: one result has to stay small enough for
+        // the assistant to read in one go (big ones get set aside unread).
+        let max = if kept.len() > 30 { 360 } else { 1500 };
+        let notes: Vec<Value> = kept.iter().map(|e| Self::note_json_clipped(e, &names, max)).collect();
+        json!({ "note": UNTRUSTED, "link_hint": LINK_HINT, "notes": notes })
     }
 
     async fn trust_json(&self, pk: &PublicKey) -> Value {

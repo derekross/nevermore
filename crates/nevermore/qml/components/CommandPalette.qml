@@ -6,7 +6,7 @@ import app.nevermore
 // Ctrl+K: every command by name. Pasted links open; anything else can be
 // searched for or handed to the assistant.
 Popup {
-    id: palette
+    id: cmd
     /// [{label, key, run}] from the window.
     property var commands: []
     /// Called with free text that isn't a command: (text) => ...
@@ -27,11 +27,11 @@ Popup {
             found.sort((a, b) => (b.label.toLowerCase().startsWith(q) ? 1 : 0) - (a.label.toLowerCase().startsWith(q) ? 1 : 0))
         }
         found = found.slice(0, 9)
-        if (isLink) found = [{ label: "Open " + query.slice(0, 24) + "…", key: "", run: () => palette.openLinkWith && palette.openLinkWith(query) }].concat(found)
+        if (isLink) found = [{ label: "Open " + query.slice(0, 24) + "…", key: "", run: () => cmd.openLinkWith && cmd.openLinkWith(query) }].concat(found)
         else if (q.length > 0) {
             found = found.concat([
-                { label: "Search for “" + query + "”", key: "/", run: () => palette.searchWith && palette.searchWith(query) },
-                { label: (Decks.assistant.length > 0 ? "✦ Build a column: “" : "Search for “") + query + "”", key: "", run: () => palette.askWith && palette.askWith(query) }
+                { label: "Search for “" + query + "”", key: "/", run: () => cmd.searchWith && cmd.searchWith(query) },
+                { label: (Decks.assistant.length > 0 ? "✦ Build a column: “" : "Search for “") + query + "”", key: "", run: () => cmd.askWith && cmd.askWith(query) }
             ])
         }
         return found
@@ -76,16 +76,16 @@ Popup {
             font.pixelSize: 16
             background: Item {}
             Accessible.name: "Command or request"
-            onTextChanged: palette.selected = 0
-            Keys.onEscapePressed: palette.close()
-            Keys.onDownPressed: palette.selected = Math.min(palette.selected + 1, palette.matches.length - 1)
-            Keys.onUpPressed: palette.selected = Math.max(palette.selected - 1, 0)
-            Keys.onReturnPressed: palette.runSelected()
-            Keys.onEnterPressed: palette.runSelected()
+            onTextChanged: cmd.selected = 0
+            Keys.onEscapePressed: cmd.close()
+            Keys.onDownPressed: cmd.selected = Math.min(cmd.selected + 1, cmd.matches.length - 1)
+            Keys.onUpPressed: cmd.selected = Math.max(cmd.selected - 1, 0)
+            Keys.onReturnPressed: cmd.runSelected()
+            Keys.onEnterPressed: cmd.runSelected()
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
         Repeater {
-            model: palette.matches
+            model: cmd.matches
             ItemDelegate {
                 required property var modelData
                 required property int index
@@ -93,8 +93,8 @@ Popup {
                 Layout.preferredHeight: 42
                 leftPadding: 20
                 rightPadding: 20
-                highlighted: index === palette.selected
-                onClicked: { palette.selected = index; palette.runSelected() }
+                highlighted: index === cmd.selected
+                onClicked: { cmd.selected = index; cmd.runSelected() }
                 Accessible.name: modelData.label
                 contentItem: RowLayout {
                     Text {
@@ -102,7 +102,7 @@ Popup {
                         text: modelData.label
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        color: index === palette.selected ? Skin.text : Skin.textMuted
+                        color: index === cmd.selected ? Skin.text : Skin.textMuted
                         font.family: Skin.bodyFont
                         font.pixelSize: 14
                     }
@@ -116,14 +116,14 @@ Popup {
                     }
                 }
                 background: Rectangle {
-                    color: index === palette.selected || parent.hovered ? Skin.surfaceRaised : "transparent"
-                    Rectangle { visible: index === palette.selected; width: 3; height: parent.height; color: Skin.accent }
+                    color: index === cmd.selected || parent.hovered ? Skin.surfaceRaised : "transparent"
+                    Rectangle { visible: index === cmd.selected; width: 3; height: parent.height; color: Skin.accent }
                 }
             }
         }
         Text {
             textFormat: Text.PlainText
-            visible: palette.matches.length === 0
+            visible: cmd.matches.length === 0
             Layout.fillWidth: true
             padding: 20
             text: "Nothing matches."

@@ -40,6 +40,8 @@ Popup {
         previewTimer.restart()
     }
     function startNew() { fill('{}'); writer.refresh() }
+    /// A new article starting from text written elsewhere (the composer).
+    function startWith(text) { startNew(); open(); if (text.length > 0) { bodyArea.text = text; editor.touched() } }
     function openDraft(d) { writer.open(d); open() }
     function editArticle(spec) { startNew(); writer.edit(spec); open() }
     onOpened: { writer.refresh(); titleField.forceActiveFocus() }

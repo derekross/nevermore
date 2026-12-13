@@ -52,9 +52,10 @@ pub struct WidgetRust {
 }
 
 const SUMMARY_QUESTION: &str = "Summarize what happened among the people I follow in the last 12 hours, for a \
-quick morning read: the main topics and conversations, anything notable or surprising, and links (nostr: \
-links) to the two or three notes most worth reading. Use recent_from_follows. Keep it under 200 words, as a \
-few short paragraphs or bullets. Don't propose any actions.";
+quick morning read: the main topics and conversations, anything notable or surprising, and the two or three \
+notes most worth reading. Use recent_from_follows. Link to a note by writing its `link` field exactly as given \
+(nostr:nevent1…), never a hex id. Keep it under 200 words, as a few short paragraphs or bullets. Don't \
+propose any actions.";
 
 /// Who people are: name, picture, shape.
 async fn people(core: &Arc<Core>, pks: &[PublicKey]) -> HashMap<PublicKey, (String, String, String)> {
@@ -85,6 +86,132 @@ fn person(who: &HashMap<PublicKey, (String, String, String)>, pk: &PublicKey) ->
 fn snippet(e: &Event) -> String {
     let t: String = e.content.split_whitespace().collect::<Vec<_>>().join(" ");
     nm_core::decks::clip(&t, 160)
+}
+
+/// You and the people you follow: their media and link previews load by
+/// themselves, as in the columns.
+async fn trusted_set(core: &Arc<Core>) -> std::collections::HashSet<PublicKey> {
+    let mut trusted = std::collections::HashSet::new();
+    if let Some(me) = core.account().await {
+        trusted.extend(core.follows(&me).await);
+        trusted.insert(me);
+    }
+    trusted
+}
+
+/// A note as the widgets draw it: author, plain text, first link, media.
+fn note_card(
+    e: &Event,
+    who: &HashMap<PublicKey, (String, String, String)>,
+    trusted: &std::collections::HashSet<PublicKey>,
+) -> Value {
+    let c = crate::content::parse_with_emoji(&e.content, &Default::default());
+    let name = |pk: &PublicKey| who.get(pk).map(|w| w.0.clone()).filter(|n| !n.is_empty());
+    json!({
+        "id": e.id.to_hex(),
+        "text": crate::content::to_plain(&e.content, name, 280),
+        "by": person(who, &e.pubkey),
+        "images": c.images,
+        "videos": c.videos,
+        "link": crate::content::links(&c).into_iter().next().unwrap_or_default(),
+        "trusted": trusted.contains(&e.pubkey),
+    })
+}
+
+/// The summary's `nostr:` note references: each becomes a link named for its
+/// author ("Mara's note"), and the notes come back to show as cards.
+async fn summary_notes(core: &Arc<Core>, answer: &str) -> (String, Vec<Value>) {
+    let answer = &hex_to_references(core, answer).await;
+    let refs = crate::content::parse_with_emoji(answer, &Default::default()).quotes;
+    if refs.is_empty() {
+        return (answer.to_string(), Vec::new());
+    }
+    let ids: Vec<EventId> = refs.iter().map(|(id, _)| *id).take(6).collect();
+    let hints: Vec<RelayUrl> = refs.iter().flat_map(|(_, h)| h.iter().cloned()).collect();
+    let mut events = core.fetch_by_ids(&ids, &hints).await;
+    // In the order the summary mentions them.
+    events.sort_by_key(|e| ids.iter().position(|id| *id == e.id));
+    let authors: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
+    let who = people(core, &authors).await;
+    let trusted = trusted_set(core).await;
+    let text = link_references(answer, |id| {
+        events
+            .iter()
+            .find(|e| e.id == *id)
+            .map(|e| format!("{}'s note", person(&who, &e.pubkey)["name"].as_str().unwrap_or("A")))
+    });
+    (text, events.iter().map(|e| note_card(e, &who, &trusted)).collect())
+}
+
+/// 64-character hex ids in the summary (an assistant that didn't link
+/// properly) that are notes we can find become `nostr:nevent1…`; a stray
+/// pubkey or anything unknown stays as written.
+async fn hex_to_references(core: &Arc<Core>, md: &str) -> String {
+    let tokens = hex_tokens(md);
+    if tokens.is_empty() {
+        return md.to_string();
+    }
+    let ids: Vec<EventId> = tokens.iter().filter_map(|t| EventId::from_hex(t).ok()).take(8).collect();
+    let found = core.fetch_by_ids(&ids, &[]).await;
+    let mut out = md.to_string();
+    for e in &found {
+        let hex = e.id.to_hex();
+        let nevent = Nip19Event::new(e.id).author(e.pubkey).kind(e.kind).to_bech32().unwrap_or_default();
+        if nevent.is_empty() {
+            continue;
+        }
+        let link = format!("nostr:{nevent}");
+        out = out.replace(&format!("`{hex}`"), &link).replace(&hex, &link);
+    }
+    out
+}
+
+/// Runs of exactly 64 hex digits, standing alone.
+fn hex_tokens(md: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let b = md.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_hexdigit() && (i == 0 || !b[i - 1].is_ascii_alphanumeric()) {
+            let start = i;
+            while i < b.len() && b[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            if i - start == 64 && (i == b.len() || !b[i].is_ascii_alphanumeric()) {
+                out.push(md[start..i].to_lowercase());
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out.dedup();
+    out
+}
+
+/// Bare `nostr:note1…`/`nostr:nevent1…` in markdown become `[label](nostr:…)`
+/// links (ones already inside a link are left alone).
+fn link_references(md: &str, label: impl Fn(&EventId) -> Option<String>) -> String {
+    let mut out = String::with_capacity(md.len());
+    let mut rest = md;
+    while let Some(i) = rest.find("nostr:") {
+        let (before, from) = rest.split_at(i);
+        out.push_str(before);
+        let end = from.find(|c: char| !c.is_ascii_alphanumeric() && c != ':').unwrap_or(from.len());
+        let token = &from[..end];
+        let in_link = out.ends_with("](") || out.ends_with('<');
+        let id = Nip21::parse(token).ok().and_then(|n| match n {
+            Nip21::EventId(id) => Some(id),
+            Nip21::Event(ev) => Some(ev.event_id),
+            _ => None,
+        });
+        match (in_link, id.and_then(|id| label(&id))) {
+            (false, Some(l)) => out.push_str(&format!("[{}]({token})", l.replace(['[', ']'], ""))),
+            _ => out.push_str(token),
+        }
+        rest = &from[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, String> {
@@ -143,10 +270,11 @@ async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, Str
                 }
             }
             let who = people(core, &authors).await;
+            let trusted = trusted_set(core).await;
             for (e, n) in events {
-                notes.push(
-                    json!({ "id": e.id.to_hex(), "text": snippet(&e), "by": person(&who, &e.pubkey), "count": n }),
-                );
+                let mut card = note_card(&e, &who, &trusted);
+                card["count"] = json!(n);
+                notes.push(card);
             }
             Ok(json!({ "hashtags": t.hashtags, "notes": notes }))
         }
@@ -192,6 +320,7 @@ async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, Str
                 return Ok(json!({ "html": "", "at": 0 }));
             }
             let answer = crate::assistant::ask(core, SUMMARY_QUESTION).await.map_err(|e| e.to_string())?;
+            let (answer, notes) = summary_notes(core, &answer).await;
             let html: String = crate::markdown::render(&answer, |_| None)
                 .into_iter()
                 .map(|b| match b {
@@ -199,7 +328,7 @@ async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, Str
                     crate::markdown::Block::Image { url, .. } => crate::content::escape(&url),
                 })
                 .collect();
-            let v = json!({ "html": html, "at": Timestamp::now().as_secs() });
+            let v = json!({ "html": html, "notes": notes, "at": Timestamp::now().as_secs() });
             let _ = core.store().set_value(&scope, "summary", &v.to_string()).await;
             Ok(v)
         }
@@ -277,5 +406,28 @@ impl qobject::Widget {
 
     pub fn refresh(self: Pin<&mut Self>) {
         self.run(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_note_references_become_named_links() {
+        let id = EventId::from_byte_array([7; 32]);
+        let nevent = Nip19Event::new(id).to_bech32().unwrap();
+        let md = format!("- worth it: nostr:{nevent}.\n- linked: [this](nostr:{nevent})\n- unknown: nostr:note1zzz");
+        let out = link_references(&md, |i| (*i == id).then(|| "Mara's note".to_string()));
+        assert!(out.contains(&format!("worth it: [Mara's note](nostr:{nevent}).")), "{out}");
+        assert!(out.contains(&format!("[this](nostr:{nevent})")), "a link stays as it was: {out}");
+        assert!(out.contains("unknown: nostr:note1zzz"), "{out}");
+    }
+
+    #[test]
+    fn finds_standalone_hex_ids() {
+        let id = "dd65987e2cacb55dba41d69edc7ab3f37455a6ed32bd158b693171b34ffa4db7";
+        let md = format!("1. Rusty: `{id}`\n2. longer: {id}ab\n3. in a word x{id}");
+        assert_eq!(hex_tokens(&md), vec![id.to_string()]);
     }
 }

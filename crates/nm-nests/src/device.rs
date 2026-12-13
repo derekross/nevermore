@@ -2,7 +2,7 @@
 //! streams can't move between threads); dropping the handle stops them.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -156,14 +156,18 @@ impl Drop for Speakers {
 pub struct Microphone {
     stop: Arc<AtomicBool>,
     pub muted: Arc<AtomicBool>,
+    /// The loudest the microphone heard since last read (RMS, f32 bits),
+    /// muted or not: read it with `take_level`.
+    level: Arc<AtomicU32>,
 }
 
 impl Microphone {
     pub fn open(out: mpsc::Sender<Vec<f32>>) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
+        let level = Arc::new(AtomicU32::new(0));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let (s, mu) = (stop.clone(), muted.clone());
+        let (s, mu, lv) = (stop.clone(), muted.clone(), level.clone());
         std::thread::Builder::new()
             .name("nests-in".into())
             .spawn(move || {
@@ -192,6 +196,8 @@ impl Microphone {
                         if let Some(l) = mono.last() {
                             last = *l;
                         }
+                        // Non-negative floats order like their bits.
+                        lv.fetch_max(crate::codec::level(&mono).to_bits(), Ordering::Relaxed);
                         if mu.load(Ordering::Relaxed) {
                             out.iter_mut().for_each(|s| *s = 0.0);
                         }
@@ -234,7 +240,12 @@ impl Microphone {
             })
             .map_err(|e| Error::Audio(e.to_string()))?;
         ready_rx.recv().map_err(|e| Error::Audio(e.to_string()))?.map_err(Error::Audio)?;
-        Ok(Self { stop, muted })
+        Ok(Self { stop, muted, level })
+    }
+
+    /// The loudest level heard since the last call (0 when silent).
+    pub fn take_level(&self) -> f32 {
+        f32::from_bits(self.level.swap(0, Ordering::Relaxed))
     }
 }
 

@@ -174,6 +174,12 @@ pub mod qobject {
         /// Attach a file, or several: a file URL or a JSON list of them.
         /// They upload one at a time (each upload asks your signer).
         fn attach(self: Pin<&mut Actions>, file_url: &QString);
+        /// Attach what's on the clipboard (copied pictures or files) and
+        /// start uploading it. False when there's nothing to attach, so the
+        /// paste goes in as text.
+        #[qinvokable]
+        #[cxx_name = "pasteMedia"]
+        fn paste_media(self: Pin<&mut Actions>) -> bool;
         /// Trending GIFs (empty query) or a search, into gifsJson.
         #[qinvokable]
         #[cxx_name = "searchGifs"]
@@ -987,6 +993,23 @@ impl qobject::Actions {
         self.as_mut().rust_mut().attachments_json =
             QString::from(serde_json::to_string(&list).unwrap_or_default().as_str());
         self.changed();
+    }
+
+    pub fn paste_media(self: Pin<&mut Self>) -> bool {
+        let Some(data) = app::get().data_dir.clone() else { return false };
+        let files = crate::clipboard::media(&data);
+        if files == "[]" || files.is_empty() {
+            return false;
+        }
+        if self.uploading {
+            // Still sending the last one: say so rather than pasting a path.
+            let mut this = self;
+            this.as_mut().rust_mut().notice = QString::from("Wait for the upload to finish, then paste again");
+            this.as_mut().changed();
+            return true;
+        }
+        self.attach(&QString::from(files.as_str()));
+        true
     }
 
     pub fn attach(mut self: Pin<&mut Self>, file_url: &QString) {

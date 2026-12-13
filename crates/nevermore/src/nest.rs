@@ -20,6 +20,8 @@ pub mod qobject {
         #[qproperty(bool, can_speak, cxx_name = "canSpeak", READ, NOTIFY = changed)]
         #[qproperty(bool, is_host, cxx_name = "isHost", READ, NOTIFY = changed)]
         #[qproperty(bool, muted, READ, NOTIFY = changed)]
+        /// Your microphone hears you right now (muted or not).
+        #[qproperty(bool, mic_active, cxx_name = "micActive", READ, NOTIFY = changed)]
         #[qproperty(bool, hand, READ, NOTIFY = changed)]
         /// Announce that you're here (kind 10312). On by default.
         #[qproperty(bool, present, READ, NOTIFY = changed)]
@@ -87,6 +89,7 @@ pub struct NestRust {
     can_speak: bool,
     is_host: bool,
     muted: bool,
+    mic_active: bool,
     hand: bool,
     present: bool,
     stage_json: QString,
@@ -107,6 +110,7 @@ impl Default for NestRust {
             can_speak: false,
             is_host: false,
             muted: false,
+            mic_active: false,
             hand: false,
             present: true,
             stage_json: QString::from("[]"),
@@ -265,6 +269,7 @@ impl qobject::Nest {
             }
         }));
         self.as_mut().rust_mut().speaking = speak;
+        self.as_mut().rust_mut().mic_active = false;
         self.as_mut().rust_mut().state = QString::from("joining");
         self.changed();
     }
@@ -369,6 +374,7 @@ impl qobject::Nest {
             h.abort();
         }
         r.speaking = false;
+        r.mic_active = false;
         r.state = QString::from("idle");
         self.changed();
     }
@@ -501,6 +507,7 @@ async fn run_session(
         this.changed();
     });
     let mut live = Live::default();
+    let mut mic_heard: Option<Instant> = None;
     let mut last_ui = Instant::now();
     let mut ticker = tokio::time::interval(Duration::from_millis(250));
     loop {
@@ -530,9 +537,18 @@ async fn run_session(
             _ = ticker.tick() => {
                 if let Some(m) = &mic {
                     m.muted.store(muted.load(Ordering::Relaxed), Ordering::Relaxed);
+                    if m.take_level() > 0.02 {
+                        mic_heard = Some(Instant::now());
+                    }
                 }
                 if last_ui.elapsed() >= Duration::from_millis(250) {
                     last_ui = Instant::now();
+                    // Your own voice never comes back from the server: your
+                    // ring follows your microphone (unless you're muted).
+                    let mic_active = mic_heard.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+                    if mic_active && !muted.load(Ordering::Relaxed) {
+                        live.heard.insert(me.to_hex(), Instant::now());
+                    }
                     let speaking: HashSet<String> = live
                         .heard
                         .iter()
@@ -543,8 +559,17 @@ async fn run_session(
                     let me_hex = me.to_hex();
                     let me_on = speak;
                     let _ = qt.queue(move |mut this| {
-                        let Ok(mut stage) = serde_json::from_str::<Vec<serde_json::Value>>(&this.stage_json.to_string()) else { return };
                         let mut changed = false;
+                        if this.mic_active != mic_active {
+                            this.as_mut().rust_mut().mic_active = mic_active;
+                            changed = true;
+                        }
+                        let Ok(mut stage) = serde_json::from_str::<Vec<serde_json::Value>>(&this.stage_json.to_string()) else {
+                            if changed {
+                                this.changed();
+                            }
+                            return;
+                        };
                         for p in stage.iter_mut() {
                             let k = p["pubkey"].as_str().unwrap_or("").to_string();
                             let on = online.contains(&k) || (k == me_hex && me_on);
