@@ -441,41 +441,106 @@ Popup {
                         id: reactionRow
                         spacing: 8
                         readonly property var saved: { try { return JSON.parse(Actions.reactionsJson) } catch (e) { return [] } }
-                        function save() {
-                            const list = []
-                            for (let i = 0; i < reactionSlots.count; i++) {
-                                const t = reactionSlots.itemAt(i).text.trim()
-                                if (t.length > 0) list.push(t)
-                            }
-                            Actions.setReactions(JSON.stringify(list))
+                        // Which square the picker fills.
+                        property int editing: -1
+                        // Saved as a list: empty squares drop out, the first is the default.
+                        function store(list) { Actions.setReactions(JSON.stringify(list.filter(t => t && t.length > 0))) }
+                        function put(i, text) {
+                            const list = saved.slice()
+                            const dup = list.indexOf(text)
+                            if (dup >= 0 && dup !== i) list[dup] = list[i] || ""   // already there: swap
+                            if (i < list.length) list[i] = text; else list.push(text)
+                            store(list)
                         }
-                        // Show what was actually saved (invalid entries are dropped).
-                        onSavedChanged: { for (let i = 0; i < reactionSlots.count; i++) reactionSlots.itemAt(i).text = saved[i] || "" }
+                        function clear(i) { const list = saved.slice(); list.splice(i, 1); store(list) }
+                        function makeDefault(i) { const list = saved.slice(); const t = list.splice(i, 1)[0]; store([t].concat(list)) }
+
                         Repeater {
-                            id: reactionSlots
                             model: 6
-                            TextField {
+                            ColumnLayout {
                                 id: slot
                                 required property int index
-                                text: reactionRow.saved[index] || ""
-                                Layout.preferredWidth: 46
-                                Layout.preferredHeight: 40
-                                horizontalAlignment: TextInput.AlignHCenter
-                                maximumLength: 10
-                                font.pixelSize: 20
-                                color: Skin.text
-                                placeholderText: "·"
-                                placeholderTextColor: Skin.textMuted
-                                background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
-                                    border.width: slot.activeFocus || slot.index === 0 ? 2 : 1
-                                    border.color: slot.activeFocus ? Skin.link : (slot.index === 0 ? Skin.accent : Skin.line) }
-                                onEditingFinished: reactionRow.save()
-                                Accessible.name: index === 0 ? "First reaction (sent by a click or f)" : "Reaction " + (index + 1)
+                                readonly property string emoji: reactionRow.saved[index] || ""
+                                readonly property bool isDefault: index === 0 && emoji.length > 0
+                                spacing: 4
+                                AbstractButton {
+                                    id: square
+                                    Layout.preferredWidth: 46
+                                    Layout.preferredHeight: 40
+                                    hoverEnabled: true
+                                    // An empty square past the first empty one waits its turn.
+                                    enabled: slot.index <= reactionRow.saved.length
+                                    opacity: enabled ? 1 : 0.4
+                                    onClicked: { reactionRow.editing = slot.index; reactionPicker.parent = square; reactionPicker.anchorItem = square; reactionPicker.open() }
+                                    Accessible.name: (slot.emoji.length > 0 ? "Reaction " + (slot.index + 1) + ": " + (slot.emoji === "+" ? "like" : slot.emoji) : "Add a reaction")
+                                        + (slot.isDefault ? ", the default" : "") + ". Choose an emoji"
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: slot.emoji.length > 0 ? "Choose another emoji" : "Add a reaction"
+                                    background: Rectangle {
+                                        color: square.hovered ? Skin.surfaceRaised : Skin.inset
+                                        radius: Skin.radius / 3
+                                        border.width: slot.isDefault || square.visualFocus || (reactionPicker.opened && reactionRow.editing === slot.index) ? 2 : 1
+                                        border.color: square.visualFocus || (reactionPicker.opened && reactionRow.editing === slot.index) ? Skin.link
+                                            : (slot.isDefault ? Skin.accent : Skin.line)
+                                    }
+                                    contentItem: Text {
+                                        textFormat: Text.PlainText
+                                        text: slot.emoji.length > 0 ? slot.emoji : "·"
+                                        color: slot.emoji.length > 0 ? Skin.text : Skin.textMuted
+                                        font.pixelSize: 20
+                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                    }
+                                    // Remove (not the last one left).
+                                    AbstractButton {
+                                        id: removeBtn
+                                        visible: slot.emoji.length > 0 && reactionRow.saved.length > 1 && (square.hovered || hovered || visualFocus)
+                                        anchors.top: parent.top; anchors.right: parent.right
+                                        anchors.topMargin: -6; anchors.rightMargin: -6
+                                        width: 18; height: 18
+                                        hoverEnabled: true
+                                        onClicked: reactionRow.clear(slot.index)
+                                        Accessible.name: "Remove reaction " + (slot.index + 1)
+                                        background: Rectangle { radius: 9; color: removeBtn.hovered ? Skin.danger : Skin.surfaceRaised; border.width: 1; border.color: Skin.lineActive }
+                                        contentItem: Text { textFormat: Text.PlainText; text: "×"; color: removeBtn.hovered ? "white" : Skin.text; font.pixelSize: 12
+                                            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                    }
+                                }
+                                // The default, or a star to make this one the default.
+                                AbstractButton {
+                                    id: star
+                                    Layout.alignment: Qt.AlignHCenter
+                                    implicitWidth: 46; implicitHeight: 18
+                                    visible: slot.emoji.length > 0
+                                    enabled: !slot.isDefault
+                                    hoverEnabled: true
+                                    onClicked: reactionRow.makeDefault(slot.index)
+                                    Accessible.name: slot.isDefault ? "Default reaction" : "Make reaction " + (slot.index + 1) + " the default"
+                                    ToolTip.visible: hovered && !slot.isDefault
+                                    ToolTip.delay: 400
+                                    ToolTip.text: "Make this the default"
+                                    background: Rectangle { radius: 4; color: "transparent"; border.width: star.visualFocus ? 2 : 0; border.color: Skin.link }
+                                    contentItem: Text {
+                                        textFormat: Text.PlainText
+                                        text: slot.isDefault ? "default" : "★"
+                                        color: slot.isDefault ? Skin.accent : (star.hovered ? Skin.accent : Skin.textMuted)
+                                        opacity: slot.isDefault || star.hovered || star.visualFocus ? 1 : 0.5
+                                        font.family: Skin.bodyFont
+                                        font.pixelSize: slot.isDefault ? 11 : 13
+                                        font.weight: slot.isDefault ? Font.DemiBold : Font.Normal
+                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                    }
+                                }
                             }
                         }
-                        SmallButton { text: "Reset"; onClicked: Actions.setReactions("[]") }
+                        SmallButton { Layout.alignment: Qt.AlignTop; text: "Reset"; onClicked: Actions.setReactions("[]") }
+                        EmojiPicker {
+                            id: reactionPicker
+                            standardOnly: true
+                            onPicked: (text, code, url) => { if (reactionRow.editing >= 0) reactionRow.put(reactionRow.editing, text) }
+                        }
                     }
-                    Quiet { text: "Six reactions to choose from: hold or right-click the reaction button on a note. The first (outlined) is what a click or f sends. An emoji each; \"+\" is a plain like." }
+                    Quiet { text: "Six reactions to choose from: hold or right-click the reaction button on a note. Click a square to pick its emoji; the default (outlined) is what a click or f sends. Click ★ under another to make it the default." }
 
                 }
                 ColumnLayout {

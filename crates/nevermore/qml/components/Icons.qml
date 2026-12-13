@@ -25,4 +25,5 @@ QtObject {
     readonly property string close: "M6 6l12 12M18 6L6 18"
     readonly property string bookmark: "M6 3h12v18l-6-4-6 4z"
     readonly property string plus: "M12 5v14M5 12h14"
+    readonly property string checkAll: "M18 6L7 17l-5-5M22 10l-7.5 7.5L13 16"
 }

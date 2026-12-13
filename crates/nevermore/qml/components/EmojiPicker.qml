@@ -10,6 +10,8 @@ import app.nevermore
 Popup {
     id: picker
     signal picked(string text, string code, string url)
+    // Only plain emoji: no custom ones (for reactions in settings).
+    property bool standardOnly: false
 
     width: 360
     height: Math.min(400, parent && parent.Window.window ? parent.Window.window.height - 24 : 400)
@@ -35,9 +37,14 @@ Popup {
         category: "emoji"
         property string recent: "[]"
     }
-    readonly property var recent: { try { return JSON.parse(store.recent) } catch (e) { return [] } }
+    readonly property var recent: {
+        let all
+        try { all = JSON.parse(store.recent) } catch (e) { all = [] }
+        return standardOnly ? all.filter(r => !r.c) : all
+    }
     property var groups: []
     readonly property var custom: {
+        if (standardOnly) return []
         let all
         try { all = JSON.parse(Actions.customEmojiJson || "[]") } catch (e) { all = [] }
         const q = search.text.trim().toLowerCase()
@@ -45,12 +52,14 @@ Popup {
     }
 
     function refresh() { groups = JSON.parse(Actions.emojiJson(search.text)) }
-    onOpened: { search.text = ""; refresh(); Actions.loadCustomEmoji(); search.forceActiveFocus() }
+    onOpened: { search.text = ""; refresh(); if (!standardOnly) Actions.loadCustomEmoji(); search.forceActiveFocus() }
 
     function choose(text, code, url) {
         // Remember it (custom ones as their code and image).
         const entry = code.length > 0 ? { t: text, c: code, u: url } : { t: text }
-        const list = [entry].concat(recent.filter(r => r.t !== text)).slice(0, 16)
+        let all
+        try { all = JSON.parse(store.recent) } catch (e) { all = [] }
+        const list = [entry].concat(all.filter(r => r.t !== text)).slice(0, 16)
         store.recent = JSON.stringify(list)
         picked(text, code, url)
         close()

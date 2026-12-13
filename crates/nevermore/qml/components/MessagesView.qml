@@ -54,30 +54,19 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
-            Button {
-                id: readAllButton
+            IconButton {
                 visible: messages.unreadCount > 0 && !view.requests
-                text: "Mark all read"
+                implicitWidth: 36; implicitHeight: 36
+                iconPath: Icons.checkAll
+                label: "Mark all conversations as read"
                 onClicked: messages.markAllRead()
-                Accessible.name: "Mark all conversations as read"
-                contentItem: Text { textFormat: Text.PlainText; text: readAllButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
-                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { implicitHeight: 32; implicitWidth: readAllButton.contentItem.implicitWidth + 24; radius: Skin.pill > 0 ? 16 : 0
-                    color: readAllButton.hovered ? Qt.alpha(Skin.surfaceRaised, 0.6) : "transparent"
-                    border.width: readAllButton.visualFocus ? 2 : 1; border.color: readAllButton.visualFocus ? Skin.link : Skin.line }
             }
-            Button {
-                id: newButton
-                text: "New message"
+            IconButton {
+                implicitWidth: 36; implicitHeight: 36
+                primary: true
+                iconPath: Icons.compose
+                label: "New message"
                 onClicked: picker.open()
-                Accessible.name: "Write a message to someone new"
-                contentItem: RowLayout {
-                    spacing: 6
-                    Icon { path: Icons.compose; color: Skin.onAccent; size: 16 }
-                    Text { textFormat: Text.PlainText; text: newButton.text; color: Skin.onAccent; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                }
-                background: Rectangle { implicitHeight: 32; radius: Skin.pill > 0 ? 16 : 0; color: Skin.accent
-                    border.width: newButton.visualFocus ? 2 : 0; border.color: Skin.link }
             }
             Text {
                 textFormat: Text.PlainText
