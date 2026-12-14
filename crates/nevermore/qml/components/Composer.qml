@@ -903,7 +903,7 @@ Popup {
             return
         }
         let text = mentions.expand(editor.text)
-        if (quoting && mode === "note") text = (text.trim().length > 0 ? text.trimEnd() + "\n\n" : "") + quoting.link
+        if (quoting && mode === "note") text = (text.trim().length > 0 ? text.replace(/\s+$/, "") + "\n\n" : "") + quoting.link
         if (replyTo) { Actions.reply(replyTo.id, text, pow, extrasJson()); return }
         if (mode === "poll") {
             Actions.postPoll(JSON.stringify({ question: text, options: pollOptions, multiple: pollMultiple,

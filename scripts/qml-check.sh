@@ -18,6 +18,15 @@ echo "== qmllint"
   --Quick.layout-positioning disable -W 0 \
   crates/nevermore/qml/*.qml crates/nevermore/qml/components/*.qml
 
+echo "== JavaScript Qt's engine lacks"
+# qmllint doesn't flag these: they only fail when the line runs. Qt 6's
+# engine has no trimEnd/trimStart, replaceAll, matchAll, at, flat/flatMap,
+# findLast, Object.fromEntries/hasOwn or logical assignment (??= ||= &&=).
+if grep -rnP '\.(trimEnd|trimStart|replaceAll|matchAll|flatMap|flat|findLast|findLastIndex|at)\s*\(|Object\.(fromEntries|hasOwn)\b|\?\?=|\|\|=|&&=' \
+  crates/nevermore/qml; then
+  echo "Unsupported JavaScript above (it throws at runtime in QML)"; exit 1
+fi
+
 echo "== offscreen launch"
 out="$(mktemp -d)"
 QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout 120 \
