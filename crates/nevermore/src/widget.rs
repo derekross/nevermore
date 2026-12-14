@@ -58,7 +58,7 @@ notes most worth reading. Use recent_from_follows. Link to a note by writing its
 propose any actions.";
 
 /// Who people are: name, picture, shape.
-async fn people(core: &Arc<Core>, pks: &[PublicKey]) -> HashMap<PublicKey, (String, String, String)> {
+pub(crate) async fn people(core: &Arc<Core>, pks: &[PublicKey]) -> HashMap<PublicKey, (String, String, String)> {
     core.fetch_missing_profiles(pks.to_vec());
     core.profiles(pks)
         .await
@@ -90,7 +90,7 @@ fn snippet(e: &Event) -> String {
 
 /// You and the people you follow: their media and link previews load by
 /// themselves, as in the columns.
-async fn trusted_set(core: &Arc<Core>) -> std::collections::HashSet<PublicKey> {
+pub(crate) async fn trusted_set(core: &Arc<Core>) -> std::collections::HashSet<PublicKey> {
     let mut trusted = std::collections::HashSet::new();
     if let Some(me) = core.account().await {
         trusted.extend(core.follows(&me).await);
@@ -100,7 +100,7 @@ async fn trusted_set(core: &Arc<Core>) -> std::collections::HashSet<PublicKey> {
 }
 
 /// A note as the widgets draw it: author, plain text, first link, media.
-fn note_card(
+pub(crate) fn note_card(
     e: &Event,
     who: &HashMap<PublicKey, (String, String, String)>,
     trusted: &std::collections::HashSet<PublicKey>,
@@ -146,7 +146,7 @@ async fn summary_notes(core: &Arc<Core>, answer: &str) -> (String, Vec<Value>) {
 /// 64-character hex ids in the summary (an assistant that didn't link
 /// properly) that are notes we can find become `nostr:nevent1…`; a stray
 /// pubkey or anything unknown stays as written.
-async fn hex_to_references(core: &Arc<Core>, md: &str) -> String {
+pub(crate) async fn hex_to_references(core: &Arc<Core>, md: &str) -> String {
     let tokens = hex_tokens(md);
     if tokens.is_empty() {
         return md.to_string();

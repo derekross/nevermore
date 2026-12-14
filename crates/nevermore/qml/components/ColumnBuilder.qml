@@ -518,7 +518,7 @@ Popup {
                     Layout.fillWidth: true
                     placeholderText: Actions.classifierModel.length > 0
                         ? "Rule for your local model (e.g. “no memes”, “only posts with code”)"
-                        : "Rule for a local model: set one up in Settings › Assistant first"
+                        : "Rule for a local model: set one up in Settings › Lenore first"
                     enabled: Actions.classifierModel.length > 0 || (builder.form.rule || "").length > 0
                     text: builder.form.rule || ""
                     onTextEdited: builder.form.rule = text

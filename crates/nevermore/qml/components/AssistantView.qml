@@ -106,7 +106,7 @@ Item {
                                     visible: prop.modelData.kind === "column"
                                     Layout.topMargin: 4
                                     text: !prop.modelData.preview ? "" : prop.modelData.preview.length === 0
-                                          ? "Nothing to show right now. Ask the assistant to widen it, or add it anyway."
+                                          ? "Nothing to show right now. Ask Lenore to widen it, or add it anyway."
                                           : "Preview: what it shows right now"
                                     textFormat: Text.PlainText; wrapMode: Text.Wrap
                                     color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold
@@ -210,8 +210,8 @@ Item {
                 leftPadding: 16; rightPadding: 16
                 wrapMode: Text.Wrap
                 text: assistant.backend.length > 0
-                      ? "Ask about your network: “What happened overnight?”, “Who's talking about relays?”, “Summarise this thread”. " + assistant.backend + " reads through Nevermore's tools; anything it proposes waits here for your approval."
-                      : "No assistant is set up. Install Claude Code or OpenCode, then choose it in Settings."
+                      ? "Ask about your network: “What happened overnight?”, “Who's talking about relays?”, “Summarise this thread”. Lenore runs on " + assistant.backend + " and reads through Nevermore's tools; anything Lenore proposes waits here for your approval."
+                      : "Lenore isn't set up yet. Install Claude Code or OpenCode, then choose it in Settings › Lenore."
                 color: Skin.textMuted
                 font.family: Skin.bodyFont
                 font.pixelSize: Skin.bodySize - 1
@@ -228,11 +228,13 @@ Item {
                     readonly property bool mine: turn.modelData.role === "you"
                     x: mine ? list.width - width - 12 : 12
                     width: mine ? Math.min(list.width * 0.8, body.implicitWidth + 24) : list.width - 24
-                    height: body.implicitHeight + 20
+                    readonly property var parts: turn.modelData.parts || null
+                    height: (parts ? partsCol.implicitHeight : body.implicitHeight) + 20
                     radius: Skin.pill > 0 ? 14 : 3
                     color: mine ? Qt.alpha(Skin.accent, 0.22) : (turn.modelData.role === "error" ? Skin.dangerSurface : Skin.surfaceRaised)
                     Text {
                         id: body
+                        visible: !bubble.parts
                         x: 12; y: 10
                         width: Math.min(implicitWidth, (bubble.mine ? list.width * 0.8 : list.width - 24) - 24)
                         textFormat: Text.RichText
@@ -244,6 +246,46 @@ Item {
                         lineHeight: 1.2
                         onLinkActivated: (link) => view.linkActivated(link)
                         HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    }
+                    // An answer: its text, with a card for each note it points to.
+                    Column {
+                        id: partsCol
+                        visible: !!bubble.parts
+                        x: 12; y: 10
+                        width: bubble.width - 24
+                        spacing: 8
+                        Repeater {
+                            model: bubble.parts || []
+                            delegate: Loader {
+                                id: part
+                                required property var modelData
+                                width: partsCol.width
+                                sourceComponent: part.modelData.note ? noteCard : textPart
+                                Component {
+                                    id: textPart
+                                    Text {
+                                        width: part.width
+                                        textFormat: Text.RichText
+                                        text: (part.modelData.html || "").split("#010203").join(Skin.link.toString())
+                                        color: Skin.text
+                                        wrapMode: Text.Wrap
+                                        font.family: Skin.bodyFont
+                                        font.pixelSize: Skin.bodySize - 1
+                                        lineHeight: 1.2
+                                        onLinkActivated: (link) => view.linkActivated(link)
+                                        HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                                    }
+                                }
+                                Component {
+                                    id: noteCard
+                                    NotePreview {
+                                        width: part.width
+                                        note: part.modelData.note
+                                        onOpen: (spec) => view.linkActivated(spec)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -269,14 +311,14 @@ Item {
             TextField {
                 id: box
                 Layout.fillWidth: true
-                placeholderText: "Ask the assistant…"
+                placeholderText: "Ask Lenore…"
                 placeholderTextColor: Skin.textMuted
                 color: Skin.text
                 font.family: Skin.bodyFont
                 onAccepted: { if (assistant.busy) return; assistant.ask(text); text = "" }
                 background: Rectangle { implicitHeight: 38; color: Skin.inset; radius: Skin.pill > 0 ? 19 : 2
                     border.width: box.activeFocus ? 2 : 1; border.color: box.activeFocus ? Skin.link : Skin.line }
-                Accessible.name: "Ask the assistant"
+                Accessible.name: "Ask Lenore"
             }
             Button {
                 id: sendStop

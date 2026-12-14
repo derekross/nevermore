@@ -35,7 +35,7 @@ Popup {
         { key: "wallet", label: "Wallet" },
         { key: "safety", label: "Safety & spam" },
         { key: "compromised", label: "Compromised key" },
-        { key: "assistant", label: "Assistant" },
+        { key: "assistant", label: "Lenore" },
         { key: "about", label: "About" }
     ]
     readonly property var about: JSON.parse(Actions.buildInfoJson())
@@ -563,8 +563,8 @@ Popup {
                             border.width: pf.activeFocus ? 2 : 1; border.color: pf.activeFocus ? Skin.link : Skin.line }
                         onEditingFinished: assistantTab.save()
                     }
-                    SectionTitle { text: "Assistant" }
-                    Quiet { text: "The assistant builds columns, decks and dashboards, and finds people and posts. It only reads; anything that would be signed waits for your approval." }
+                    SectionTitle { text: "Lenore" }
+                    Quiet { text: "Lenore is your assistant: Lenore builds columns, decks and dashboards, and finds people and posts. Lenore only reads; anything that would be signed waits for your approval. Choose the program Lenore runs on." }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 8
@@ -574,11 +574,11 @@ Popup {
                                 required property var modelData
                                 text: (Actions.aiBackend === modelData.key ? "● " : "") + modelData.label
                                 onClicked: assistantTab.save(modelData.key)
-                                Accessible.name: "Assistant: " + modelData.label
+                                Accessible.name: "Run Lenore on " + modelData.label
                             }
                         }
                     }
-                    PrefField { id: aiModel; text: Actions.aiModel; placeholderText: "Model (blank = the program's default)"; Accessible.name: "Assistant model" }
+                    PrefField { id: aiModel; text: Actions.aiModel; placeholderText: "Model (blank = the program's default)"; Accessible.name: "Lenore's model" }
 
                     SectionTitle { text: "Local model for column rules" }
                     Quiet { text: "A column can have a rule in plain words, like “no memes”. A model running on this computer or your own network reads each post and keeps the ones that fit. Any OpenAI-compatible server works: Ollama, llama.cpp, LM Studio. Posts never go to an outside service." }
@@ -1060,7 +1060,7 @@ Popup {
                             spacing: 8
                             SmallButton { text: "Post claim"; enabled: !migration.busy; onClicked: migration.postClaim(claimText.text) }
                             SmallButton { text: "✦ Draft it for me"; enabled: !migration.busy; onClicked: migration.draftClaim(claimText.text)
-                                ToolTip.visible: hovered; ToolTip.text: "Your assistant writes a first draft from what's in the box. You edit and post it." }
+                                ToolTip.visible: hovered; ToolTip.text: "Lenore writes a first draft from what's in the box. You edit and post it." }
                         }
 
                         // 2. Ask friends

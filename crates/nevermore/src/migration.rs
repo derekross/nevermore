@@ -206,7 +206,7 @@ impl qobject::Migration {
             .ok()
             .and_then(|v| v["name"].as_str().map(String::from))
             .unwrap_or_default();
-        self.as_mut().set(true, "Asking the assistant for a draft…");
+        self.as_mut().set(true, "Asking Lenore for a draft…");
         let qt = self.qt_thread();
         app::spawn(async move {
             let prompt = format!(
@@ -224,7 +224,7 @@ impl qobject::Migration {
                     this.as_mut().rust_mut().draft = QString::from(text.as_str());
                     this.set(false, "Here's a draft. Edit it until it sounds like you, then post it.");
                 }
-                Err(e) => this.set(false, &format!("The assistant couldn't draft it: {e}")),
+                Err(e) => this.set(false, &format!("Lenore couldn't draft it: {e}")),
             });
         });
     }

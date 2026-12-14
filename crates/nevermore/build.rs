@@ -53,6 +53,7 @@ const QML: &[&str] = &[
     "qml/components/ProfileEditor.qml",
     "qml/components/ProfileHeader.qml",
     "qml/components/QuoteCard.qml",
+    "qml/components/NotePreview.qml",
     "qml/components/RavenMark.qml",
     "qml/components/ReportDialog.qml",
     "qml/components/SearchBox.qml",

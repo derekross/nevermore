@@ -74,8 +74,9 @@ impl Core {
     /// Start a conversation with the assistant chosen in Settings.
     pub async fn open_conversation(&self, endpoint: &Endpoint, bridge: &[String]) -> Result<Conversation, CoreError> {
         let prefs = self.prefs().await;
-        let backend = Backend::choose(&prefs.ai_backend, &prefs.ai_model)
-            .ok_or_else(|| err("No assistant is set up. Install Claude Code or OpenCode, or pick one in Settings."))?;
+        let backend = Backend::choose(&prefs.ai_backend, &prefs.ai_model).ok_or_else(|| {
+            err("Lenore isn't set up yet. Install Claude Code or OpenCode, or pick one in Settings › Lenore.")
+        })?;
         let (cmd, args) = bridge.split_first().ok_or_else(|| err("no bridge"))?;
         let work = endpoint.dir.join(format!("chat-{}", &crate::mcp::random_hex()[..8]));
         std::fs::create_dir_all(&work).map_err(|e| err(e.to_string()))?;
@@ -197,7 +198,7 @@ impl Conversation {
 
     fn stopped(&self) -> CoreError {
         let tail = self.stderr.lock().map(|s| s.trim().to_string()).unwrap_or_default();
-        tracing::warn!("assistant stopped: {}", crate::decks::clip(&tail, 400));
+        tracing::warn!("Lenore stopped: {}", crate::decks::clip(&tail, 400));
         let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
         if last.is_empty() {
             err(format!("{} stopped", self.backend.name()))

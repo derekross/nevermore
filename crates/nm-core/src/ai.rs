@@ -282,7 +282,7 @@ impl Core {
         let prefs = self.prefs().await;
         let backend = Backend::choose(&prefs.ai_backend, &prefs.ai_model).ok_or_else(|| {
             CoreError::Publish(
-                "No assistant is set up. Install Claude Code or OpenCode, or pick one in Settings › Assistant.".into(),
+                "Lenore isn't set up yet. Install Claude Code or OpenCode, or pick one in Settings › Lenore.".into(),
             )
         })?;
         let request: String = request.trim().chars().take(2000).collect();
@@ -309,10 +309,7 @@ impl Core {
                 serde_json::to_string(&answer).unwrap_or_default()
             );
             answer = self.run_compiler(&backend, &retry).await?;
-            answer
-                .form
-                .to_spec(None)
-                .map_err(|e| CoreError::Publish(format!("The assistant's column didn't work: {e}")))?;
+            answer.form.to_spec(None).map_err(|e| CoreError::Publish(format!("Lenore's column didn't work: {e}")))?;
         }
         answer.form.compact = current.as_ref().is_some_and(|c| c.compact);
         Ok(answer)

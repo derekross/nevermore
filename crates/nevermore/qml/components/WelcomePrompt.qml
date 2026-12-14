@@ -76,7 +76,7 @@ Popup {
         Text {
             Layout.fillWidth: true
             text: welcome.canAsk
-                  ? "Say it in your own words and the assistant builds the column, or pick some starting points. You can change all of it later."
+                  ? "Say it in your own words and Lenore, your assistant, builds the column, or pick some starting points. You can change all of it later."
                   : "Pick some starting points, or type what you're looking for to search. You can change all of it later."
             textFormat: Text.PlainText
             wrapMode: Text.Wrap

@@ -31,7 +31,7 @@ Popup {
         else if (q.length > 0) {
             found = found.concat([
                 { label: "Search for “" + query + "”", key: "/", run: () => cmd.searchWith && cmd.searchWith(query) },
-                { label: (Decks.assistant.length > 0 ? "✦ Build a column: “" : "Search for “") + query + "”", key: "", run: () => cmd.askWith && cmd.askWith(query) }
+                { label: (Decks.assistant.length > 0 ? "✦ Ask Lenore: “" : "Search for “") + query + "”", key: "", run: () => cmd.askWith && cmd.askWith(query) }
             ])
         }
         return found

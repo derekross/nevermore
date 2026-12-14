@@ -100,26 +100,82 @@ fn tool_status(name: &str) -> String {
     }
 }
 
+/// Notes the answers point to, as cards (looked up when an answer ends).
+static NOTES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<EventId, serde_json::Value>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Markdown from the model, through the same safe renderer as articles (no
+/// raw HTML, web/nostr links only).
+fn answer_html(md: &str) -> String {
+    crate::markdown::render(md, |_| None)
+        .into_iter()
+        .map(|b| match b {
+            crate::markdown::Block::Html { html } => html,
+            crate::markdown::Block::Image { url, .. } => crate::content::escape(&url),
+        })
+        .collect::<Vec<_>>()
+        .join("<br>")
+}
+
+/// The notes a line of an answer refers to (`nostr:note1…`, `nostr:nevent1…`).
+fn note_refs(line: &str) -> Vec<(EventId, Vec<RelayUrl>)> {
+    if !line.contains("nostr:") {
+        return Vec::new();
+    }
+    crate::content::parse_with_emoji(line, &Default::default()).quotes
+}
+
+/// An answer in pieces: text, then a card for each note right after the line
+/// that mentions it. The reference itself doesn't show in the text (as in
+/// notes, a quoted note is its card).
+fn answer_parts(md: &str, cards: &std::collections::HashMap<EventId, serde_json::Value>) -> Vec<serde_json::Value> {
+    let mut parts = Vec::new();
+    let mut chunk = String::new();
+    let mut in_fence = false;
+    let mut shown: Vec<EventId> = Vec::new();
+    for line in md.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            in_fence = !in_fence;
+        }
+        chunk.push_str(line);
+        let refs = if in_fence { Vec::new() } else { note_refs(line) };
+        let new: Vec<EventId> = refs.into_iter().map(|(id, _)| id).filter(|id| !shown.contains(id)).collect();
+        if new.is_empty() {
+            continue;
+        }
+        let html = answer_html(&chunk);
+        if !html.trim().is_empty() {
+            parts.push(serde_json::json!({ "html": html }));
+        }
+        chunk.clear();
+        for id in new {
+            let card =
+                cards.get(&id).cloned().unwrap_or_else(|| serde_json::json!({ "id": id.to_hex(), "loading": true }));
+            parts.push(serde_json::json!({ "note": card }));
+            shown.push(id);
+        }
+    }
+    let html = answer_html(&chunk);
+    if !html.trim().is_empty() {
+        parts.push(serde_json::json!({ "html": html }));
+    }
+    parts
+}
+
 fn chat_json() -> String {
     let chat = CHAT.lock().map(|c| c.clone()).unwrap_or_default();
+    let cards = NOTES.lock().map(|n| n.clone()).unwrap_or_default();
     let list: Vec<serde_json::Value> = chat
         .iter()
         .map(|(role, text)| {
-            // Answers are Markdown from the model; shown through the same
-            // safe renderer as articles (no raw HTML, web/nostr links only).
-            let html = if role == "assistant" {
-                crate::markdown::render(text, |_| None)
-                    .into_iter()
-                    .map(|b| match b {
-                        crate::markdown::Block::Html { html } => html,
-                        crate::markdown::Block::Image { url, .. } => crate::content::escape(&url),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("<br>")
+            if role == "assistant" {
+                let parts = answer_parts(text, &cards);
+                let html = parts.iter().filter_map(|p| p["html"].as_str()).collect::<Vec<_>>().join("<br>");
+                let has = !parts.is_empty();
+                serde_json::json!({ "role": role, "html": if has && html.is_empty() { " ".into() } else { html }, "parts": parts })
             } else {
-                crate::content::escape(text).replace('\n', "<br>")
-            };
-            serde_json::json!({ "role": role, "html": html })
+                serde_json::json!({ "role": role, "html": crate::content::escape(text).replace('\n', "<br>") })
+            }
         })
         .collect();
     serde_json::to_string(&list).unwrap_or_default()
@@ -401,13 +457,12 @@ impl qobject::Assistant {
         });
         let task = app::spawn(async move {
             let result = async {
-                let endpoint =
-                    match ENDPOINT.get() {
-                        Some(e) => e.clone(),
-                        None => nm_core::mcp::serve(core.clone()).map(|e| ENDPOINT.get_or_init(|| e).clone()).map_err(
-                            |e| nm_core::CoreError::Publish(format!("couldn't start the assistant's tools: {e}")),
-                        )?,
-                    };
+                let endpoint = match ENDPOINT.get() {
+                    Some(e) => e.clone(),
+                    None => nm_core::mcp::serve(core.clone())
+                        .map(|e| ENDPOINT.get_or_init(|| e).clone())
+                        .map_err(|e| nm_core::CoreError::Publish(format!("couldn't start Lenore's tools: {e}")))?,
+                };
                 let wanted = {
                     let p = core.prefs().await;
                     nm_core::ai::Backend::choose(&p.ai_backend, &p.ai_model)
@@ -484,7 +539,59 @@ impl qobject::Assistant {
             r.status = QString::default();
             r.chat_json = QString::from(chat_json().as_str());
         }
-        self.changed();
+        self.as_mut().changed();
+        self.load_notes();
+    }
+
+    /// Cards for the notes the last answer refers to. An answer that gave a
+    /// bare hex id for a note gets a proper reference first.
+    fn load_notes(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let Some(answer) = CHAT.lock().ok().and_then(|c| c.last().filter(|l| l.0 == "assistant").map(|l| l.1.clone()))
+        else {
+            return;
+        };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let fixed = crate::widget::hex_to_references(&core, &answer).await;
+            let known = NOTES.lock().map(|n| n.keys().copied().collect::<Vec<_>>()).unwrap_or_default();
+            let refs: Vec<(EventId, Vec<RelayUrl>)> =
+                fixed.lines().flat_map(note_refs).filter(|(id, _)| !known.contains(id)).collect();
+            let mut cards = Vec::new();
+            if !refs.is_empty() {
+                let ids: Vec<EventId> = refs.iter().map(|(id, _)| *id).take(20).collect();
+                let hints: Vec<RelayUrl> = refs.iter().flat_map(|(_, h)| h.iter().cloned()).collect();
+                let events = core.fetch_by_ids(&ids, &hints).await;
+                let authors: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
+                let who = crate::widget::people(&core, &authors).await;
+                let trusted = crate::widget::trusted_set(&core).await;
+                cards = events.iter().map(|e| (e.id, crate::widget::note_card(e, &who, &trusted))).collect();
+                // Not found anywhere: say so on the card rather than loading forever.
+                for id in &ids {
+                    if !events.iter().any(|e| e.id == *id) {
+                        cards.push((*id, serde_json::json!({ "id": id.to_hex(), "missing": true })));
+                    }
+                }
+            }
+            if fixed == answer && cards.is_empty() {
+                return;
+            }
+            let _ = qt.queue(move |mut this| {
+                if let Ok(mut c) = CHAT.lock()
+                    && let Some(last) = c.iter_mut().rev().find(|l| l.0 == "assistant" && l.1 == answer)
+                {
+                    last.1 = fixed;
+                }
+                if let Ok(mut n) = NOTES.lock() {
+                    if n.len() > 300 {
+                        n.clear();
+                    }
+                    n.extend(cards);
+                }
+                this.as_mut().rust_mut().chat_json = QString::from(chat_json().as_str());
+                this.changed();
+            });
+        });
     }
 
     pub fn stop(mut self: Pin<&mut Self>) {
@@ -579,7 +686,7 @@ pub async fn ask(core: &std::sync::Arc<nm_core::Core>, question: &str) -> Result
         Some(e) => e.clone(),
         None => nm_core::mcp::serve(core.clone())
             .map(|e| ENDPOINT.get_or_init(|| e).clone())
-            .map_err(|e| nm_core::CoreError::Publish(format!("couldn't start the assistant's tools: {e}")))?,
+            .map_err(|e| nm_core::CoreError::Publish(format!("couldn't start Lenore's tools: {e}")))?,
     };
     core.ask_assistant(&ep, &[bridge_exe(), "--mcp-bridge".into()], question).await
 }
@@ -595,4 +702,52 @@ fn bridge_exe() -> String {
         return format!("/proc/{}/exe", std::process::id());
     }
     exe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nevent(n: u8) -> (EventId, String) {
+        let id = EventId::from_byte_array([n; 32]);
+        (id, Nip19Event::new(id).to_bech32().unwrap())
+    }
+
+    #[test]
+    fn a_card_follows_the_line_that_mentions_a_note() {
+        let (a, na) = nevent(1);
+        let (b, nb) = nevent(2);
+        let md = format!("Worth reading:\n\n1. Mara on relays nostr:{na}\n2. Jun on zaps nostr:{nb}\n\nThat's all.");
+        let mut cards = std::collections::HashMap::new();
+        cards.insert(a, serde_json::json!({ "id": a.to_hex(), "text": "relays!" }));
+        let parts = answer_parts(&md, &cards);
+        let kinds: Vec<&str> = parts.iter().map(|p| if p.get("note").is_some() { "note" } else { "text" }).collect();
+        assert_eq!(kinds, ["text", "note", "text", "note", "text"]);
+        assert_eq!(parts[1]["note"]["text"], "relays!");
+        // Not looked up yet: a placeholder that says it's loading.
+        assert_eq!(parts[3]["note"]["id"], b.to_hex());
+        assert_eq!(parts[3]["note"]["loading"], true);
+        // The reference itself isn't in the text, and the list keeps its numbering.
+        let text: String = parts.iter().filter_map(|p| p["html"].as_str()).collect();
+        assert!(!text.contains("nevent1"), "{text}");
+        assert!(text.contains("start=\"2\""), "{text}");
+    }
+
+    #[test]
+    fn notes_in_code_and_repeats_get_no_extra_card() {
+        let (_, na) = nevent(3);
+        let md = format!("```\nnostr:{na}\n```\nSee nostr:{na} and again nostr:{na}");
+        let parts = answer_parts(&md, &Default::default());
+        assert_eq!(parts.iter().filter(|p| p.get("note").is_some()).count(), 1);
+    }
+
+    #[test]
+    fn an_answer_without_notes_is_one_text_part() {
+        let parts = answer_parts("Just **words** here.", &Default::default());
+        assert_eq!(parts.len(), 1);
+        assert!(
+            parts[0]["html"].as_str().unwrap().contains("<b>words</b>")
+                || parts[0]["html"].as_str().unwrap().contains("<strong>words</strong>")
+        );
+    }
 }

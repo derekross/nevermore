@@ -438,7 +438,7 @@ Window {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
-                text: "j/k move    h/l column    n new    / search    r reply    f react    z zap    b repost    ctrl+k assistant    ctrl+, settings"
+                text: "j/k move    h/l column    n new    / search    r reply    f react    z zap    b repost    ctrl+k ask Lenore    ctrl+, settings"
                 color: Skin.textMuted
                 font.family: Skin.monoFont
                 font.pixelSize: 11

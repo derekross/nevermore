@@ -95,7 +95,7 @@ Flickable {
 
         Muted {
             visible: widget.busy && widget.dataJson.length === 0
-            text: wv.kind === "summary" ? "Asking the assistant…" : "Loading…"
+            text: wv.kind === "summary" ? "Asking Lenore…" : "Loading…"
         }
         Muted { visible: widget.error.length > 0; text: widget.error; color: Skin.dangerText }
 
@@ -256,9 +256,9 @@ Flickable {
                 note: modelData
             }
         }
-        Muted { visible: wv.kind === "summary" && (wv.d.at || 0) > 0; text: "Summarized " + wv.ago(wv.d.at) + " by your assistant." }
+        Muted { visible: wv.kind === "summary" && (wv.d.at || 0) > 0; text: "Summarized " + wv.ago(wv.d.at) + " by Lenore." }
         Muted { visible: wv.kind === "summary" && !widget.busy && !(wv.d.at > 0)
-            text: "Your assistant reads the last 12 hours from people you follow and sums it up. It only reads; it never posts." }
+            text: "Lenore reads the last 12 hours from people you follow and sums it up. Lenore only reads; nothing gets posted." }
 
         Button {
             id: refresh

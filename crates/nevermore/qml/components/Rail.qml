@@ -50,7 +50,7 @@ Rectangle {
                 { key: "messages", icon: Icons.messages, label: "Messages" },
                 { key: "notifications", icon: Icons.bell, label: "Notifications" },
                 { key: "bookmarks", icon: Icons.bookmark, label: "Bookmarks" },
-                { key: "assistant", icon: Icons.sparkle, label: "Assistant" }
+                { key: "assistant", icon: Icons.sparkle, label: "Lenore" }
             ]
             IconButton {
                 required property var modelData
