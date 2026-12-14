@@ -129,6 +129,90 @@ pub struct FeedSpec {
     pub compact: bool,
 }
 
+/// The languages the detector knows: ISO 639-3 (how columns keep them) and
+/// ISO 639-1 (how shared columns and NIP-32 write them).
+const LANGUAGES: &[(&str, &str)] = &[
+    ("epo", "eo"),
+    ("eng", "en"),
+    ("rus", "ru"),
+    ("cmn", "zh"),
+    ("spa", "es"),
+    ("por", "pt"),
+    ("ita", "it"),
+    ("ben", "bn"),
+    ("fra", "fr"),
+    ("deu", "de"),
+    ("ukr", "uk"),
+    ("kat", "ka"),
+    ("ara", "ar"),
+    ("hin", "hi"),
+    ("jpn", "ja"),
+    ("heb", "he"),
+    ("yid", "yi"),
+    ("pol", "pl"),
+    ("amh", "am"),
+    ("jav", "jv"),
+    ("kor", "ko"),
+    ("nob", "nb"),
+    ("dan", "da"),
+    ("swe", "sv"),
+    ("fin", "fi"),
+    ("tur", "tr"),
+    ("nld", "nl"),
+    ("hun", "hu"),
+    ("ces", "cs"),
+    ("ell", "el"),
+    ("bul", "bg"),
+    ("bel", "be"),
+    ("mar", "mr"),
+    ("kan", "kn"),
+    ("ron", "ro"),
+    ("slv", "sl"),
+    ("hrv", "hr"),
+    ("srp", "sr"),
+    ("mkd", "mk"),
+    ("lit", "lt"),
+    ("lav", "lv"),
+    ("est", "et"),
+    ("tam", "ta"),
+    ("vie", "vi"),
+    ("urd", "ur"),
+    ("tha", "th"),
+    ("guj", "gu"),
+    ("uzb", "uz"),
+    ("pan", "pa"),
+    ("aze", "az"),
+    ("ind", "id"),
+    ("tel", "te"),
+    ("pes", "fa"),
+    ("mal", "ml"),
+    ("ori", "or"),
+    ("mya", "my"),
+    ("nep", "ne"),
+    ("sin", "si"),
+    ("khm", "km"),
+    ("tuk", "tk"),
+    ("aka", "ak"),
+    ("zul", "zu"),
+    ("sna", "sn"),
+    ("afr", "af"),
+    ("lat", "la"),
+    ("slk", "sk"),
+    ("cat", "ca"),
+    ("tgl", "tl"),
+    ("hye", "hy"),
+];
+
+/// "eng" → "en".
+pub fn iso639_1(code3: &str) -> Option<&'static str> {
+    LANGUAGES.iter().find(|(three, _)| three.eq_ignore_ascii_case(code3)).map(|(_, two)| *two)
+}
+
+/// "en" → "eng".
+pub fn iso639_3(code1: &str) -> Option<&'static str> {
+    LANGUAGES.iter().find(|(_, two)| two.eq_ignore_ascii_case(code1)).map(|(three, _)| *three)
+}
+
 /// Parse "7d", "12h", "30m", "2w", "1mo", "1y", "now" or a unix time.
 pub fn resolve_time(s: &str, now: Timestamp) -> Option<Timestamp> {
     let s = s.trim();

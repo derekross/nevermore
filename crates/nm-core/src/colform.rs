@@ -550,7 +550,8 @@ mod tests {
         assert!(describe_source(&back.sources[0]).contains("discovery service"));
         form.sources[0].dvm = "nope".into();
         assert!(form.to_spec(None).is_err());
-        let (q, _) = crate::decks::parse_spell_tags(&crate::decks::spell_tags(&spec.sources[0], &[])).unwrap();
-        assert_eq!(q.dvm, spec.sources[0].dvm, "shared columns keep the DVM");
+        let shared = crate::decks::column_event(&spec, "picks").finalize(&Keys::generate()).unwrap();
+        let back = crate::decks::spec_from_event(&shared).unwrap();
+        assert_eq!(back.sources[0].dvm, spec.sources[0].dvm, "shared columns keep the DVM");
     }
 }

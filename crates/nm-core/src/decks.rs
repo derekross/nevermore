@@ -5,15 +5,19 @@
 //! Shared column event (draft, companion to NIP-A7 "spells"):
 //! ```text
 //! kind 30777 (addressable)
-//! content: JSON {"sources": [[<spell tags>], …], "filters": {…}, "sort": "recent", "ai": {…}|null, "compact": bool}
-//!   each source is exactly the tag list of a kind 777 spell (cmd, k,
-//!   authors, tag, search, relays, since, limit, variable), so a spells
-//!   client can run it unchanged
+//! content: JSON {"sources": [<source>, …], "filters": {…}, "sort": "recent",
+//!   "similar_to": {…}, "rule": "…", "display": {"compact": bool}}
+//!   a source is the tag list of a kind 777 spell (cmd, k, authors, tag,
+//!   search, relays, since, limit, variable), so a spells client can run it
+//!   unchanged, or {"dvm": <hex>, "kinds": […]} for a NIP-90 discovery
+//!   service. Languages go out as ISO 639-1 (NIP-32).
 //! tags: d, title, summary (description), alt, k (each kind, for discovery),
 //!   t (topics), client
 //! ```
 //! Nothing private is shared: "people I follow" goes out as `$contacts`,
-//! resolved by whoever uses the column.
+//! resolved by whoever uses the column (with its `variable` definition, so
+//! clients of either spells proposal can run it). The format is the draft
+//! NIP-A8 (~/Projects/nips, branch nip-a8-columns).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -247,10 +251,16 @@ pub fn spell_tags(q: &Query, vars: &[Variable]) -> Vec<Vec<String>> {
     if let Some(l) = q.limit {
         t.push(vec!["limit".into(), l.to_string()]);
     }
-    if let Some(d) = &q.dvm {
-        t.push(vec!["dvm".into(), d.clone()]);
-    }
     let used = q.variables();
+    // `$contacts` is built in for Spells 1 clients; Spells 2 clients need
+    // its definition, which Spells 1 clients ignore.
+    let mut all_used: Vec<String> = used.clone();
+    for v in vars.iter().filter(|v| used.contains(&v.name)) {
+        all_used.extend(v.filter.variables());
+    }
+    if all_used.iter().any(|v| v == "$contacts") && !vars.iter().any(|v| v.name == "$contacts") {
+        t.push(["variable", "$contacts", "p", "kinds:3", "authors:$me"].map(String::from).to_vec());
+    }
     for v in vars.iter().filter(|v| used.contains(&v.name)) {
         let mut tag = vec!["variable".to_string(), v.name.clone(), v.extract.clone()];
         tag.extend(v.filter.kinds.iter().map(|k| format!("kinds:{k}")));
@@ -289,7 +299,8 @@ pub fn parse_spell_tags(tags: &[Vec<String>]) -> Result<(Query, Vec<Variable>), 
             "relays" => q.relays.extend(rest),
             "since" => q.since = rest.first().cloned(),
             "limit" => q.limit = rest.first().and_then(|l| l.parse().ok()),
-            "dvm" => q.dvm = rest.first().filter(|d| PublicKey::from_hex(d).is_ok()).cloned(),
+            // `$me` and `$contacts` are built in here, whatever a spell defines.
+            "variable" if rest.len() >= 3 && (rest[0] == "$me" || rest[0] == "$contacts") => {}
             "variable" if rest.len() >= 3 && rest[0].starts_with('$') => {
                 let mut filter = Query::default();
                 for field in &rest[2..] {
@@ -325,31 +336,117 @@ pub fn parse_spell_tags(tags: &[Vec<String>]) -> Result<(Query, Vec<Variable>), 
     Ok((q, vars))
 }
 
+/// A shared column's content (draft NIP-A8).
 #[derive(Serialize, Deserialize)]
 struct SharedBody {
-    sources: Vec<Vec<Vec<String>>>,
+    sources: Vec<serde_json::Value>,
     #[serde(default)]
-    filters: PostFilters,
+    filters: WireFilters,
     #[serde(default)]
     sort: Sort,
-    #[serde(default)]
-    ai: Option<AiFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    similar_to: Option<AiFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rule: Option<String>,
     #[serde(default)]
+    display: Display,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Display {
     compact: bool,
+}
+
+/// Post-filters as a shared column writes them.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct WireFilters {
+    replies: Replies,
+    media_only: bool,
+    include_words: Vec<String>,
+    exclude_words: Vec<String>,
+    /// ISO 639-1 (two letters), as in NIP-32.
+    languages: Vec<String>,
+    /// "show" (behind the warning) or "hide".
+    content_warnings: String,
+    min_pow: u8,
+    min_zap_sats: u64,
+    min_rank: u8,
+    hide_compromised: bool,
+}
+
+impl From<&PostFilters> for WireFilters {
+    fn from(f: &PostFilters) -> Self {
+        Self {
+            replies: f.replies,
+            media_only: f.media_only,
+            include_words: f.include_words.clone(),
+            exclude_words: f.exclude_words.clone(),
+            languages: f.languages.iter().filter_map(|l| crate::feedspec::iso639_1(l)).map(String::from).collect(),
+            content_warnings: if f.hide_warned { "hide" } else { "show" }.into(),
+            min_pow: f.min_pow,
+            min_zap_sats: f.min_zap_sats,
+            min_rank: f.min_rank,
+            hide_compromised: f.hide_compromised,
+        }
+    }
+}
+
+impl From<WireFilters> for PostFilters {
+    fn from(w: WireFilters) -> Self {
+        Self {
+            replies: w.replies,
+            media_only: w.media_only,
+            include_words: w.include_words,
+            exclude_words: w.exclude_words,
+            languages: w.languages.iter().filter_map(|l| crate::feedspec::iso639_3(l)).map(String::from).collect(),
+            hide_warned: w.content_warnings == "hide",
+            min_pow: w.min_pow.min(40),
+            min_zap_sats: w.min_zap_sats,
+            min_rank: w.min_rank.min(100),
+            hide_compromised: w.hide_compromised,
+        }
+    }
+}
+
+/// One source as a shared column writes it: spell tags, or a discovery
+/// service.
+fn source_json(q: &Query, vars: &[Variable]) -> serde_json::Value {
+    match &q.dvm {
+        Some(pk) if q.kinds.is_empty() => serde_json::json!({ "dvm": pk }),
+        Some(pk) => serde_json::json!({ "dvm": pk, "kinds": q.kinds }),
+        None => serde_json::json!(spell_tags(q, vars)),
+    }
+}
+
+/// Read one shared source back.
+fn parse_source(v: &serde_json::Value) -> Result<(Query, Vec<Variable>), String> {
+    if let Some(dvm) = v.get("dvm") {
+        let pk = dvm
+            .as_str()
+            .filter(|d| PublicKey::from_hex(d).is_ok())
+            .ok_or("a discovery service source needs its hex pubkey")?;
+        let kinds = v
+            .get("kinds")
+            .and_then(|k| k.as_array())
+            .map(|a| a.iter().filter_map(|k| k.as_u64()).filter_map(|k| u16::try_from(k).ok()).collect())
+            .unwrap_or_default();
+        return Ok((Query { dvm: Some(pk.to_string()), kinds, ..Default::default() }, Vec::new()));
+    }
+    let tags: Vec<Vec<String>> = serde_json::from_value(v.clone()).map_err(|_| "a source can't be read".to_string())?;
+    parse_spell_tags(&tags)
 }
 
 /// The unsigned shared-column event for a spec.
 pub fn column_event(spec: &FeedSpec, d: &str) -> EventBuilder {
-    let sources: Vec<Vec<Vec<String>>> = spec.sources.iter().map(|q| spell_tags(q, &spec.variables)).collect();
     let body = SharedBody {
-        sources,
-        filters: spec.filters.clone(),
+        sources: spec.sources.iter().map(|q| source_json(q, &spec.variables)).collect(),
+        filters: WireFilters::from(&spec.filters),
         sort: spec.sort,
-        ai: spec.ai.clone(),
+        similar_to: spec.ai.clone(),
         rule: spec.rule.clone(),
-        compact: spec.compact,
+        display: Display { compact: spec.compact },
     };
     let mut b = EventBuilder::new(Kind::from(KIND_COLUMN), serde_json::to_string(&body).expect("serializes"))
         .tag(Tag::identifier(d))
@@ -396,17 +493,15 @@ pub fn spec_from_event(e: &Event) -> Result<FeedSpec, String> {
             let mut spec = FeedSpec {
                 title: clip(&tag("title").unwrap_or_else(|| "Column".into()), 80),
                 description: clip(&tag("summary").unwrap_or_default(), 280),
-                filters: body.filters,
+                filters: body.filters.into(),
                 sort: body.sort,
-                ai: body.ai,
+                ai: body.similar_to,
                 rule: body.rule.map(|r| clip(&r, 280)),
-                compact: body.compact,
+                compact: body.display.compact,
                 ..Default::default()
             };
-            spec.filters.min_rank = spec.filters.min_rank.min(100);
-            spec.filters.min_pow = spec.filters.min_pow.min(40);
             for source in &body.sources {
-                let (q, vars) = parse_spell_tags(source)?;
+                let (q, vars) = parse_source(source)?;
                 spec.sources.push(q);
                 for v in vars {
                     if !spec.variables.iter().any(|x| x.name == v.name) {
@@ -741,6 +836,65 @@ mod tests {
         let event = column_event(&presets::notes(), "n").finalize(&k).unwrap();
         assert!(event.content.contains("$contacts"));
         assert!(!event.content.contains(&k.public_key().to_hex()), "no real keys in a follows column");
+        // Its definition rides along for Spells 2 clients...
+        let body: serde_json::Value = serde_json::from_str(&event.content).unwrap();
+        let tags = body["sources"][0].as_array().unwrap();
+        assert!(tags.iter().any(|t| t == &serde_json::json!(["variable", "$contacts", "p", "kinds:3", "authors:$me"])));
+        // ...and reading it back keeps the built-in, not a query.
+        let back = spec_from_event(&event).unwrap();
+        assert!(back.variables.is_empty());
+        assert_eq!(back.sources, presets::notes().sources);
+    }
+
+    #[test]
+    fn every_setting_survives_sharing() {
+        let k = Keys::generate();
+        let dvm = Keys::generate().public_key().to_hex();
+        let mut spec = presets::hashtag("rust");
+        spec.title = "Everything".into();
+        spec.sources.push(Query { dvm: Some(dvm.clone()), kinds: vec![1], ..Default::default() });
+        spec.sources.push(Query { dvm: Some(dvm.clone()), ..Default::default() });
+        spec.filters = PostFilters {
+            replies: Replies::Hide,
+            min_pow: 12,
+            min_rank: 30,
+            media_only: true,
+            exclude_words: vec!["airdrop".into()],
+            include_words: vec!["cargo".into()],
+            languages: vec!["eng".into(), "spa".into()],
+            min_zap_sats: 21,
+            hide_warned: true,
+            hide_compromised: true,
+        };
+        spec.sort = Sort::Trusted;
+        spec.ai =
+            Some(AiFilter { description: "Rust".into(), examples: vec!["borrow checker".into()], threshold: 0.4 });
+        spec.rule = Some("no memes".into());
+        spec.compact = true;
+        let event = column_event(&spec, "all").finalize(&k).unwrap();
+        // The wire format is the draft NIP's.
+        let body: serde_json::Value = serde_json::from_str(&event.content).unwrap();
+        assert_eq!(body["sources"][1], serde_json::json!({ "dvm": dvm, "kinds": [1] }));
+        assert_eq!(body["sources"][2], serde_json::json!({ "dvm": dvm }));
+        assert_eq!(body["filters"]["languages"], serde_json::json!(["en", "es"]));
+        assert_eq!(body["filters"]["content_warnings"], "hide");
+        assert_eq!(body["sort"], "trusted");
+        assert_eq!(body["similar_to"]["description"], "Rust");
+        assert_eq!(body["rule"], "no memes");
+        assert_eq!(body["display"]["compact"], true);
+        for old in ["\"ai\"", "\"hide_warned\"", "\"dvm\",\""] {
+            assert!(!event.content.contains(old), "old field {old} in {}", event.content);
+        }
+        assert_eq!(spec_from_event(&event).unwrap(), spec);
+    }
+
+    #[test]
+    fn every_detected_language_has_a_two_letter_code() {
+        for lang in whatlang::Lang::all() {
+            let two =
+                crate::feedspec::iso639_1(lang.code()).unwrap_or_else(|| panic!("{} has no ISO 639-1", lang.code()));
+            assert_eq!(crate::feedspec::iso639_3(two), Some(lang.code()));
+        }
     }
 
     #[test]

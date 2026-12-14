@@ -156,6 +156,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] "Make me a feed of …": the assistant compiles a column form; preview, save, refine.
 - [ ] Column builder by hand (`a`), edit (`e`), ⋯ share / delete / import.
 - [ ] Shared columns (kind 30777): import one from a post or a profile's Curation tab.
+- [ ] Shared columns use the draft NIP-A8 format now (columns you shared before don't import any
+  more): share each of yours again from its ⋯ menu, then import one on another account and check
+  sources, filters (languages, content warnings), sort, discovery services and the rule came along.
 - [ ] Semantic filter on a column (downloads a ~30 MB model on first use).
 - [ ] Decks: create, switch (`Ctrl+Tab`), and they sync to a second device (NIP-78).
 - [ ] Search: local first, then search relays; keep results as a column.
