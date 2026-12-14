@@ -91,6 +91,11 @@ needs polish as you go; one combined list afterwards is all that's needed.
   the tray warns to check with them first), a new deck of columns and widgets, and a widget column.
 - [ ] Audio rooms you start use the first server in your kind 10112 list (Nests' audio-server list;
   auth must be on the same site), else Nests' own.
+- [ ] Starting an audio room: add a cover image (upload or address, with a preview), hashtags, and
+  Now or Schedule for later (a time already past is refused). The room shows its cover across the
+  top; a planned room says when it starts, and its host can Go live now (joins on stage) or cancel
+  it. Planned rooms, Nests' too, no longer show as ended. The Live now widget has an Upcoming
+  section: streams and rooms starting in the next week, soonest first.
 - [ ] Attestor proficiency (kind 11871): profiles' About tab shows what someone says they can verify;
   Settings › Compromised key › "I check key migrations for people I know" publishes yours; the
   compromised-key wizard marks friends who verify key moves.
