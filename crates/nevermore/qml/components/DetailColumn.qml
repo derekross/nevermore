@@ -25,6 +25,10 @@ Item {
             Actions.notify("That link is a secret key. Never share it, and treat that key as compromised.")
             return
         }
+        if (spec === "unsupported") {
+            Actions.notify("Nevermore can't open that kind of post yet.")
+            return
+        }
         if (spec.length === 0 || spec === current) return
         stack = stack.concat([spec])
     }

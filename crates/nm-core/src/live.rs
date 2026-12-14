@@ -174,6 +174,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shared_stream_link_opens_in_the_live_view() {
+        // A note linking a stream (nostr:naddr…): the app turns it into
+        // "live:<kind:pubkey:d>", which must parse back to the same stream.
+        let naddr = "naddr1qqjrxdty8p3nsdny943njvek956rwvnp94skyepk943nzvf4xgcnyce5xq6rqqgwwaehxw309ahx7uewd3hkctczyrm2yku87lnmajdxj83hs5d3k4a8kj06qza5xy5qxqcq9gltefyfzqcyqqq8vecf2t26l";
+        let Some(crate::LinkTarget::Address(c)) = crate::resolve_link(&format!("nostr:{naddr}")) else {
+            panic!("an naddr is an address")
+        };
+        assert_eq!(c.kind.as_u16(), 30311);
+        let back = parse_address(&c.to_string()).expect("the live view reads it");
+        assert_eq!(back, c);
+        assert_eq!(back.identifier, "35d8c86d-c936-472a-abd6-c115212c4040");
+    }
+
+    #[test]
     fn streams_parse_and_name_their_host() {
         let service = Keys::generate();
         let streamer = Keys::generate().public_key();

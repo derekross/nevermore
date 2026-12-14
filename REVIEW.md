@@ -167,6 +167,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Cards: pictures, video, highlights, polls (vote), calendar events (RSVP),
       listings, git, Zapstore apps, nsites (open in the browser).
 - [ ] Widgets and dashboards: "build me a morning dashboard".
+- [ ] Links to live streams and audio rooms inside a note ("↗ a live stream") open the live view.
+  Links to kinds Nevermore can't show yet say so instead of doing nothing.
 - [x] People to follow widget: hover someone and an ✕ appears on the right; click it and they leave
   the list and are never suggested again (kept in your settings, synced if you sync them).
 - [x] Your week widget: under the totals, a chart of the seven days ending today (your local days),

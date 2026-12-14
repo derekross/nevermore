@@ -155,8 +155,11 @@ impl qobject::Nav {
             Some(LinkTarget::Address(c)) if c.kind == Kind::LongFormTextNote => {
                 format!("article:{}", nm_core::articles::ArticleRef::Address(c).spec())
             }
-            // Other addresses get their own views in M4.
-            Some(LinkTarget::Address(_)) | None => String::new(),
+            // Live streams and audio rooms open in the live view.
+            Some(LinkTarget::Address(c)) if matches!(c.kind.as_u16(), 30311 | 30312) => format!("live:{c}"),
+            // Nothing in the app shows these yet; the caller says so.
+            Some(LinkTarget::Address(_)) => "unsupported".into(),
+            None => String::new(),
         };
         QString::from(spec.as_str())
     }
