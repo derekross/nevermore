@@ -36,6 +36,8 @@ img-parts = "0.4"
 nwc = { version = "0.45", default-features = false }
 # Language of a post, for column language filters (offline, no model files).
 whatlang = "0.16"
+# Spell check (Hunspell dictionaries, pure Rust).
+spellbook = "0.4"
 bech32 = "0.12"
 base64 = "0.22"
 bytes = "1"

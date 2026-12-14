@@ -35,6 +35,8 @@ pub mod qobject {
         #[qproperty(QString, relay_details_json, cxx_name = "relayDetailsJson", READ, NOTIFY = settings_changed)]
         /// NIP-42 sign-in: {"requests": [url], "allowed": [url]}.
         #[qproperty(QString, relay_auth_json, cxx_name = "relayAuthJson", READ, NOTIFY = settings_changed)]
+        /// Spell check: {"languages": [...], "setting": "", "active": "en_US"|null}.
+        #[qproperty(QString, spell_json, cxx_name = "spellJson", READ, NOTIFY = settings_changed)]
         /// Proxy settings: {"mode": "off"|"all"|"onion", "proxy": "ip:port",
         /// "running": the mode in use since startup}.
         #[qproperty(QString, network_json, cxx_name = "networkJson", READ, NOTIFY = settings_changed)]
@@ -73,6 +75,13 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setRelayAuthPolicy"]
         fn set_relay_auth_policy(self: Pin<&mut Session>, policy: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadSpell"]
+        fn load_spell(self: Pin<&mut Session>);
+        /// "" (the system's language), "off", or a dictionary ("de_DE").
+        #[qinvokable]
+        #[cxx_name = "setSpellLanguage"]
+        fn set_spell_language(self: Pin<&mut Session>, language: &QString);
         /// Save proxy settings (they apply after a restart).
         #[qinvokable]
         #[cxx_name = "setNetwork"]
@@ -140,6 +149,7 @@ pub struct SessionRust {
     relay_pending: QString,
     relay_details_json: QString,
     relay_auth_json: QString,
+    spell_json: QString,
     network_json: QString,
     network_error: QString,
     relay_error: QString,
@@ -163,6 +173,7 @@ impl Default for SessionRust {
             relay_pending: QString::default(),
             relay_details_json: QString::from("{}"),
             relay_auth_json: QString::from("{}"),
+            spell_json: QString::from("{}"),
             network_json: QString::from("{}"),
             network_error: QString::default(),
             relay_error: QString::default(),
@@ -323,6 +334,36 @@ impl qobject::Session {
             let auth = auth_json(&core).await;
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().relay_auth_json = QString::from(auth.as_str());
+                this.settings_changed();
+            });
+        });
+    }
+
+    pub fn load_spell(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let json = spell_json(&core).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().spell_json = QString::from(json.as_str());
+                this.settings_changed();
+            });
+        });
+    }
+
+    pub fn set_spell_language(self: Pin<&mut Self>, language: &QString) {
+        let Some(core) = app::core() else { return };
+        let language = language.to_string();
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.spell_language = language;
+            if let Err(e) = core.set_prefs(prefs).await {
+                tracing::warn!("couldn't change the spell check language: {e}");
+            }
+            let json = spell_json(&core).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().spell_json = QString::from(json.as_str());
                 this.settings_changed();
             });
         });
@@ -491,6 +532,16 @@ impl cxx_qt::Initialize for qobject::Session {
             }
         });
     }
+}
+
+async fn spell_json(core: &std::sync::Arc<nm_core::Core>) -> String {
+    serde_json::json!({
+        "languages": core.spell_languages(),
+        "setting": core.prefs().await.spell_language,
+        "active": core.spell_language().await,
+        "words": core.prefs().await.spell_words.len(),
+    })
+    .to_string()
 }
 
 async fn auth_json(core: &std::sync::Arc<nm_core::Core>) -> String {

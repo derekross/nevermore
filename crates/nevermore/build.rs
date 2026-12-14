@@ -55,6 +55,7 @@ const QML: &[&str] = &[
     "qml/components/QuoteCard.qml",
     "qml/components/NotePreview.qml",
     "qml/components/WeekChart.qml",
+    "qml/components/SpellCheck.qml",
     "qml/components/RavenMark.qml",
     "qml/components/ReportDialog.qml",
     "qml/components/SearchBox.qml",
@@ -186,6 +187,7 @@ fn main() {
             "src/editor.rs",
             "src/vault.rs",
             "src/confirm.rs",
+            "src/spell.rs",
         ])
         .qrc_resources(QResources::new().resource(fonts))
         .build();

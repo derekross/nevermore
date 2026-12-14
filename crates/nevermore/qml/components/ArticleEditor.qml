@@ -381,6 +381,9 @@ Popup {
                         onTextEdited: editor.touched()
                         Keys.onReturnPressed: (editor.visual ? visualArea : sourceArea).forceActiveFocus()
                         Accessible.name: "Title"
+                        SpellCheck { id: titleSpell; editor: titleField }
+                        ContextMenu.menu: titleSpell.menu
+                        ContextMenu.onRequested: (p) => titleSpell.prepare(p)
                     }
                     BarButton {
                         text: prefs.details ? "Hide details" : "Details"
@@ -498,6 +501,13 @@ Popup {
                         if (e.matches(StandardKey.Paste) && writer.pasteImage("inline")) e.accepted = true
                     }
                     MentionPopup { id: visualMentions; editor: visualArea; literal: true }
+                    SpellCheck {
+                        id: visualSpell
+                        editor: visualArea
+                        pasteWith: () => { if (!writer.pasteImage("inline")) visualArea.paste() }
+                    }
+                    ContextMenu.menu: visualSpell.menu
+                    ContextMenu.onRequested: (p) => visualSpell.prepare(p)
                 }
             }
 
@@ -534,6 +544,13 @@ Popup {
                             if (e.matches(StandardKey.Paste) && writer.pasteImage("inline")) e.accepted = true
                         }
                         MentionPopup { id: sourceMentions; editor: sourceArea; literal: true }
+                        SpellCheck {
+                            id: sourceSpell
+                            editor: sourceArea
+                            pasteWith: () => { if (!writer.pasteImage("inline")) sourceArea.paste() }
+                        }
+                        ContextMenu.menu: sourceSpell.menu
+                        ContextMenu.onRequested: (p) => sourceSpell.prepare(p)
                     }
                 }
                 Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Skin.line }

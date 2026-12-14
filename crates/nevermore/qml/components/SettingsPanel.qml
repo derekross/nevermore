@@ -865,6 +865,41 @@ Popup {
                     }
                     Quiet { text: "\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way." }
 
+                    // ---- Spell check
+                    SectionTitle { text: "Spell check" }
+                    readonly property var spell: JSON.parse(Session.spellJson || "{}")
+                    Component.onCompleted: Session.loadSpell()
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: [{ key: "", label: "System language" }]
+                                .concat((parent.parent.spell.languages || []).map(l => ({ key: l, label: l.replace("_", "-") })))
+                                .concat([{ key: "off", label: "Off" }])
+                            SmallButton {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: (parent.parent.spell.setting || "") === modelData.key
+                                onClicked: Session.setSpellLanguage(modelData.key)
+                                Accessible.name: "Spell check: " + modelData.label
+                                background: Rectangle { implicitHeight: 34; implicitWidth: Math.max(90, parent.contentItem.implicitWidth + 28); radius: Skin.pill > 0 ? 17 : 0
+                                    color: parent.checked ? Skin.accent : "transparent"
+                                    border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
+                                contentItem: Text {
+                                    textFormat: Text.PlainText; text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                    font.family: Skin.bodyFont; font.pixelSize: 13
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
+                        }
+                    }
+                    Quiet {
+                        text: (parent.spell.active ? "Checking in " + parent.spell.active.replace("_", "-") + ". " : "Spell check is off. ")
+                            + "Right-click an underlined word for suggestions or to add it to your dictionary"
+                            + (parent.spell.words > 0 ? " (" + parent.spell.words + (parent.spell.words === 1 ? " word" : " words") + " so far, synced with your settings)" : "")
+                            + ". English (US) is built in; other languages need a Hunspell dictionary installed (on Arch: hunspell-de, hunspell-es_any, …). Everything is checked on this computer."
+                    }
+
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

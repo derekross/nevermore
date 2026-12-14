@@ -291,6 +291,13 @@ Popup {
                     }
                 }
                 MentionPopup { id: mentions; editor: editor }
+                SpellCheck {
+                    id: spell
+                    editor: editor
+                    pasteWith: () => { if (!(composer.mode === "note" && !composer.sending && Actions.pasteMedia())) editor.paste() }
+                }
+                ContextMenu.menu: spell.menu
+                ContextMenu.onRequested: (p) => spell.prepare(p)
             }
         }
 

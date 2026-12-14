@@ -319,6 +319,9 @@ Item {
                 background: Rectangle { implicitHeight: 38; color: Skin.inset; radius: Skin.pill > 0 ? 19 : 2
                     border.width: box.activeFocus ? 2 : 1; border.color: box.activeFocus ? Skin.link : Skin.line }
                 Accessible.name: "Ask Lenore"
+                SpellCheck { id: askSpell; editor: box }
+                ContextMenu.menu: askSpell.menu
+                ContextMenu.onRequested: (p) => askSpell.prepare(p)
             }
             Button {
                 id: sendStop

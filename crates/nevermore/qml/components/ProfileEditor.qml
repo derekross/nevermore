@@ -78,6 +78,10 @@ Popup {
                             background: Rectangle { color: Skin.inset; radius: Skin.radius / 3
                                 border.width: field.activeFocus ? 2 : 1; border.color: field.activeFocus ? Skin.link : Skin.line }
                             Accessible.name: modelData.label
+                            // Names, addresses and links aren't prose: only About is checked.
+                            SpellCheck { id: fieldSpell; editor: field; checking: !!modelData.multi }
+                            ContextMenu.menu: fieldSpell.menu
+                            ContextMenu.onRequested: (p) => fieldSpell.prepare(p)
                         }
                     }
                 }

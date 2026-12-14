@@ -32,6 +32,7 @@ mod qr;
 mod rows;
 mod rsvp;
 mod session;
+mod spell;
 mod timeline;
 mod vault;
 mod widget;

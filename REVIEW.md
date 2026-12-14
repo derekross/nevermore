@@ -173,6 +173,13 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Relay sign-in (Settings › Relays › Relay sign-in): "Only relays I allow" (default), "Also my
   own relays" (your 10002/10050/10007 lists and Settings' relays) or "Any relay that asks" (warns).
   Relays that asked earlier and are now covered reconnect and sign in; the rest stay as requests.
+- [ ] Spell check everywhere you write (notes and replies, DMs, article title and body in both
+  modes, profile About, live chat, Lenore's box): misspelled words get a wavy underline a moment
+  after you stop typing; links, nostr: references, @mentions, #hashtags, :emoji:, code, acronyms and
+  MixedCase words are left alone. Right-click one: suggestions replace it, "Add to dictionary"
+  clears it (and syncs with your settings); Cut/Copy/Paste/Select all are always there, and Paste
+  in the composer and article editor still attaches a copied picture. Settings › Posting › Spell
+  check: System language, any installed dictionary, or Off.
 - [ ] Quote a note with your own text above it: it posts (it used to fail silently).
 - [ ] Links to live streams and audio rooms inside a note ("↗ a live stream") open the live view.
   Links to kinds Nevermore can't show yet say so instead of doing nothing.

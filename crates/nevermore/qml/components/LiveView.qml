@@ -227,6 +227,9 @@ Item {
             onAccepted: live.send(text)
             background: Rectangle { implicitHeight: 36; color: Skin.inset; radius: Skin.pill > 0 ? 18 : 2
                 border.width: chatBox.activeFocus ? 2 : 1; border.color: chatBox.activeFocus ? Skin.link : Skin.line }
+            SpellCheck { id: chatSpell; editor: chatBox }
+            ContextMenu.menu: chatSpell.menu
+            ContextMenu.onRequested: (p) => chatSpell.prepare(p)
         }
     }
 }

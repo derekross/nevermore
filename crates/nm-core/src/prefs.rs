@@ -67,6 +67,10 @@ pub struct Prefs {
     /// Where else to sign in when asked: "allowed" (only `auth_relays`),
     /// "mine" (also your own relays) or "any".
     pub auth_policy: String,
+    /// Spell check language ("en_US", …): "" = the system's, "off" = none.
+    pub spell_language: String,
+    /// Words you added to your dictionary.
+    pub spell_words: Vec<String>,
     /// A local LLM for column rules: an OpenAI-compatible address on this
     /// computer or your network (Ollama: http://127.0.0.1:11434/v1).
     pub classifier_url: String,
@@ -115,6 +119,8 @@ impl Default for Prefs {
             reactions: DEFAULT_REACTIONS.iter().map(|r| r.to_string()).collect(),
             auth_relays: Vec::new(),
             auth_policy: "allowed".into(),
+            spell_language: String::new(),
+            spell_words: Vec::new(),
             classifier_url: "http://127.0.0.1:11434/v1".into(),
             classifier_model: String::new(),
         }
@@ -145,6 +151,16 @@ impl Prefs {
             .filter(|u| u.starts_with("wss://") || u.starts_with("ws://"))
             .collect();
         self.auth_policy = crate::relay_auth::Policy::parse(&self.auth_policy).as_str().to_string();
+        self.spell_words.retain(|w| {
+            let w = w.trim();
+            !w.is_empty() && w.chars().count() <= 64 && !w.chars().any(char::is_whitespace)
+        });
+        self.spell_words.sort();
+        self.spell_words.dedup();
+        self.spell_words.truncate(10_000);
+        if self.spell_language.chars().count() > 32 || self.spell_language.contains(['/', '\\', '.']) {
+            self.spell_language.clear();
+        }
         self.auth_relays.sort();
         self.auth_relays.dedup();
         self.safelist.retain(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));

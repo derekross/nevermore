@@ -335,6 +335,9 @@ Item {
                         messages.send(box.text)
                     }
                     Accessible.name: "Message"
+                    SpellCheck { id: boxSpell; editor: box }
+                    ContextMenu.menu: boxSpell.menu
+                    ContextMenu.onRequested: (p) => boxSpell.prepare(p)
                 }
             }
             Button {
