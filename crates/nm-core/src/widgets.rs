@@ -42,6 +42,33 @@ pub struct Week {
     pub notes: u32,
     /// Your post with the most reactions, reposts and zaps.
     pub best: Option<String>,
+    /// The same counts for each local calendar day, oldest first; the
+    /// last is today.
+    pub days: Vec<Day>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Day {
+    pub notes: u32,
+    pub replies: u32,
+    pub reactions: u32,
+    pub reposts: u32,
+    pub zaps: u32,
+    pub sats: u64,
+}
+
+/// Where `at` falls among the seven local days ending today (0 = six days
+/// ago, 6 = today), for a clock `utc_offset` seconds east of UTC.
+fn day_index(at: u64, now: u64, utc_offset: i64) -> Option<usize> {
+    let day = |t: u64| (t as i64 + utc_offset).div_euclid(86_400);
+    let back = day(now) - day(at);
+    (0..7).contains(&back).then(|| (6 - back) as usize)
+}
+
+/// The start of the oldest of those seven local days (unix seconds).
+fn week_start(now: u64, utc_offset: i64) -> u64 {
+    let local = now as i64 + utc_offset;
+    (local - local.rem_euclid(86_400) - 6 * 86_400 - utc_offset).max(0) as u64
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,7 +90,8 @@ impl Core {
         let _ = self.client.fetch_events(filter).timeout(Duration::from_secs(8)).await;
     }
 
-    /// People your follows follow (at least two of them), not muted.
+    /// People your follows follow (at least two of them), not muted and not
+    /// closed by you (`hide_suggestion`).
     pub async fn suggest_people(&self, limit: usize) -> Vec<Suggestion> {
         // Right after start the web of trust is still being built.
         for _ in 0..40 {
@@ -73,19 +101,32 @@ impl Core {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         let mutes = self.mutes().await;
+        let hidden: std::collections::HashSet<String> = self.prefs().await.hidden_suggestions.into_iter().collect();
         let picks = {
             use nm_trust::provider::{RankCards, TrustProvider, recommend};
             let t = self.trust.read().await;
             let cards = RankCards(&t.provider_ranks);
             let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
-            recommend(&providers, limit * 2)
+            recommend(&providers, limit * 2 + hidden.len().min(limit * 8))
         };
         picks
             .into_iter()
-            .filter(|(pk, _)| !mutes.people.contains(pk))
+            .filter(|(pk, _)| !mutes.people.contains(pk) && !hidden.contains(&pk.to_hex()))
             .take(limit)
             .map(|(pk, n)| Suggestion { pubkey: pk.to_hex(), followed_by: n })
             .collect()
+    }
+
+    /// Close someone in "People to follow": kept in your settings (synced
+    /// with them, if you sync), so they're never suggested again.
+    pub async fn hide_suggestion(self: &std::sync::Arc<Self>, pk: PublicKey) -> Result<(), crate::CoreError> {
+        let mut prefs = self.prefs().await;
+        let hex = pk.to_hex();
+        if !prefs.hidden_suggestions.contains(&hex) {
+            prefs.hidden_suggestions.push(hex);
+            self.set_prefs(prefs).await?;
+        }
+        Ok(())
     }
 
     /// Streams live now and open rooms, hosted by you or people you follow
@@ -168,9 +209,12 @@ impl Core {
     }
 
     /// Your last seven days: what you posted and what came back.
-    pub async fn my_week(&self) -> Week {
+    /// Your week: the seven local calendar days ending today, for a clock
+    /// `utc_offset` seconds east of UTC.
+    pub async fn my_week(&self, utc_offset: i64) -> Week {
         let Some(me) = self.account().await else { return Week::default() };
-        let since = Timestamp::now() - Duration::from_secs(7 * 24 * 3600);
+        let now = Timestamp::now().as_secs();
+        let since = Timestamp::from(week_start(now, utc_offset));
         let _ = tokio::join!(
             self.warm(
                 Filter::new()
@@ -225,13 +269,30 @@ impl Core {
             .await
             .map(|s| s.into_iter().collect())
             .unwrap_or_default();
-        let mut w = Week { notes: mine.len() as u32, ..Default::default() };
+        let mut w = Week { notes: mine.len() as u32, days: vec![Day::default(); 7], ..Default::default() };
+        let day_of = |e: &Event| day_index(e.created_at.as_secs(), now, utc_offset);
+        for e in &mine {
+            if let Some(d) = day_of(e) {
+                w.days[d].notes += 1;
+            }
+        }
         let mut score: HashMap<EventId, u32> = HashMap::new();
         for e in back.iter().filter(|e| e.pubkey != me) {
             let target = e.tags.event_ids().last();
+            let mut spare = Day::default();
+            let day = match day_of(e) {
+                Some(d) => &mut w.days[d],
+                None => &mut spare,
+            };
             match e.kind {
-                Kind::Reaction => w.reactions += 1,
-                Kind::Repost | Kind::GenericRepost => w.reposts += 1,
+                Kind::Reaction => {
+                    w.reactions += 1;
+                    day.reactions += 1;
+                }
+                Kind::Repost | Kind::GenericRepost => {
+                    w.reposts += 1;
+                    day.reposts += 1;
+                }
                 Kind::ZapReceipt => {
                     let facts = match self.verify_zap(e).await {
                         Ok(Some(f)) => Some(f),
@@ -241,9 +302,14 @@ impl Core {
                     if let Some(facts) = facts {
                         w.zaps += 1;
                         w.sats += facts.msats / 1000;
+                        day.zaps += 1;
+                        day.sats += facts.msats / 1000;
                     }
                 }
-                _ => w.replies += 1,
+                _ => {
+                    w.replies += 1;
+                    day.replies += 1;
+                }
             }
             if let Some(t) = target
                 && mine.iter().any(|m| m.id == t)
@@ -370,4 +436,26 @@ pub struct SavedSearch {
     /// Matches stored in the last 24 hours.
     pub today: usize,
     pub newest: Option<Event>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_follow_the_local_calendar() {
+        // 2026-12-14 15:00 UTC is 10:00 in New York (UTC-5).
+        let now = 1_797_260_400;
+        let ny = -5 * 3600;
+        assert_eq!(day_index(now, now, ny), Some(6));
+        // 04:59 UTC on the 14th is still the 13th in New York.
+        assert_eq!(day_index(now - 10 * 3600 - 60, now, ny), Some(5));
+        assert_eq!(day_index(now - 10 * 3600 + 60, now, ny), Some(6));
+        // The week starts at local midnight six days back, and nothing before it counts.
+        let start = week_start(now, ny);
+        assert_eq!((start as i64 + ny).rem_euclid(86_400), 0);
+        assert_eq!(day_index(start, now, ny), Some(0));
+        assert_eq!(day_index(start - 1, now, ny), None);
+        assert_eq!(day_index(now + 86_400, now, ny), None);
+    }
 }

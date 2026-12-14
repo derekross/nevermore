@@ -19,6 +19,15 @@ Flickable {
     contentWidth: availableWidth
 
     Widget { id: widget; Component.onCompleted: load(wv.kind) }
+    // Your week's lines: one per count, in the skin's colours.
+    readonly property var weekSeries: [
+        { key: "notes", label: "posts", color: Skin.accent },
+        { key: "replies", label: "replies", color: Skin.text },
+        { key: "reactions", label: "reactions", color: Skin.danger },
+        { key: "reposts", label: "reposts", color: Skin.live },
+        { key: "zaps", label: "zaps", color: Skin.warn }
+    ]
+    property var weekHidden: []
     readonly property var d: JSON.parse(widget.dataJson || (wv.kind === "stats" || wv.kind === "trending" || wv.kind === "summary" ? "{}" : "[]"))
 
     /// A start time: "Today 7:00 PM", "Tomorrow 7:00 PM", "Sat 7:00 PM",
@@ -46,6 +55,7 @@ Flickable {
     component Row2: Rectangle {
         id: r
         property alias content: inner.data
+        readonly property bool hovered: hov.hovered
         signal tapped()
         Layout.fillWidth: true
         implicitHeight: inner.implicitHeight + 16
@@ -112,6 +122,7 @@ Flickable {
         Repeater {
             model: wv.kind === "people" ? wv.d : []
             Row2 {
+                id: pr
                 required property var modelData
                 onTapped: wv.linkActivated("profile:" + modelData.pubkey)
                 content: [
@@ -122,6 +133,16 @@ Flickable {
                         Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
                             color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; font.weight: Font.DemiBold }
                         Muted { Layout.fillWidth: true; text: "Followed by " + modelData.followed_by + " you follow" }
+                    },
+                    // Close: shown on hover (or keyboard focus); they're never suggested again.
+                    IconButton {
+                        id: hideBtn
+                        implicitWidth: 28
+                        implicitHeight: 28
+                        iconPath: Icons.close
+                        label: "Don't suggest " + pr.modelData.name
+                        opacity: pr.hovered || hideBtn.visualFocus ? 1 : 0
+                        onClicked: widget.dismiss(pr.modelData.pubkey)
                     }
                 ]
             }
@@ -174,7 +195,8 @@ Flickable {
             }
         }
 
-        // Your week.
+        // Your week: the totals (each also a key for its line below; tap
+        // one to hide or show its line), then the week day by day.
         GridLayout {
             visible: wv.kind === "stats" && wv.d.notes !== undefined
             Layout.fillWidth: true
@@ -182,18 +204,39 @@ Flickable {
             rowSpacing: 12
             columnSpacing: 8
             Repeater {
-                model: wv.kind === "stats" ? [
-                    { n: wv.d.notes, label: "posts" }, { n: wv.d.replies, label: "replies" }, { n: wv.d.reactions, label: "reactions" },
-                    { n: wv.d.reposts, label: "reposts" }, { n: wv.d.zaps, label: "zaps" }, { n: wv.d.sats, label: "sats" }
-                ] : []
+                model: wv.kind === "stats" ? wv.weekSeries.concat([{ key: "sats", label: "sats", color: "" }]) : []
                 ColumnLayout {
+                    id: tile
                     required property var modelData
+                    readonly property bool charted: modelData.color !== ""
+                    readonly property bool off: wv.weekHidden.indexOf(modelData.key) >= 0
                     Layout.fillWidth: true
                     spacing: 0
-                    Text { textFormat: Text.PlainText; text: (modelData.n || 0).toLocaleString(Qt.locale(), "f", 0); color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 24; font.weight: Skin.titleWeight }
-                    Muted { text: modelData.label }
+                    opacity: tile.off ? 0.45 : 1
+                    Text { textFormat: Text.PlainText; text: (wv.d[tile.modelData.key] || 0).toLocaleString(Qt.locale(), "f", 0); color: Skin.text; font.family: Skin.displayFont; font.pixelSize: 24; font.weight: Skin.titleWeight }
+                    RowLayout {
+                        spacing: 5
+                        Rectangle { visible: tile.charted; width: 8; height: 8; radius: 4; color: tile.charted ? tile.modelData.color : "transparent" }
+                        Muted { text: tile.modelData.label }
+                    }
+                    HoverHandler { enabled: tile.charted; cursorShape: Qt.PointingHandCursor }
+                    TapHandler {
+                        enabled: tile.charted
+                        onTapped: wv.weekHidden = tile.off ? wv.weekHidden.filter(k => k !== tile.modelData.key)
+                                                           : wv.weekHidden.concat([tile.modelData.key])
+                    }
+                    Accessible.role: tile.charted ? Accessible.CheckBox : Accessible.StaticText
+                    Accessible.name: tile.modelData.label + (tile.charted ? (tile.off ? ", line hidden" : ", line shown") : "")
                 }
             }
+        }
+        WeekChart {
+            visible: wv.kind === "stats" && (wv.d.days || []).length > 0
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            days: wv.d.days || []
+            series: wv.weekSeries
+            hidden: wv.weekHidden
         }
         Muted { visible: wv.kind === "stats" && !!wv.d.best; Layout.topMargin: 8; text: "Your most popular post this week:" }
         Row2 {

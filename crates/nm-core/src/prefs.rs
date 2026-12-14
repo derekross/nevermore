@@ -57,6 +57,8 @@ pub struct Prefs {
     pub ai_model: String,
     /// Authors you marked "not spam" (hex): spam filters never apply to them.
     pub safelist: Vec<String>,
+    /// People you closed in "People to follow" (hex): never suggested again.
+    pub hidden_suggestions: Vec<String>,
     /// Your reactions, in order (up to six). The first is what a click or
     /// `f` sends; the rest are a press-and-hold away.
     pub reactions: Vec<String>,
@@ -106,6 +108,7 @@ impl Default for Prefs {
             ai_backend: String::new(),
             ai_model: String::new(),
             safelist: Vec::new(),
+            hidden_suggestions: Vec::new(),
             reactions: DEFAULT_REACTIONS.iter().map(|r| r.to_string()).collect(),
             auth_relays: Vec::new(),
             classifier_url: "http://127.0.0.1:11434/v1".into(),
@@ -143,6 +146,10 @@ impl Prefs {
         self.safelist.sort();
         self.safelist.dedup();
         self.safelist.truncate(2000);
+        self.hidden_suggestions.retain(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        self.hidden_suggestions.sort();
+        self.hidden_suggestions.dedup();
+        self.hidden_suggestions.truncate(5000);
         let mut reactions: Vec<String> = Vec::new();
         for r in self.reactions.iter().map(|r| r.trim().to_string()) {
             if valid_reaction(&r) && !reactions.contains(&r) && reactions.len() < 6 {

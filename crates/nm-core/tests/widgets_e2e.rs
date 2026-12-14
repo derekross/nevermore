@@ -93,8 +93,12 @@ async fn widgets_from_the_network() {
     assert!(t.hashtags.iter().any(|(h, n)| h == "rust" && *n == 2), "{:?}", t.hashtags);
     assert!(t.notes.iter().any(|(id, n)| *id == passed.id.to_hex() && *n == 2), "{:?}", t.notes);
 
-    let w = core.my_week().await;
+    let w = core.my_week(0).await;
     assert_eq!((w.notes, w.reactions), (1, 1));
+    // Day by day: seven days, and what happened just now is today's.
+    assert_eq!(w.days.len(), 7);
+    assert_eq!((w.days[6].notes, w.days[6].reactions), (1, 1));
+    assert_eq!(w.days.iter().map(|d| d.notes).sum::<u32>(), w.notes);
     assert_eq!(w.best.as_deref(), Some(mine.id.to_hex().as_str()));
 
     // A search kept as a column: the "borrowing" notes are stored (trending

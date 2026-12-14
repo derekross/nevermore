@@ -25,6 +25,9 @@ pub mod qobject {
         /// Fetch again; for the summary, ask the assistant for a new one.
         #[qinvokable]
         fn refresh(self: Pin<&mut Widget>);
+        /// People to follow: close someone; they're never suggested again.
+        #[qinvokable]
+        fn dismiss(self: Pin<&mut Widget>, pubkey_hex: &QString);
     }
 
     impl cxx_qt::Threading for Widget {}
@@ -246,14 +249,14 @@ async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, Str
             ))
         }
         "stats" => {
-            let w = core.my_week().await;
+            let w = core.my_week(cxx_qt_lib::QDateTime::current_date_time().offset_from_utc() as i64).await;
             let best = match w.best.as_deref().and_then(|h| EventId::from_hex(h).ok()) {
                 Some(id) => core.event(&id).await.map(|e| json!({ "id": e.id.to_hex(), "text": snippet(&e) })),
                 None => None,
             };
             Ok(json!({
                 "notes": w.notes, "replies": w.replies, "reactions": w.reactions, "reposts": w.reposts,
-                "zaps": w.zaps, "sats": w.sats, "best": best,
+                "zaps": w.zaps, "sats": w.sats, "best": best, "days": w.days,
             }))
         }
         "trending" => {
@@ -406,6 +409,28 @@ impl qobject::Widget {
 
     pub fn refresh(self: Pin<&mut Self>) {
         self.run(true);
+    }
+
+    pub fn dismiss(mut self: Pin<&mut Self>, pubkey_hex: &QString) {
+        let hex = pubkey_hex.to_string();
+        let Ok(pk) = PublicKey::from_hex(&hex) else { return };
+        // Gone from the list at once; the saved list keeps it gone.
+        if let Ok(Value::Array(mut rows)) = serde_json::from_str::<Value>(&self.data_json.to_string()) {
+            rows.retain(|r| r["pubkey"].as_str() != Some(hex.as_str()));
+            self.as_mut().rust_mut().data_json = QString::from(&Value::Array(rows).to_string());
+            self.as_mut().changed();
+        }
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            if let Err(e) = core.hide_suggestion(pk).await {
+                let msg = QString::from(&format!("Couldn't save that: {e}"));
+                let _ = qt.queue(move |mut this| {
+                    this.as_mut().rust_mut().error = msg;
+                    this.as_mut().changed();
+                });
+            }
+        });
     }
 }
 
