@@ -65,7 +65,20 @@ async fn file_round_trip() {
     assert_eq!(tag("file-type"), "image/jpeg");
     assert_eq!(tag("encryption-algorithm"), "aes-gcm");
     assert!(rumor.tags.iter().all(|t| t.kind() != "client"), "no client tag in private messages");
-    let stored = reqwest::get(&rumor.content).await.unwrap().bytes().await.unwrap();
+    // nak's test Blossom server can answer a moment before the blob is
+    // stored: give it a few tries before judging.
+    let mut stored = Default::default();
+    let mut status = None;
+    for _ in 0..20 {
+        let r = reqwest::get(&rumor.content).await.unwrap();
+        status = Some(r.status());
+        stored = r.bytes().await.unwrap();
+        if status.is_some_and(|s| s.is_success()) && !stored.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    assert!(!stored.is_empty(), "the file never downloaded (last status {status:?})");
     assert_eq!(hex::encode(Sha256::digest(&stored)), tag("x"));
     assert!(!stored.windows(18).any(|w| w == b"the picture itself"), "the server only has ciphertext");
     let key = hex::decode(tag("decryption-key")).unwrap();
