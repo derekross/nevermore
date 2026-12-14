@@ -158,9 +158,30 @@ async fn goals_raids_clips_and_your_audio_server() {
     let kinds: Vec<u16> = chat.iter().map(|e| e.kind.as_u16()).collect();
     assert!(kinds.contains(&1312) && kinds.contains(&1313), "{kinds:?}");
 
-    let (room, _) = core.create_room("Test room", "").await.unwrap();
+    let (room, _) = core.create_room("Test room", "", &Default::default()).await.unwrap();
     assert_eq!(room.server, "https://moq.audio.test:4443");
     assert_eq!(room.auth, "https://moq-auth.audio.test");
     assert!(room.auth_matches_server());
+    assert!(room.is_live());
+
+    // Planned for an hour from now, with a cover and hashtags; then live.
+    let later = Timestamp::now().as_secs() + 3600;
+    let options = nm_core::nests::RoomOptions {
+        image: "https://img.test/cover.jpg".into(),
+        hashtags: "#Nostr, music".into(),
+        starts: Some(later),
+    };
+    let (planned, published) = core.create_room("Later room", "", &options).await.unwrap();
+    assert_eq!((planned.status.as_str(), planned.starts), ("planned", later));
+    assert_eq!(planned.image, "https://img.test/cover.jpg");
+    let tags: Vec<String> = published.event.tags.hashtags().map(String::from).collect();
+    assert_eq!(tags, ["nostr", "music"]);
+    core.edit_room(&planned.address, Some("live"), None).await.unwrap();
+    let (now_live, _) = core.room(&planned.address).await.unwrap();
+    assert!(now_live.is_live());
+    assert!(now_live.starts < later, "going live starts it now");
+    // A start time that has already passed is refused.
+    let past = nm_core::nests::RoomOptions { starts: Some(1_000), ..Default::default() };
+    assert!(core.create_room("Old room", "", &past).await.is_err());
     core.shutdown().await;
 }

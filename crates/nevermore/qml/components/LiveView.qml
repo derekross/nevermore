@@ -41,6 +41,18 @@ Item {
             claim: true
             preferMpv: true
         }
+        // A room's cover image (from people you follow, or with strangers'
+        // media allowed).
+        Image {
+            id: roomCover
+            visible: live.room && live.image.length > 0 && (live.trusted || MediaPrefs.strangerMedia) && status === Image.Ready
+            Layout.fillWidth: true
+            Layout.preferredHeight: visible ? Math.min(220, Math.round(width * 9 / 21)) : 0
+            source: live.room && (live.trusted || MediaPrefs.strangerMedia) ? live.image : ""
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            clip: true
+        }
         NestPanel {
             visible: live.room
             Layout.fillWidth: true

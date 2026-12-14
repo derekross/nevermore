@@ -295,7 +295,14 @@ pub mod qobject {
         /// Start an audio room you host (Nests); `roomStarted` follows.
         #[qinvokable]
         #[cxx_name = "startRoom"]
-        fn start_room(self: Pin<&mut Actions>, title: &QString, summary: &QString);
+        fn start_room(
+            self: Pin<&mut Actions>,
+            title: &QString,
+            summary: &QString,
+            image: &QString,
+            hashtags: &QString,
+            starts: i64,
+        );
         #[qsignal]
         #[cxx_name = "roomStarted"]
         fn room_started(self: Pin<&mut Actions>, address: QString);
@@ -1433,14 +1440,27 @@ impl qobject::Actions {
         });
     }
 
-    pub fn start_room(mut self: Pin<&mut Self>, title: &QString, summary: &QString) {
+    /// `starts`: unix seconds, or 0 for now.
+    pub fn start_room(
+        mut self: Pin<&mut Self>,
+        title: &QString,
+        summary: &QString,
+        image: &QString,
+        hashtags: &QString,
+        starts: i64,
+    ) {
         let (title, summary) = (title.to_string(), summary.to_string());
+        let options = nm_core::nests::RoomOptions {
+            image: image.to_string(),
+            hashtags: hashtags.to_string(),
+            starts: (starts > 0).then_some(starts as u64),
+        };
         let Some(core) = app::core() else { return };
         self.as_mut().rust_mut().busy = true;
         self.as_mut().changed();
         let qt = self.qt_thread();
         app::spawn(async move {
-            let result = core.create_room(&title, &summary).await;
+            let result = core.create_room(&title, &summary, &options).await;
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().busy = false;
                 match result {

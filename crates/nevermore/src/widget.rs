@@ -240,7 +240,7 @@ async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, Str
                     .zip(&pks)
                     .map(|(x, pk)| json!({
                         "address": x.address, "title": x.title, "image": x.image, "viewers": x.viewers,
-                        "room": x.room, "host": person(&who, pk),
+                        "room": x.room, "host": person(&who, pk), "planned": x.planned, "starts": x.starts,
                     }))
                     .collect::<Vec<_>>()
             ))

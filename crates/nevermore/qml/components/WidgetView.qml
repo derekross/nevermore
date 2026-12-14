@@ -21,6 +21,15 @@ Flickable {
     Widget { id: widget; Component.onCompleted: load(wv.kind) }
     readonly property var d: JSON.parse(widget.dataJson || (wv.kind === "stats" || wv.kind === "trending" || wv.kind === "summary" ? "{}" : "[]"))
 
+    /// A start time: "Today 7:00 PM", "Tomorrow 7:00 PM", "Sat 7:00 PM",
+    /// or "Starting now" when it's due.
+    function when(t) {
+        const d = new Date(t * 1000), now = new Date()
+        if (t <= Date.now() / 1000) return "Starting now"
+        const time = d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+        const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000)
+        return (days === 0 ? "Today" : days === 1 ? "Tomorrow" : d.toLocaleDateString(Qt.locale(), "ddd")) + " " + time
+    }
     function ago(t) {
         const s = Date.now() / 1000 - t
         return s < 3600 ? Math.max(1, Math.round(s / 60)) + "m ago" : s < 86400 ? Math.round(s / 3600) + "h ago" : Math.round(s / 86400) + "d ago"
@@ -121,7 +130,7 @@ Flickable {
 
         // Live now.
         Repeater {
-            model: wv.kind === "live" ? wv.d : []
+            model: wv.kind === "live" ? wv.d.filter(l => !l.planned) : []
             Row2 {
                 required property var modelData
                 onTapped: wv.linkActivated("live:" + modelData.address)
@@ -137,7 +146,33 @@ Flickable {
                 ]
             }
         }
-        Muted { visible: wv.kind === "live" && !widget.busy && wv.d.length === 0; text: "Nobody in your network is live right now." }
+        Muted { visible: wv.kind === "live" && !widget.busy && wv.d.filter(l => !l.planned).length === 0; text: "Nobody in your network is live right now." }
+        // Coming up this week, soonest first.
+        Text {
+            visible: wv.kind === "live" && wv.d.some(l => l.planned)
+            Layout.topMargin: 10
+            text: "Upcoming"
+            textFormat: Text.PlainText
+            color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold
+            font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+        }
+        Repeater {
+            model: wv.kind === "live" ? wv.d.filter(l => l.planned) : []
+            Row2 {
+                required property var modelData
+                onTapped: wv.linkActivated("live:" + modelData.address)
+                content: [
+                    Avatar { size: 36; url: modelData.host.picture; shape: modelData.host.shape; name: modelData.host.name; allowed: true },
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text { Layout.fillWidth: true; text: modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
+                            color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; font.weight: Font.DemiBold }
+                        Muted { Layout.fillWidth: true; text: "🗓 " + wv.when(modelData.starts) + " · " + (modelData.room ? "Room · " : "Stream · ") + modelData.host.name }
+                    }
+                ]
+            }
+        }
 
         // Your week.
         GridLayout {

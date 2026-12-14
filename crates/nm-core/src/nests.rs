@@ -171,6 +171,31 @@ impl Room {
     }
 }
 
+/// What a new room has besides its name and line.
+#[derive(Debug, Clone, Default)]
+pub struct RoomOptions {
+    /// Cover image (https).
+    pub image: String,
+    /// Hashtags, as typed ("#nostr, music" or "nostr music").
+    pub hashtags: String,
+    /// When it starts (unix seconds); None or now = live now.
+    pub starts: Option<u64>,
+}
+
+/// Hashtags as typed: split on commas and spaces, `#` dropped, lowercase,
+/// no repeats, at most 10.
+pub fn room_hashtags(typed: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in typed.split(|c: char| c == ',' || c.is_whitespace()) {
+        let t = t.trim().trim_start_matches('#').to_lowercase();
+        if !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') && !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out.truncate(10);
+    out
+}
+
 /// Someone's presence in a room (kind 10312).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Presence {
@@ -310,8 +335,14 @@ impl Core {
             .unwrap_or_else(|| (DEFAULT_SERVER.into(), DEFAULT_AUTH.into()))
     }
 
-    /// Start a room you host (live now), on your audio server (10112) or Nests'.
-    pub async fn create_room(self: &Arc<Self>, title: &str, summary: &str) -> Result<(Room, Published), CoreError> {
+    /// Start a room you host, on your audio server (10112) or Nests': live
+    /// now, or planned for `options.starts` when that's later.
+    pub async fn create_room(
+        self: &Arc<Self>,
+        title: &str,
+        summary: &str,
+        options: &RoomOptions,
+    ) -> Result<(Room, Published), CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
         let title = title.trim();
         if title.is_empty() {
@@ -328,11 +359,17 @@ impl Core {
         relays.sort();
         relays.dedup();
         relays.truncate(6);
+        let now = Timestamp::now().as_secs();
+        // A minute's grace: "now" typed in a time field isn't a plan.
+        let planned = options.starts.filter(|s| *s > now + 60);
+        if options.starts.is_some_and(|s| s + 300 < now) {
+            return Err(CoreError::Publish("that start time has passed".into()));
+        }
         let mut tags = vec![
             Tag::identifier(d),
             Tag::parse(["title", title]).expect("tag"),
-            Tag::parse(["status", "live"]).expect("tag"),
-            Tag::parse(["starts", &Timestamp::now().as_secs().to_string()]).expect("tag"),
+            Tag::parse(["status", if planned.is_some() { "planned" } else { "live" }]).expect("tag"),
+            Tag::parse(["starts", &planned.unwrap_or(now).to_string()]).expect("tag"),
             Tag::parse(["streaming", &server]).expect("tag"),
             Tag::parse(["auth", &auth]).expect("tag"),
             Tag::parse(["p", &me.to_hex(), "", "host"]).expect("tag"),
@@ -340,6 +377,12 @@ impl Core {
         ];
         if !summary.trim().is_empty() {
             tags.push(Tag::parse(["summary", summary.trim()]).expect("tag"));
+        }
+        if let Some(image) = https(&options.image) {
+            tags.push(Tag::parse(["image", &image]).expect("tag"));
+        }
+        for t in room_hashtags(&options.hashtags) {
+            tags.push(Tag::hashtag(t));
         }
         let mut r = vec!["relays".to_string()];
         r.extend(relays);
@@ -375,6 +418,11 @@ impl Core {
         if let Some(s) = status {
             tags.retain(|t| t.kind() != "status");
             tags.push(Tag::parse(["status", s]).map_err(|e| CoreError::Publish(e.to_string()))?);
+            // Going live from planned: it starts now.
+            if s == "live" && !room.is_live() {
+                tags.retain(|t| t.kind() != "starts");
+                tags.push(Tag::parse(["starts", &Timestamp::now().as_secs().to_string()]).expect("tag"));
+            }
             if s == "ended" {
                 tags.retain(|t| t.kind() != "ends");
                 tags.push(Tag::parse(["ends", &Timestamp::now().as_secs().to_string()]).expect("tag"));
@@ -403,6 +451,12 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashtags_as_typed() {
+        assert_eq!(room_hashtags("#Nostr, music  #nostr bad!tag, live_audio"), ["nostr", "music", "live_audio"]);
+        assert!(room_hashtags("  ,  ").is_empty());
+    }
 
     #[test]
     fn rooms_and_presence_parse() {

@@ -26,6 +26,10 @@ pub struct LiveNow {
     pub image: String,
     pub viewers: u32,
     pub room: bool,
+    /// Scheduled, not started yet.
+    pub planned: bool,
+    /// When it started, or starts (unix seconds).
+    pub starts: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -85,14 +89,19 @@ impl Core {
     }
 
     /// Streams live now and open rooms, hosted by you or people you follow
-    /// (or their follows).
+    /// (or their follows); then what's planned for the coming week, soonest
+    /// first.
     pub async fn live_now(&self) -> Vec<LiveNow> {
         let Some(me) = self.account().await else { return Vec::new() };
         let follows = self.follows(&me).await;
+        let now = Timestamp::now();
+        // Live ones were updated in the last 12 hours (older "live" ones were
+        // left on by mistake); plans can be made a couple of weeks ahead.
+        let recent = now - Duration::from_secs(12 * 3600);
         let filter = Filter::new()
             .kinds([Kind::from(30311), Kind::from(30312)])
-            .since(Timestamp::now() - Duration::from_secs(12 * 3600))
-            .limit(300);
+            .since(now - Duration::from_secs(14 * 24 * 3600))
+            .limit(500);
         let mut found: Vec<Event> =
             self.store.query(filter.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
         let mut relays = self.bootstrap_relays.clone();
@@ -115,8 +124,16 @@ impl Core {
         let graph = self.trust.read().await;
         let mut out: Vec<LiveNow> = latest
             .into_iter()
-            .filter(|(_, e)| matches!(tag(e, "status"), Some("live" | "open")))
             .filter_map(|(a, e)| {
+                let starts: u64 = tag(&e, "starts").and_then(|s| s.parse().ok()).unwrap_or(e.created_at.as_secs());
+                let planned = match tag(&e, "status") {
+                    Some("live" | "open") if e.created_at >= recent => false,
+                    // Starting within the week (or just now, running late).
+                    Some("planned") if starts + 3600 >= now.as_secs() && starts <= now.as_secs() + 7 * 24 * 3600 => {
+                        true
+                    }
+                    _ => return None,
+                };
                 let host = crate::live::host(&e);
                 let near = host == me
                     || follows.contains(&host)
@@ -131,16 +148,23 @@ impl Core {
                         .to_string(),
                     viewers: tag(&e, "current_participants").and_then(|v| v.parse().ok()).unwrap_or(0),
                     room: e.kind.as_u16() == 30312,
+                    planned,
+                    starts,
                 })
             })
             .collect();
-        // People you follow first, then by audience.
-        out.sort_by_key(|l| {
+        let close = |l: &LiveNow| {
             let pk = PublicKey::from_hex(&l.host).ok();
-            (!pk.is_some_and(|p| follows.contains(&p) || p == me), std::cmp::Reverse(l.viewers))
-        });
-        out.truncate(20);
-        out
+            !pk.is_some_and(|p| follows.contains(&p) || p == me)
+        };
+        let (mut upcoming, mut live): (Vec<LiveNow>, Vec<LiveNow>) = out.drain(..).partition(|l| l.planned);
+        // Live: people you follow first, then by audience. Upcoming: soonest.
+        live.sort_by_key(|l| (close(l), std::cmp::Reverse(l.viewers)));
+        live.truncate(20);
+        upcoming.sort_by_key(|l| (l.starts, close(l)));
+        upcoming.truncate(8);
+        live.extend(upcoming);
+        live
     }
 
     /// Your last seven days: what you posted and what came back.

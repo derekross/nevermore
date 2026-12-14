@@ -30,6 +30,9 @@ pub mod qobject {
         /// [{pubkey, name, picture, hand}]
         #[qproperty(QString, audience_json, cxx_name = "audienceJson", READ, NOTIFY = changed)]
         #[qproperty(bool, ended, READ, NOTIFY = changed)]
+        /// Scheduled, not started yet; `starts` says when (unix seconds).
+        #[qproperty(bool, planned, READ, NOTIFY = changed)]
+        #[qproperty(i64, starts, READ, NOTIFY = changed)]
         type Nest = super::NestRust;
 
         #[qsignal]
@@ -63,6 +66,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "endRoom"]
         fn end_room(self: Pin<&mut Nest>);
+        /// Host: start a planned room now, and join it.
+        #[qinvokable]
+        #[cxx_name = "goLive"]
+        fn go_live(self: Pin<&mut Nest>);
     }
 
     impl cxx_qt::Threading for Nest {}
@@ -95,6 +102,8 @@ pub struct NestRust {
     stage_json: QString,
     audience_json: QString,
     ended: bool,
+    planned: bool,
+    starts: i64,
     room: Option<Room>,
     session: Option<AbortHandle>,
     heartbeat: Option<AbortHandle>,
@@ -116,6 +125,8 @@ impl Default for NestRust {
             stage_json: QString::from("[]"),
             audience_json: QString::from("[]"),
             ended: false,
+            planned: false,
+            starts: 0,
             room: None,
             session: None,
             heartbeat: None,
@@ -171,7 +182,7 @@ impl qobject::Nest {
                     let mut r = this.as_mut().rust_mut();
                     r.can_speak = me.is_some_and(|m| room.on_stage(&m));
                     r.is_host = me.is_some_and(|m| m.to_hex() == room.host);
-                    r.ended = !room.is_live();
+                    (r.ended, r.planned, r.starts) = timing(&room);
                     r.room = Some(room);
                 }
                 this.as_mut().changed();
@@ -221,11 +232,12 @@ impl qobject::Nest {
                     let mut r = this.as_mut().rust_mut();
                     r.can_speak = me.is_some_and(|m| room.on_stage(&m));
                     r.is_host = me.is_some_and(|m| m.to_hex() == room.host);
-                    r.ended = !room.is_live();
+                    (r.ended, r.planned, r.starts) = timing(&room);
                     r.room = Some(room);
                 }
                 this.as_mut().changed();
-                if this.ended {
+                // Nothing to join yet (planned) or any more (ended).
+                if this.ended || this.planned {
                     let mut r = this.as_mut().rust_mut();
                     r.state = QString::from("idle");
                     this.as_mut().changed();
@@ -342,13 +354,15 @@ impl qobject::Nest {
                 })
                 .collect();
             let can_speak = me.is_some_and(|m| room.on_stage(&m));
-            let ended = !room.is_live();
+            let (ended, planned, starts) = timing(&room);
             let _ = qt.queue(move |mut this| {
                 let was_speaker = this.speaking;
                 {
                     let mut r = this.as_mut().rust_mut();
                     r.can_speak = can_speak;
                     r.ended = ended;
+                    r.planned = planned;
+                    r.starts = starts;
                     r.room = Some(room);
                     r.stage_json = QString::from(serde_json::to_string(&stage).unwrap_or_default().as_str());
                     r.audience_json = QString::from(serde_json::to_string(&audience).unwrap_or_default().as_str());
@@ -358,7 +372,7 @@ impl qobject::Nest {
                 if was_speaker && !can_speak {
                     this.as_mut().connect(false);
                 }
-                if ended {
+                if ended || planned {
                     this.stop();
                 }
             });
@@ -438,6 +452,31 @@ impl qobject::Nest {
         });
     }
 
+    pub fn go_live(self: Pin<&mut Self>) {
+        let Some(room) = self.room.clone() else { return };
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let r = core.edit_room(&room.address, Some("live"), None).await;
+            let _ = qt.queue(move |mut this| match r {
+                Ok(_) => {
+                    {
+                        let mut r = this.as_mut().rust_mut();
+                        r.planned = false;
+                        r.ended = false;
+                        r.room = None;
+                    }
+                    this.as_mut().changed();
+                    this.join(&QString::from(room.address.as_str()));
+                }
+                Err(e) => {
+                    this.as_mut().rust_mut().error = QString::from(e.to_string().as_str());
+                    this.changed();
+                }
+            });
+        });
+    }
+
     pub fn end_room(self: Pin<&mut Self>) {
         let Some(room) = self.room.clone() else { return };
         let Some(core) = app::core() else { return };
@@ -447,6 +486,7 @@ impl qobject::Nest {
             let _ = qt.queue(move |mut this| match r {
                 Ok(_) => {
                     this.as_mut().rust_mut().ended = true;
+                    this.as_mut().rust_mut().planned = false;
                     this.stop();
                 }
                 Err(e) => {
@@ -456,6 +496,13 @@ impl qobject::Nest {
             });
         });
     }
+}
+
+/// (ended, planned, starts) as the room screen shows them. A planned room
+/// isn't ended, though it isn't live yet.
+fn timing(room: &Room) -> (bool, bool, i64) {
+    let planned = room.status == "planned";
+    (!room.is_live() && !planned, planned, room.starts as i64)
 }
 
 /// One audio session: token, connect, play what arrives (and send your

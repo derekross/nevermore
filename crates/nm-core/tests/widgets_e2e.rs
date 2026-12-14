@@ -50,6 +50,25 @@ async fn widgets_from_the_network() {
         .finalize(&a)
         .unwrap();
     send(stream).await;
+    // Planned: tomorrow (shows, as upcoming), next month (too far), and one
+    // whose time passed hours ago (stale).
+    let now = Timestamp::now().as_secs();
+    for (d, title, starts) in [
+        ("p1", "Tomorrow's room", now + 86_400),
+        ("p2", "Next month", now + 30 * 86_400),
+        ("p3", "Missed", now - 5 * 3600),
+    ] {
+        let room = EventBuilder::new(Kind::from(30312), "")
+            .tags([
+                Tag::identifier(d),
+                Tag::parse(["title", title]).unwrap(),
+                Tag::parse(["status", "planned"]).unwrap(),
+                Tag::parse(["starts", &starts.to_string()]).unwrap(),
+            ])
+            .finalize(&a)
+            .unwrap();
+        send(room).await;
+    }
 
     let dir = std::env::temp_dir().join(format!("nm-widgets-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -97,7 +116,9 @@ async fn widgets_from_the_network() {
     assert_eq!((find("zeppelin").today, find("zeppelin").column.as_str()), (0, "Search zeppelin"));
 
     let live = core.live_now().await;
-    assert!(live.iter().any(|l| l.title == "On air"), "{live:?}");
+    let titles: Vec<(&str, bool)> = live.iter().map(|l| (l.title.as_str(), l.planned)).collect();
+    // Live first, then upcoming; nothing too far ahead or long past.
+    assert_eq!(titles, [("On air", false), ("Tomorrow's room", true)], "{live:?}");
     tokio::time::sleep(Duration::from_millis(10)).await;
     core.shutdown().await;
 }

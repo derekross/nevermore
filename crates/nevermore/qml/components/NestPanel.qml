@@ -17,6 +17,15 @@ ColumnLayout {
     readonly property bool inRoom: nest.state === "listening" || nest.state === "speaking" || nest.state === "joining"
     readonly property var stage: JSON.parse(nest.stageJson || "[]")
     readonly property var audience: JSON.parse(nest.audienceJson || "[]")
+    /// " (in 3 hours)" before a planned start, "" otherwise.
+    function untilStart() {
+        const m = Math.round((nest.starts - Date.now() / 1000) / 60)
+        if (m <= 0) return ""
+        if (m < 60) return " (in " + m + (m === 1 ? " minute)" : " minutes)")
+        const h = Math.round(m / 60)
+        if (h < 48) return " (in " + h + (h === 1 ? " hour)" : " hours)")
+        return " (in " + Math.round(h / 24) + " days)"
+    }
     Component.onDestruction: nest.leave()
 
     component PillButton: Button {
@@ -114,14 +123,31 @@ ColumnLayout {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: nest.ended ? "This room has ended."
+                : nest.planned ? "Scheduled for " + new Date(nest.starts * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) + panel.untilStart()
+                    + (nest.isHost ? ". When it's time, press Go live: the room opens and you're on stage." : ". You can join once the host goes live.")
                 : nest.state === "error" ? nest.error
                 : "Listen in. The room's audio server sees your IP address while you're connected; it doesn't learn who you are."
             color: nest.state === "error" ? Skin.dangerText : Skin.textMuted
             font.family: Skin.bodyFont
             font.pixelSize: 13
         }
+        // Planned: the host starts it (or calls it off).
         RowLayout {
-            visible: !nest.ended
+            visible: nest.planned && nest.isHost
+            spacing: 12
+            PillButton { text: "Go live now"; primary: true; onClicked: nest.goLive() }
+            PillButton { text: "Cancel room"; danger: true; onClicked: endConfirm.open() }
+        }
+        Text {
+            visible: nest.planned && nest.error.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: nest.error
+            color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 13
+        }
+        RowLayout {
+            visible: !nest.ended && !nest.planned
             spacing: 12
             PillButton { text: "Join to listen"; primary: true; onClicked: nest.join(panel.address) }
             Toggle { text: "Show that I'm here"; checked: nest.present; onToggled: nest.setPresent(checked)
@@ -201,9 +227,9 @@ ColumnLayout {
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
-        title: "End this room?"
+        title: nest.planned ? "Cancel this room?" : "End this room?"
         standardButtons: Dialog.Cancel | Dialog.Ok
         onAccepted: nest.endRoom()
-        Text { textFormat: Text.PlainText; text: "Everyone is disconnected and the room is marked ended."; color: Skin.text; font.family: Skin.bodyFont; wrapMode: Text.Wrap; width: 320 }
+        Text { textFormat: Text.PlainText; text: nest.planned ? "It's marked ended, so it no longer shows as upcoming." : "Everyone is disconnected and the room is marked ended."; color: Skin.text; font.family: Skin.bodyFont; wrapMode: Text.Wrap; width: 320 }
     }
 }
