@@ -133,7 +133,17 @@ async fn a_local_model_rule_keeps_only_fitting_notes() {
     let mut want = vec![ids[0], ids[2]];
     want.sort();
     assert_eq!(kept, want);
-    let asked = calls.load(Ordering::SeqCst);
+    // Notes can reach the model in more than one batch (the third may still be
+    // unjudged, and shown, when the meme leaves): wait for the asks to settle.
+    let mut asked = calls.load(Ordering::SeqCst);
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let now = calls.load(Ordering::SeqCst);
+        if now == asked {
+            break;
+        }
+        asked = now;
+    }
     assert!(asked >= 1);
     // Verdicts are reused.
     let _ = core.feed_page(&feed, None, 50).await;
