@@ -56,7 +56,9 @@ Item {
     property bool threadBelow: false
 
     readonly property int headerHeight: repostedBy.length > 0 ? 22 : 0
-    readonly property bool hasActions: eventId.length > 0 && action === ""
+    // Reply, boost, like, zap: on anything posted (notes, highlights,
+    // pictures, polls…), not on activity rows (likes, bare reposts, zaps).
+    readonly property bool hasActions: eventId.length > 0 && (action === "" || [6, 7, 16, 9735].indexOf(kind) < 0)
     implicitHeight: collapsed ? collapsedRow.implicitHeight + 20
                               : Math.max(body.implicitHeight, 44) + headerHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
 

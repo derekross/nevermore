@@ -18,6 +18,8 @@ pub mod qobject {
         #[qproperty(QString, current, READ, NOTIFY = changed)]
         /// Its title (names) and whether it's a request.
         #[qproperty(QString, title, READ, NOTIFY = changed)]
+        /// Who's in the open conversation (not you): [{pubkey, name, picture, shape}].
+        #[qproperty(QString, people_json, cxx_name = "peopleJson", READ, NOTIFY = changed)]
         #[qproperty(bool, request, READ, NOTIFY = changed)]
         /// [{id, sender, name, mine, html, at, file_url, file_type}], oldest first.
         #[qproperty(QString, messages_json, cxx_name = "messagesJson", READ, NOTIFY = changed)]
@@ -88,6 +90,7 @@ pub struct MessagesRust {
     conversations_json: QString,
     current: QString,
     title: QString,
+    people_json: QString,
     request: bool,
     messages_json: QString,
     progress: QString,
@@ -215,8 +218,8 @@ impl qobject::Messages {
             let requests = convs.iter().filter(|c| c.request).count() as i32;
             let unread = convs.iter().filter(|c| c.unread).count() as i32;
             let missing = people.iter().any(|p| who.get(p).is_none_or(|w| w.0.is_empty()));
-            let (messages, title, request) = if current.is_empty() {
-                (Vec::new(), String::new(), false)
+            let (messages, title, request, members) = if current.is_empty() {
+                (Vec::new(), String::new(), false, Vec::new())
             } else {
                 let msgs = core.messages(&current, 500).await;
                 let shown: Vec<PublicKey> = current_people.iter().copied().filter(|p| Some(*p) != me).collect();
@@ -254,7 +257,14 @@ impl qobject::Messages {
                         })
                     })
                     .collect();
-                (msgs, title_for(&who, &shown), request)
+                let members: Vec<serde_json::Value> = shown
+                    .iter()
+                    .map(|p| {
+                        let w = who.get(p).cloned().unwrap_or_default();
+                        serde_json::json!({ "pubkey": p.to_hex(), "name": name_of(&who, p), "picture": w.1, "shape": w.2 })
+                    })
+                    .collect();
+                (msgs, title_for(&who, &shown), request, members)
             };
             let _ = qt.queue(move |mut this| {
                 if this.current.to_string() != current {
@@ -270,6 +280,7 @@ impl qobject::Messages {
                         r.title = QString::from(title.as_str());
                     }
                     r.request = request;
+                    r.people_json = QString::from(serde_json::to_string(&members).unwrap_or_default().as_str());
                 }
                 this.as_mut().changed();
                 // Names still on their way: look again shortly (a few times).
@@ -326,6 +337,7 @@ impl qobject::Messages {
             r.current = QString::from(id.as_str());
             r.messages_json = QString::from("[]");
             r.title = QString::default();
+            r.people_json = QString::from("[]");
             r.error = QString::default();
             r.retries = 0;
         }

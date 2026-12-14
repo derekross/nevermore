@@ -47,7 +47,9 @@ Popup {
     /// Look at the text before the cursor; suggest if it ends in "@word".
     function check() {
         if (!editor.activeFocus) { close(); return }
-        const before = editor.text.substring(0, editor.cursorPosition)
+        // getText counts like cursorPosition does (text may be Markdown or
+        // HTML in a rich editor; positions are in the shown document).
+        const before = editor.getText(0, editor.cursorPosition)
         const m = before.match(/(^|[\s(\[])@([^\s@]{1,40})$/)
         if (!m) { query = ""; close(); return }
         start = editor.cursorPosition - m[2].length - 1

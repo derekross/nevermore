@@ -54,9 +54,69 @@ Item {
         return today ? d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : d.toLocaleString(Qt.locale(), Locale.ShortFormat)
     }
 
+    // Who you're talking to (not you).
+    readonly property var people: { try { return JSON.parse(messages.peopleJson || "[]") } catch (e) { return [] } }
+    readonly property var person: people.length > 0 ? people[0] : null
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // Their picture and name (click for their profile), and more in ⋯.
+        Rectangle {
+            visible: view.person !== null
+            Layout.fillWidth: true
+            Layout.preferredHeight: 56
+            color: personHover.hovered ? Skin.surfaceRaised : "transparent"
+            RowLayout {
+                anchors { fill: parent; leftMargin: 14; rightMargin: 6 }
+                spacing: 10
+                Avatar {
+                    size: 36
+                    url: view.person ? view.person.picture : ""
+                    shape: view.person ? view.person.shape : ""
+                    name: view.person ? view.person.name : ""
+                    // Requests come from outside your network: pictures wait.
+                    allowed: !messages.request || MediaPrefs.strangerMedia
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        text: view.people.map(p => p.name).join(", ")
+                        color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        text: view.people.length > 1 ? view.people.length + " people" : "View profile"
+                        color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
+                    }
+                }
+                IconButton {
+                    iconPath: "M5 12h.01M12 12h.01M19 12h.01"
+                    label: "More"
+                    onClicked: personMenu.popup()
+                    PopMenu {
+                        id: personMenu
+                        PopItem { text: "View profile"; onTriggered: view.linkActivated("profile:" + view.person.pubkey) }
+                        PopItem { text: "Copy npub"; onTriggered: view.Window.window.copyText(Nav.link("npub", view.person.pubkey)) }
+                        PopSeparator {}
+                        PopItem { danger: true; text: "Mute " + (view.person ? view.person.name : ""); onTriggered: Actions.mute("person", view.person.pubkey, true) }
+                        PopItem { danger: true; text: "Report…"; onTriggered: view.Window.window.openReport(view.person.pubkey, "", view.person.name) }
+                    }
+                }
+            }
+            HoverHandler { id: personHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: if (view.person) view.linkActivated("profile:" + view.person.pubkey) }
+            Accessible.role: Accessible.Button
+            Accessible.name: view.person ? "View " + view.person.name + "'s profile" : ""
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Skin.line }
+        }
 
         Rectangle {
             visible: messages.request

@@ -19,6 +19,7 @@ pub const TABS: &[(&str, &str, bool)] = &[
     ("replies", "Replies", false),
     ("media", "Media", false),
     ("articles", "Articles", false),
+    ("highlights", "Highlights", true),
     ("curation", "Curation", true),
     ("live", "Live & video", true),
     ("builder", "Builder", true),
@@ -28,7 +29,8 @@ pub const TABS: &[(&str, &str, bool)] = &[
     ("about", "About", false),
 ];
 
-const CURATION: &[u16] = &[crate::feedspec::KIND_COLUMN, 39089, 30000, 9802, 36767, 30030];
+const HIGHLIGHTS: &[u16] = &[9802];
+const CURATION: &[u16] = &[crate::feedspec::KIND_COLUMN, 39089, 30000, 36767, 30030];
 const LIVE: &[u16] = &[30311, 30312, 21, 22, 34235, 34236];
 const BUILDER: &[u16] = &[30617, 32267, 35128, 15128, 1621, 1617];
 const MARKET: &[u16] = &[30402, 31922, 31923, 1068];
@@ -58,6 +60,7 @@ pub fn label(tab: &str) -> &'static str {
 
 fn kinds_of(tab: &str) -> &'static [u16] {
     match tab {
+        "highlights" => HIGHLIGHTS,
         "curation" => CURATION,
         "live" => LIVE,
         "builder" => BUILDER,
@@ -81,7 +84,7 @@ pub fn tab_spec(pk: &PublicKey, tab: &str) -> Option<FeedSpec> {
             hosted.tags.insert("p".into(), me.clone());
             (vec![q(LIVE), hosted], PostFilters::default())
         }
-        "curation" | "builder" | "market" => (vec![q(kinds_of(tab))], PostFilters::default()),
+        "highlights" | "curation" | "builder" | "market" => (vec![q(kinds_of(tab))], PostFilters::default()),
         _ => return None,
     };
     Some(FeedSpec { title: tab.into(), sources, filters, ..Default::default() })
@@ -157,7 +160,7 @@ impl Core {
     /// Which tabs to show for this person: the always-on ones, plus optional
     /// ones they have content for (looked up on their relays).
     pub async fn profile_tabs(self: &Arc<Self>, pk: &PublicKey) -> Vec<String> {
-        let optional: Vec<u16> = [CURATION, LIVE, BUILDER, MARKET].concat();
+        let optional: Vec<u16> = [HIGHLIGHTS, CURATION, LIVE, BUILDER, MARKET].concat();
         let authored = Filter::new().author(*pk).kinds(optional.iter().map(|k| Kind::from(*k))).limit(300);
         let hosted = Filter::new().pubkey(*pk).kinds([Kind::from(30311), Kind::from(30312)]).limit(20);
         for f in [authored.clone(), hosted.clone()] {

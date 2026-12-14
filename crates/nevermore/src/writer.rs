@@ -53,6 +53,18 @@ pub mod qobject {
         /// The body rendered like the reader shows it (blocks JSON).
         #[qinvokable]
         fn preview(self: &Writer, markdown: &QString) -> QString;
+        /// Upload a picture (a file URL) to your Blossom servers; answers
+        /// with `uploaded(url, purpose)`. `purpose` is passed back as is
+        /// ("banner" or "inline").
+        #[qinvokable]
+        fn upload(self: Pin<&mut Writer>, file_url: &QString, purpose: &QString);
+        /// Upload the picture on the clipboard, if there is one (false: paste
+        /// it as text).
+        #[qinvokable]
+        #[cxx_name = "pasteImage"]
+        fn paste_image(self: Pin<&mut Writer>, purpose: &QString) -> bool;
+        #[qsignal]
+        fn uploaded(self: Pin<&mut Writer>, url: QString, purpose: QString);
     }
 
     impl cxx_qt::Threading for Writer {}
@@ -253,6 +265,49 @@ impl qobject::Writer {
 }
 
 /// Local time as HH:MM, without a date library.
+impl qobject::Writer {
+    pub fn upload(mut self: Pin<&mut Self>, file_url: &QString, purpose: &QString) {
+        let raw = file_url.to_string();
+        let path = crate::actions::percent_decode(raw.strip_prefix("file://").unwrap_or(&raw));
+        let purpose = purpose.to_string();
+        let Some(core) = app::core() else { return };
+        if path.is_empty() || self.busy {
+            return;
+        }
+        let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.as_mut().set_status(&format!("Uploading {name}… (your signer may ask)"), "", true);
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = match tokio::fs::read(&path).await {
+                Ok(bytes) if bytes.len() <= 100 * 1024 * 1024 => {
+                    core.upload(bytes, &name).await.map_err(|e| e.to_string())
+                }
+                Ok(_) => Err("it's over 100 MB".to_string()),
+                Err(e) => Err(format!("couldn't read it: {e}")),
+            };
+            let _ = qt.queue(move |mut this| match result {
+                Ok(up) => {
+                    this.as_mut().set_status("Uploaded", "", false);
+                    this.as_mut().uploaded(QString::from(up.url.as_str()), QString::from(purpose.as_str()));
+                }
+                Err(e) => this.set_status("", &format!("Couldn't upload {name}: {e}"), false),
+            });
+        });
+    }
+
+    pub fn paste_image(mut self: Pin<&mut Self>, purpose: &QString) -> bool {
+        let Some(data) = app::get().data_dir.clone() else { return false };
+        let files: Vec<String> = serde_json::from_str(&crate::clipboard::media(&data)).unwrap_or_default();
+        let Some(first) = files.into_iter().next() else { return false };
+        if self.busy {
+            self.as_mut().set_status("", "Wait for the upload to finish, then paste again", false);
+            return true;
+        }
+        self.as_mut().upload(&QString::from(first.as_str()), purpose);
+        true
+    }
+}
+
 fn chrono_like_now() -> String {
     let now = cxx_qt_lib::QTime::current_time();
     format!("{:02}:{:02}", now.hour(), now.minute())

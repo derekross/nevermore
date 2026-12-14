@@ -126,7 +126,7 @@ Item {
                     ConversationView {
                         conversation: col.spec.slice(3)
                         onLinkActivated: (link) => detail.open(link)
-                        onTitleChanged: if (title.length > 0) col.title = title
+
                     }
                 }
                 Component {

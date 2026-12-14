@@ -12,6 +12,7 @@ mod clipboard;
 mod confirm;
 mod content;
 mod decks;
+mod editor;
 mod emoji;
 #[cfg(test)]
 mod fuzz;
@@ -101,6 +102,7 @@ fn main() {
             media_cache::apply_proxy(&nm_core::network::NetworkSettings::load(&dir));
         }
         media_cache::register_mpv();
+        editor::register();
         // Without a system keyring, the vault is unlocked first; its window
         // opens the main one.
         let first = if app::get().vault.is_some() { "Unlock.qml" } else { "Main.qml" };
