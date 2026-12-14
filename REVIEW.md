@@ -167,9 +167,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Cards: pictures, video, highlights, polls (vote), calendar events (RSVP),
       listings, git, Zapstore apps, nsites (open in the browser).
 - [ ] Widgets and dashboards: "build me a morning dashboard".
-- [ ] People to follow widget: hover someone and an ✕ appears on the right; click it and they leave
+- [x] People to follow widget: hover someone and an ✕ appears on the right; click it and they leave
   the list and are never suggested again (kept in your settings, synced if you sync them).
-- [ ] Your week widget: under the totals, a chart of the seven days ending today (your local days),
+- [x] Your week widget: under the totals, a chart of the seven days ending today (your local days),
   a line per count with a dot per day. Hover a day for its numbers (sats too); tap a total to hide or
   show its line (the chart rescales, handy when reactions dwarf the rest).
 - [ ] Trending needs posts with `t` tags among your network; it may look empty.
