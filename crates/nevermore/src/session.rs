@@ -69,6 +69,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setRelayAuth"]
         fn set_relay_auth(self: Pin<&mut Session>, url: &QString, allow: bool);
+        /// Where else to sign in when asked: "allowed", "mine" or "any".
+        #[qinvokable]
+        #[cxx_name = "setRelayAuthPolicy"]
+        fn set_relay_auth_policy(self: Pin<&mut Session>, policy: &QString);
         /// Save proxy settings (they apply after a restart).
         #[qinvokable]
         #[cxx_name = "setNetwork"]
@@ -324,6 +328,24 @@ impl qobject::Session {
         });
     }
 
+    pub fn set_relay_auth_policy(self: Pin<&mut Self>, policy: &QString) {
+        let Some(core) = app::core() else { return };
+        let policy = nm_core::relay_auth::Policy::parse(&policy.to_string());
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.auth_policy = policy.as_str().to_string();
+            if let Err(e) = core.set_prefs(prefs).await {
+                tracing::warn!("couldn't change relay sign-in: {e}");
+            }
+            let auth = auth_json(&core).await;
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().relay_auth_json = QString::from(auth.as_str());
+                this.settings_changed();
+            });
+        });
+    }
+
     pub fn switch_account(self: Pin<&mut Self>, pubkey_hex: &QString) {
         let Some(core) = app::core() else { return };
         let Ok(account) = PublicKey::from_hex(&pubkey_hex.to_string()) else { return };
@@ -472,7 +494,9 @@ impl cxx_qt::Initialize for qobject::Session {
 }
 
 async fn auth_json(core: &std::sync::Arc<nm_core::Core>) -> String {
-    serde_json::json!({ "requests": core.relay_auth_requests(), "allowed": core.prefs().await.auth_relays }).to_string()
+    let prefs = core.prefs().await;
+    serde_json::json!({ "requests": core.relay_auth_requests(), "allowed": prefs.auth_relays, "policy": prefs.auth_policy })
+        .to_string()
 }
 
 /// What the proxy settings show; "running" is what this session started with.

@@ -229,8 +229,47 @@ impl Core {
             self.publish(EventBuilder::new(kind, content).tags(new_tags), PowChoice::Off, MiningJob::new()).await?;
         if list == RelayList::Blocked {
             self.load_blocked_relays().await;
+        } else {
+            self.refresh_own_auth_relays().await;
         }
         Ok(Some(published))
+    }
+
+    /// Tell relay sign-in which relays are yours: every relay in your relay
+    /// lists (10002 read and write, 10050, 10007) and the ones in Settings.
+    pub(crate) async fn refresh_own_auth_relays(&self) {
+        let mut own: Vec<String> =
+            crate::settings::SavedRelays::load(&self.data_dir).map(|s| s.relays).unwrap_or_default();
+        if let Some(me) = self.account().await {
+            let lists = Filter::new().author(me).kinds([Kind::RelayList, Kind::InboxRelays, Kind::SearchRelays]);
+            for e in self.store.query(lists).await.map(|s| s.into_iter().collect::<Vec<_>>()).unwrap_or_default() {
+                if e.kind == Kind::RelayList {
+                    let (write, read) = nip65_sets(&e);
+                    own.extend(write);
+                    own.extend(read);
+                } else {
+                    own.extend(relay_tags(&e));
+                }
+            }
+        }
+        self.auth.set_own(own);
+        self.reconnect_newly_allowed();
+    }
+
+    /// Relays that asked you to sign in and are allowed now: reconnect them
+    /// so they ask again and get an answer.
+    pub(crate) fn reconnect_newly_allowed(&self) {
+        let urls: Vec<RelayUrl> = self.auth.newly_allowed().iter().filter_map(|u| RelayUrl::parse(u).ok()).collect();
+        if urls.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        tokio::spawn(async move {
+            for relay in urls {
+                let _ = client.disconnect_relay(&relay).await;
+                let _ = client.try_connect_relay(&relay, std::time::Duration::from_secs(5)).await;
+            }
+        });
     }
 }
 

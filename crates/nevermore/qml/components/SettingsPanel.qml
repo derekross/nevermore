@@ -1313,8 +1313,37 @@ Popup {
 
                     // ---- NIP-42 sign-in
                     SectionTitle { text: "Relay sign-in" }
-                    Quiet { text: "Some relays ask who you are before they serve you (often DM inboxes and paid relays). Signing in tells that relay your public key; your signer signs it. Nevermore only signs in where you allow it." }
+                    Quiet { text: "Some relays ask who you are before they serve you or take your posts (often DM inboxes and paid relays). Signing in tells that relay your public key; your signer signs it. Nevermore only signs in where you allow it." }
                     readonly property var auth: JSON.parse(Session.relayAuthJson || "{}")
+                    RowLayout {
+                        spacing: 8
+                        Repeater {
+                            model: [ { label: "Only relays I allow", key: "allowed" }, { label: "Also my own relays", key: "mine" }, { label: "Any relay that asks", key: "any" } ]
+                            SmallButton {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: (parent.parent.auth.policy || "allowed") === modelData.key
+                                onClicked: Session.setRelayAuthPolicy(modelData.key)
+                                Accessible.name: "Sign in: " + modelData.label
+                                background: Rectangle { implicitHeight: 34; implicitWidth: 170; radius: Skin.pill > 0 ? 17 : 0
+                                    color: parent.checked ? Skin.accent : "transparent"
+                                    border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
+                                contentItem: Text {
+                                    textFormat: Text.PlainText; text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                    font.family: Skin.bodyFont; font.pixelSize: 13
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
+                        }
+                    }
+                    Quiet {
+                        text: (parent.auth.policy || "allowed") === "any"
+                            ? "Every relay that asks learns your public key, and can link what you read there to you. Relays you don't know can use that to track you across sessions."
+                            : (parent.auth.policy === "mine"
+                                ? "Signs in to the relays in your relay lists (outbox, inbox, DM and search) and the ones above. Other relays wait for you to allow them below."
+                                : "Allow relays one at a time below, when they ask.")
+                        color: (parent.auth.policy || "allowed") === "any" ? Skin.warn : Skin.textMuted
+                    }
                     Quiet {
                         visible: (parent.auth.requests || []).length === 0 && (parent.auth.allowed || []).length === 0
                         text: "No relay has asked yet."

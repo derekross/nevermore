@@ -446,12 +446,8 @@ impl Core {
         if allow {
             prefs.auth_relays.push(key.clone());
         }
-        self.set_prefs(prefs).await?;
-        if allow && let Ok(relay) = RelayUrl::parse(&key) {
-            let _ = self.client.disconnect_relay(&relay).await;
-            let _ = self.client.try_connect_relay(&relay, Duration::from_secs(5)).await;
-        }
-        Ok(())
+        // Allowing it reconnects (set_prefs), so it can ask again.
+        self.set_prefs(prefs).await
     }
 
     /// Current posting preferences.
@@ -471,6 +467,8 @@ impl Core {
         let prefs = prefs.sanitized();
         prefs.save(&self.data_dir)?;
         self.auth.set_allowed(&prefs.auth_relays);
+        self.auth.set_policy(crate::relay_auth::Policy::parse(&prefs.auth_policy));
+        self.reconnect_newly_allowed();
         *self.prefs.write().await = prefs;
         self.load_safelist().await;
         // Some prefs change what columns collapse.

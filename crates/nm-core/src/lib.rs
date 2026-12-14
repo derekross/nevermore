@@ -278,6 +278,7 @@ impl Core {
         }
         let blocked_relays = relays::BlockedRelays::default();
         let auth = relay_auth::AuthGate::new(&saved_prefs.auth_relays);
+        auth.set_policy(relay_auth::Policy::parse(&saved_prefs.auth_policy));
         let network = network::NetworkSettings::load(&data_dir);
         network::set_http_proxy(&network);
         let mut builder = Client::builder().authenticator(auth.clone());
@@ -479,6 +480,8 @@ impl Core {
         if fetched && self.account().await == Some(account) {
             *self.lists_loaded.write().await = Some(account);
         }
+        // Your relay lists are in: relay sign-in knows which relays are yours.
+        self.refresh_own_auth_relays().await;
         self.load_blocked_relays().await;
         self.load_mutes().await;
         // Edits made in other apps or on other devices, as they happen.

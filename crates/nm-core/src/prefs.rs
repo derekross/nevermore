@@ -64,6 +64,9 @@ pub struct Prefs {
     pub reactions: Vec<String>,
     /// Relays you allow to know who you are (NIP-42 sign-in).
     pub auth_relays: Vec<String>,
+    /// Where else to sign in when asked: "allowed" (only `auth_relays`),
+    /// "mine" (also your own relays) or "any".
+    pub auth_policy: String,
     /// A local LLM for column rules: an OpenAI-compatible address on this
     /// computer or your network (Ollama: http://127.0.0.1:11434/v1).
     pub classifier_url: String,
@@ -111,6 +114,7 @@ impl Default for Prefs {
             hidden_suggestions: Vec::new(),
             reactions: DEFAULT_REACTIONS.iter().map(|r| r.to_string()).collect(),
             auth_relays: Vec::new(),
+            auth_policy: "allowed".into(),
             classifier_url: "http://127.0.0.1:11434/v1".into(),
             classifier_model: String::new(),
         }
@@ -140,6 +144,7 @@ impl Prefs {
             .map(|u| crate::relay_auth::key(u))
             .filter(|u| u.starts_with("wss://") || u.starts_with("ws://"))
             .collect();
+        self.auth_policy = crate::relay_auth::Policy::parse(&self.auth_policy).as_str().to_string();
         self.auth_relays.sort();
         self.auth_relays.dedup();
         self.safelist.retain(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));

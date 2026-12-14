@@ -167,6 +167,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Cards: pictures, video, highlights, polls (vote), calendar events (RSVP),
       listings, git, Zapstore apps, nsites (open in the browser).
 - [ ] Widgets and dashboards: "build me a morning dashboard".
+- [ ] Relay sign-in (Settings › Relays › Relay sign-in): "Only relays I allow" (default), "Also my
+  own relays" (your 10002/10050/10007 lists and Settings' relays) or "Any relay that asks" (warns).
+  Relays that asked earlier and are now covered reconnect and sign in; the rest stay as requests.
 - [ ] Quote a note with your own text above it: it posts (it used to fail silently).
 - [ ] Links to live streams and audio rooms inside a note ("↗ a live stream") open the live view.
   Links to kinds Nevermore can't show yet say so instead of doing nothing.
