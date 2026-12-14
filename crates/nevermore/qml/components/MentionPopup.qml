@@ -116,7 +116,12 @@ Popup {
             required property var modelData
             required property int index
             width: ListView.view.width
-            height: 46
+            // Tall enough for the name and address in any skin's font.
+            topPadding: 7
+            bottomPadding: 7
+            leftPadding: 10
+            rightPadding: 12
+            height: Math.max(46, implicitContentHeight + topPadding + bottomPadding)
             highlighted: index === pop.current
             onClicked: pop.accept(index)
             Accessible.name: modelData.name + (modelData.nip05 ? ", " + modelData.nip05 : "")
@@ -125,6 +130,7 @@ Popup {
             contentItem: RowLayout {
                 spacing: 10
                 Avatar {
+                    Layout.alignment: Qt.AlignVCenter
                     size: 30
                     url: row.modelData.picture
                     name: row.modelData.name
@@ -133,7 +139,8 @@ Popup {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 0
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 1
                     Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: row.modelData.name; elide: Text.ElideRight
                         color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
                     Text { textFormat: Text.PlainText; Layout.fillWidth: true; visible: text.length > 0; elide: Text.ElideRight
@@ -141,6 +148,7 @@ Popup {
                         color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 }
                 Text { textFormat: Text.PlainText; visible: row.modelData.follow; text: "Following"
+                    Layout.alignment: Qt.AlignVCenter
                     color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 11 }
             }
         }
