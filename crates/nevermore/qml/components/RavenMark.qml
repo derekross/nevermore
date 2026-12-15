@@ -38,7 +38,7 @@ Item {
         ShapePath {
             fillColor: mark.tiled ? "#ece6f3" : Skin.bg
             strokeWidth: -1
-            PathSvg { path: "M51.5 37a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0Z" }
+            PathSvg { path: "M51.5 37 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0 Z" }
         }
     }
 }

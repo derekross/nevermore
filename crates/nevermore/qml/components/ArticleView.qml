@@ -256,11 +256,11 @@ Flickable {
             spacing: 4
             Repeater {
                 model: [
-                    { label: "Reply", path: "M9 14L4 9l5-5M4 9h11a5 5 0 015 5v6" },
-                    { label: "Repost", path: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3" },
-                    { label: "Like", path: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z" },
+                    { label: "Reply", path: "M9 14 L4 9 l5 -5 M4 9 h11 a5 5 0 0 1 5 5 v6" },
+                    { label: "Repost", path: "M17 2 l4 4 -4 4 M3 12 V10 a4 4 0 0 1 4 -4 h14 M7 22 l-4 -4 4 -4 M21 12 v2 a4 4 0 0 1 -4 4 H3" },
+                    { label: "Like", path: "M12 21 l-8 -8 a5 5 0 0 1 7 -7 l1 1 1 -1 a5 5 0 0 1 7 7 z" },
                     { label: "Zap", path: "M13 2L4 14h7l-1 8 9-12h-7z" },
-                    { label: "Copy link", path: "M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1" }
+                    { label: "Copy link", path: "M10 13 a5 5 0 0 0 7 0 l3 -3 a5 5 0 0 0 -7 -7 l-1 1 M14 11 a5 5 0 0 0 -7 0 l-3 3 a5 5 0 0 0 7 7 l1 -1" }
                 ].concat(article.pubkey === Session.hex ? [{ label: "Edit", path: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" }] : [])
                 IconButton {
                     required property var modelData

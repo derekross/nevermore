@@ -373,13 +373,13 @@ Item {
             Layout.topMargin: 2
             spacing: 2
             StatButton {
-                iconPath: "M9 14L4 9l5-5M4 9h11a5 5 0 015 5v6"
+                iconPath: "M9 14 L4 9 l5 -5 M4 9 h11 a5 5 0 0 1 5 5 v6"
                 label: "Reply (r)"
                 count: card.st.replies
                 onClicked: card.replyRequested()
             }
             StatButton {
-                iconPath: "M17 2l4 4-4 4M3 12V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 12v2a4 4 0 01-4 4H3"
+                iconPath: "M17 2 l4 4 -4 4 M3 12 V10 a4 4 0 0 1 4 -4 h14 M7 22 l-4 -4 4 -4 M21 12 v2 a4 4 0 0 1 -4 4 H3"
                 id: repostButton
                 label: card.myRepost ? "You reposted this · quote it" : "Repost or quote (b)"
                 count: card.st.reposts + card.repostDelta
@@ -401,7 +401,7 @@ Item {
             }
             StatButton {
                 id: reactButton
-                iconPath: "M12 21l-8-8a5 5 0 017-7l1 1 1-1a5 5 0 017 7z"
+                iconPath: "M12 21 l-8 -8 a5 5 0 0 1 7 -7 l1 1 1 -1 a5 5 0 0 1 7 7 z"
                 // Yours, else the most used ones.
                 images: {
                     const out = {}

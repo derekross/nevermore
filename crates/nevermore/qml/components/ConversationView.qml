@@ -324,13 +324,13 @@ Item {
             Layout.margins: 10
             spacing: 8
             IconButton {
-                iconPath: "M16.5 6.5l-7.8 7.8a2 2 0 0 0 2.8 2.8l7.8-7.8a4 4 0 0 0-5.7-5.7L5.8 11.4a6 6 0 0 0 8.5 8.5L21 13.2"
+                iconPath: "M16.5 6.5 l-7.8 7.8 a2 2 0 0 0 2.8 2.8 l7.8 -7.8 a4 4 0 0 0 -5.7 -5.7 L5.8 11.4 a6 6 0 0 0 8.5 8.5 L21 13.2"
                 label: "Send a file (encrypted)"
                 enabled: !messages.sending && !recorder.active
                 onClicked: filePicker.open()
             }
             IconButton {
-                iconPath: recorder.active ? "M6 6h12v12H6z" : "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"
+                iconPath: recorder.active ? "M6 6h12v12H6z" : "M12 3 a3 3 0 0 0 -3 3 v6 a3 3 0 0 0 6 0 V6 a3 3 0 0 0 -3 -3 zM5 11 a7 7 0 0 0 14 0 M12 18 v3"
                 label: recorder.active ? "Stop and send the voice message" : "Record a voice message"
                 selected: recorder.active
                 enabled: !messages.sending

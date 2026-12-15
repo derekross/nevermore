@@ -27,6 +27,14 @@ if grep -rnP '\.(trimEnd|trimStart|replaceAll|matchAll|flatMap|flat|findLast|fin
   echo "Unsupported JavaScript above (it throws at runtime in QML)"; exit 1
 fi
 
+echo "== SVG arcs Qt 6.9 can't read"
+# An arc's two flags written together with the next number ("a6 6 0 0112 0")
+# draw garbage before Qt 6.12, which the Windows build and the AppImage use.
+# Write every arc argument separately: "a6 6 0 0 1 12 0".
+if grep -rnP '[aA]\s*[-\d.]+[\s,]+[-\d.]+[\s,]+[-\d.]+[\s,]+[01][01]' crates/nevermore/qml; then
+  echo "Separate the arc flags above"; exit 1
+fi
+
 echo "== offscreen launch"
 out="$(mktemp -d)"
 QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout 120 \

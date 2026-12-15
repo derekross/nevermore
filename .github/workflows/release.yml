@@ -1,8 +1,9 @@
 name: release
 
-# A version tag (v*) builds Nevermore for Linux (Arch package), macOS (Apple
-# silicon .dmg) and Windows (.zip) and attaches them to a GitHub Release,
-# marked as a pre-release. None of them are code-signed yet.
+# A version tag (v*) builds Nevermore for Linux (Arch package, and an
+# AppImage for other distributions), macOS (Apple silicon .dmg) and Windows
+# (.zip) and attaches them to a GitHub Release, marked as a pre-release.
+# None of them are code-signed yet.
 on:
   push:
     tags: ["v*"]
@@ -53,6 +54,34 @@ jobs:
         with:
           name: linux
           path: out/*
+
+  # For Linux distributions other than Arch. Built on the oldest supported
+  # Ubuntu so its glibc is old enough for most systems.
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config file libssl-dev libopus-dev libasound2-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libxcb-xkb1 libfontconfig1 libwayland-cursor0 libwayland-egl1 libxrandr2 libdbus-1-3 libglib2.0-0 libpulse0
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.9.*"
+          modules: "qtmultimedia qtshadertools"
+      - name: Build the AppImage
+        run: packaging/appimage/build.sh "${TAG#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: out/*.AppImage
 
   macos:
     runs-on: macos-latest
@@ -132,7 +161,10 @@ jobs:
           path: out/*
 
   release:
-    needs: [linux, macos, windows]
+    needs: [linux, appimage, macos, windows]
+    # The AppImage is newer than the rest: if it fails, release the others
+    # (rerun its job later to add it).
+    if: always() && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
