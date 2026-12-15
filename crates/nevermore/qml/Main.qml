@@ -281,6 +281,8 @@ Window {
 
             ListView {
                 id: deck
+                // Theatre mode (a stream or room) takes the deck's place.
+                visible: !detail.theatre
                 // Built once signed in; rebuilt (fresh timelines) when you switch accounts.
                 property string account: Session.state === "signedIn" ? Session.npub : ""
                 onAccountChanged: { deckModel.clear(); root.dropTimelines(null); root.recentDecks = []; if (account.length > 0) Decks.reload() }
@@ -423,6 +425,7 @@ Window {
             DetailColumn {
                 id: detail
                 Layout.fillHeight: true
+                Layout.fillWidth: theatre
                 Layout.preferredWidth: implicitWidth
                 onReplyRequested: (note) => composer.replyToNote(note)
                 onLinkActivated: (link) => root.openLink(link)

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtCore
 import app.nevermore
 
 // The slide-out column for profiles, threads and hashtags opened from links.
@@ -14,6 +15,21 @@ Item {
 
     visible: stack.length > 0
     implicitWidth: visible ? 420 : 0
+
+    // The newest stream or room in the stack stays alive below whatever is
+    // opened over it (a profile from the chat), so Back returns to it still
+    // playing, not reloaded.
+    readonly property string liveSpec: {
+        for (let i = stack.length - 1; i >= 0; i--) if (stack[i].startsWith("live:")) return stack[i]
+        return ""
+    }
+    // A stream on top is always the newest one in the stack.
+    readonly property bool showingLive: current.startsWith("live:")
+    /// Theatre mode for streams and rooms (remembered); the window lays the
+    /// deck aside while it's on.
+    property Settings livePrefs: Settings { category: "live"; property bool theatre: false }
+    readonly property bool theatre: showingLive && livePrefs.theatre
+    function toggleTheatre() { livePrefs.theatre = !livePrefs.theatre }
 
     function open(link) {
         // Lenore has its own column, beside this one.
@@ -56,7 +72,7 @@ Item {
     Loader {
         id: view
         anchors.fill: parent
-        active: detail.current.length > 0
+        active: detail.current.length > 0 && !detail.current.startsWith("live:")
         sourceComponent: Component {
             DeckColumn {
                 id: col
@@ -67,7 +83,7 @@ Item {
                 // (remembered for this session only).
                 property string tab: isProfile ? (detail.lastTabs[pubkey] || (Window.window && Window.window.arg ? Window.window.arg("tab") : "") || "notes") : ""
                 readonly property bool isArticle: spec.startsWith("article:")
-                readonly property bool isMessages: spec === "messages" || spec.startsWith("dm:") || spec.startsWith("live:")
+                readonly property bool isMessages: spec === "messages" || spec.startsWith("dm:")
                 readonly property bool feedTab: !isArticle && !isMessages && (!isProfile || ["following", "followers", "about"].indexOf(tab) < 0)
                 property var timeline: null
                 function reopen() {
@@ -86,7 +102,7 @@ Item {
                 focusId: spec.startsWith("thread:") ? spec.slice(7) : ""
                 model: timeline
                 banner: isProfile ? profileBanner : null
-                body: spec.startsWith("live:") ? liveBody : spec === "messages" ? messagesBody : spec.startsWith("dm:") ? conversationBody : isArticle ? articleBody : (!isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody))
+                body: spec === "messages" ? messagesBody : spec.startsWith("dm:") ? conversationBody : isArticle ? articleBody : (!isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody))
                 titleActions: actionsRow
                 onReplyRequested: (note) => detail.replyRequested(note)
                 onLinkActivated: (link) => detail.linkActivated(link)
@@ -112,10 +128,6 @@ Item {
                         which: col.tab
                         onOpenProfile: (hex) => detail.open("profile:" + hex)
                     }
-                }
-                Component {
-                    id: liveBody
-                    LiveView { spec: col.spec.slice(5); onLinkActivated: (link) => detail.open(link) }
                 }
                 Component {
                     id: messagesBody
@@ -156,7 +168,43 @@ Item {
         }
     }
     // Reload when the spec changes (Loader keeps the item otherwise).
-    onCurrentChanged: { view.active = false; view.active = current.length > 0 }
+    onCurrentChanged: { view.active = false; view.active = current.length > 0 && !current.startsWith("live:") }
 
-    Shortcut { sequence: "Escape"; enabled: detail.visible; onActivated: detail.back() }
+    // The stream or room: made once per stream and kept while it's anywhere
+    // in the stack; shown when it's on top.
+    Loader {
+        id: liveHolder
+        anchors.fill: parent
+        active: detail.liveSpec.length > 0
+        visible: detail.showingLive
+        sourceComponent: Component {
+            DeckColumn {
+                readonly property string spec: detail.liveSpec
+                title: spec.startsWith("live:30312:") ? "Audio room" : "Live"
+                active: true
+                model: null
+                body: Component {
+                    LiveView { spec: detail.liveSpec.slice(5); wide: detail.theatre; onLinkActivated: (link) => detail.open(link) }
+                }
+                titleActions: Component {
+                    Row {
+                        spacing: 2
+                        IconButton {
+                            iconPath: detail.theatre ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+                            label: detail.theatre ? "Leave theatre mode (t)" : "Theatre mode (t)"
+                            onClicked: detail.toggleTheatre()
+                        }
+                        IconButton { visible: detail.stack.length > 1; iconPath: "M15 18l-6-6 6-6"; label: "Back"; onClicked: detail.back() }
+                        IconButton { iconPath: Icons.close; label: "Close"; onClicked: detail.close() }
+                    }
+                }
+            }
+        }
+    }
+    // A different stream replaces the one kept alive.
+    onLiveSpecChanged: { liveHolder.active = false; liveHolder.active = liveSpec.length > 0 }
+
+    Shortcut { sequence: "t"; enabled: detail.showingLive; onActivated: detail.toggleTheatre() }
+    // Escape leaves theatre mode first, then goes back.
+    Shortcut { sequence: "Escape"; enabled: detail.visible; onActivated: { if (detail.theatre) detail.toggleTheatre(); else detail.back() } }
 }

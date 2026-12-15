@@ -8,6 +8,9 @@ import app.nevermore
 Item {
     id: view
     property string spec: ""
+    /// Theatre: the stage (video, or a room's speakers) wide on the left,
+    /// the chat beside it. Only rearranges: the video keeps playing.
+    property bool wide: false
     signal linkActivated(string link)
 
     Live { id: live; Component.onCompleted: load(view.spec); onSent: chatBox.text = "" }
@@ -22,9 +25,18 @@ Item {
         font.family: Skin.bodyFont
     }
 
-    ColumnLayout {
+    GridLayout {
         anchors.fill: parent
         visible: live.state === "ready"
+        columns: view.wide ? 2 : 1
+        rowSpacing: 0
+        columnSpacing: 0
+
+      ColumnLayout {
+        id: stagePane
+        Layout.fillWidth: true
+        Layout.fillHeight: view.wide
+        Layout.alignment: Qt.AlignTop
         spacing: 0
 
         // The video: from people you follow it starts by itself; others wait
@@ -32,7 +44,9 @@ Item {
         VideoPlayer {
             visible: !live.room && live.streamUrl.length > 0 && live.status !== "ended"
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(width * 9 / 16)
+            // Theatre: as tall as the pane allows (letterboxed); else 16:9.
+            Layout.fillHeight: view.wide
+            Layout.preferredHeight: view.wide ? -1 : Math.round(width * 9 / 16)
             url: live.streamUrl
             trusted: live.trusted
             radius: 0
@@ -187,7 +201,18 @@ Item {
                 font.pixelSize: Skin.bodySize - 2
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
+        // Theatre, rooms and ended streams: the details sit at the top.
+        Item { Layout.fillHeight: true; visible: view.wide && (live.room || live.status === "ended" || live.streamUrl.length === 0) }
+      }
+
+      ColumnLayout {
+        id: chatPane
+        Layout.fillWidth: !view.wide
+        Layout.preferredWidth: view.wide ? 380 : -1
+        Layout.fillHeight: true
+        spacing: 0
+        // A line above the chat, or beside it in theatre.
+        Rectangle { visible: !view.wide; Layout.fillWidth: true; Layout.preferredHeight: 1; color: Skin.line }
 
         ListView {
             id: chatList
@@ -252,5 +277,8 @@ Item {
             ContextMenu.menu: chatSpell.menu
             ContextMenu.onRequested: (p) => chatSpell.prepare(p)
         }
+      }
     }
+    // Theatre: a line between the stage and the chat.
+    Rectangle { visible: view.wide && live.state === "ready"; x: chatPane.x; y: 0; width: 1; height: view.height; color: Skin.line }
 }
