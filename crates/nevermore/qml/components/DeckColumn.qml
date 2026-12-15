@@ -8,6 +8,15 @@ FocusScope {
     property string title: ""
     property string subtitle: ""
     property bool active: false
+    /// Whether the column is within the deck's visible width (the deck
+    /// keeps columns scrolled out of sight alive).
+    property bool inView: true
+    /// Whether anything in this column can be seen at all: not when the
+    /// column is hidden (focus mode, theatre mode), scrolled out of the
+    /// deck's view, or the window is minimised. GIFs and videos play only
+    /// while it is.
+    readonly property bool showing: visible && inView
+        && !!Window.window && Window.window.visibility !== Window.Minimized && Window.window.visibility !== Window.Hidden
     // A banner that can shrink (profiles) does once you scroll into the
     // list, and opens again back at the top.
     property bool bannerCompact: false
@@ -200,7 +209,7 @@ FocusScope {
                 pow: model.pow
                 shape: model.shape
                 // On screen (with a little margin): videos and GIFs play only then.
-                onScreen: y + height > list.contentY - 50 && y < list.contentY + list.height + 50
+                onScreen: column.showing && y + height > list.contentY - 50 && y < list.contentY + list.height + 50
                 html: model.html
                 images: model.images
                 autoload: model.autoload

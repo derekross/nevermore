@@ -284,12 +284,17 @@ ColumnLayout {
             readonly property var bars: (kc.info.waveform && kc.info.waveform.length > 0) ? kc.info.waveform : Array(40).fill(30)
             // The audio loads only when you press play (its server sees your IP).
             property bool started: false
+            // With the proxy set to "Everything" the player can't use it:
+            // the audio isn't loaded here (its server would see your address).
+            readonly property bool blocked: Session.proxyEverything && /^https?:/i.test(url)
+            // A recycled card: the next voice note waits for its own press.
+            Connections { target: kc; function onEventIdChanged() { vv.started = false } }
             readonly property bool active: started && MediaPrefs.playing === url
             readonly property real total: player.duration > 0 ? player.duration / 1000 : (kc.info.duration || 0)
             readonly property real progress: total > 0 ? (player.position / 1000) / total : 0
             MediaPlayer {
                 id: player
-                source: vv.started ? vv.url : ""
+                source: vv.started && !vv.blocked ? vv.url : ""
                 audioOutput: AudioOutput {}
                 onMediaStatusChanged: if (vv.active && mediaStatus === MediaPlayer.LoadedMedia) play()
                 onPlaybackStateChanged: if (playbackState === MediaPlayer.StoppedState && vv.active && position > 0) MediaPrefs.playing = ""
@@ -300,15 +305,19 @@ ColumnLayout {
                 Layout.preferredWidth: 36
                 Layout.preferredHeight: 36
                 enabled: vv.url.length > 0
-                Accessible.name: player.playbackState === MediaPlayer.PlayingState ? "Pause voice note" : "Play voice note"
+                Accessible.name: vv.blocked ? "Voice notes can't go through your proxy: open this one in your browser"
+                    : player.playbackState === MediaPlayer.PlayingState ? "Pause voice note" : "Play voice note"
+                ToolTip.visible: vv.blocked && hovered
+                ToolTip.text: "Not played here: voice notes can't go through your proxy. Opens in your browser."
                 onClicked: {
+                    if (vv.blocked) { Qt.openUrlExternally(vv.url); return }
                     if (player.playbackState === MediaPlayer.PlayingState) { player.pause(); return }
                     MediaPrefs.playing = vv.url
                     if (!vv.started) vv.started = true
                     else player.play()
                 }
                 contentItem: Text {
-                    textFormat: Text.PlainText; text: player.playbackState === MediaPlayer.PlayingState ? "❚❚" : "▶"; color: Skin.onAccent
+                    textFormat: Text.PlainText; text: vv.blocked ? "↗" : player.playbackState === MediaPlayer.PlayingState ? "❚❚" : "▶"; color: Skin.onAccent
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.pixelSize: 13 }
                 background: Rectangle { radius: 18; color: playButton.enabled ? Skin.accent : Skin.line
                     border.width: playButton.visualFocus ? 2 : 0; border.color: Skin.link }
@@ -358,6 +367,7 @@ ColumnLayout {
             id: rv
             spacing: 4
             Rsvp { id: rsvp; Component.onCompleted: load(kc.eventId) }
+            Connections { target: kc; function onEventIdChanged() { rsvp.load(kc.eventId) } }
             readonly property var c: JSON.parse(rsvp.countsJson || "{}")
             RowLayout {
                 spacing: 6
@@ -398,6 +408,7 @@ ColumnLayout {
             readonly property bool voted: (t.mine || []).length > 0
             readonly property bool closed: !!t.ended || (kc.info.ends && kc.info.ends < Date.now() / 1000)
             property var picked: []
+            Connections { target: kc; function onEventIdChanged() { pv.picked = []; poll.load(kc.eventId) } }
             Repeater {
                 model: kc.info.options || []
                 Rectangle {

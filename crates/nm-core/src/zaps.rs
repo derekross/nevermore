@@ -181,14 +181,24 @@ impl Core {
         let Some(uri) = self.keyring.get(&Secret::WalletConnection)? else { return Ok(None) };
         let uri = NostrWalletConnectUri::parse(uri.as_str())
             .map_err(|_| zap_err("the saved wallet connection is invalid"))?;
-        Ok(Some(NostrWalletConnect::builder(uri).timeout(Duration::from_secs(30)).build()))
+        Ok(Some(self.wallet_for(uri)))
+    }
+
+    /// A wallet connection, through the proxy when one is set (its relay
+    /// would otherwise see your address).
+    fn wallet_for(&self, uri: NostrWalletConnectUri) -> NostrWalletConnect {
+        let mut builder = NostrWalletConnect::builder(uri).timeout(Duration::from_secs(30));
+        if let Some(proxy) = crate::network::relay_proxy(&self.network) {
+            builder = builder.relay(RelayOptions::default().proxy(proxy));
+        }
+        builder.build()
     }
 
     /// Check a wallet connection string works, then keep it in the keyring.
     pub async fn connect_wallet(&self, uri: &str) -> Result<WalletInfo, CoreError> {
         let parsed = NostrWalletConnectUri::parse(uri.trim())
             .map_err(|_| zap_err("that isn't a wallet connection (nostr+walletconnect://…)"))?;
-        let nwc = NostrWalletConnect::new(parsed);
+        let nwc = self.wallet_for(parsed);
         let balance = tokio::time::timeout(Duration::from_secs(20), nwc.get_balance()).await;
         let ok = matches!(balance, Ok(Ok(_)));
         let info = tokio::time::timeout(Duration::from_secs(10), nwc.get_info()).await.ok().and_then(|r| r.ok());
@@ -242,8 +252,32 @@ impl Core {
         Ok(())
     }
 
-    /// Why this zap needs an explicit "yes" first, if it does: a large
-    /// amount, or an account your network says was compromised.
+    /// Count a payment against today's budget before making it (give it
+    /// back with `release_spend` if it fails). Checked and reserved under
+    /// one lock, so two payments at once can't both fit under the budget.
+    pub(crate) async fn reserve_spend(&self, sats: u64) -> Result<(), CoreError> {
+        let _guard = BUDGET.lock().await;
+        let daily = self.prefs.read().await.zap_daily_sats;
+        let mut spend = Spend::load(&self.data_dir);
+        if spend.sats + sats > daily {
+            return Err(zap_err(format!(
+                "that would pass your daily budget of {daily} sats ({} spent today; Settings › Wallet)",
+                spend.sats
+            )));
+        }
+        spend.sats += sats;
+        spend.save(&self.data_dir);
+        Ok(())
+    }
+
+    /// A reserved payment didn't happen: give its sats back to the budget.
+    pub(crate) async fn release_spend(&self, sats: u64) {
+        let _guard = BUDGET.lock().await;
+        let mut spend = Spend::load(&self.data_dir);
+        spend.sats = spend.sats.saturating_sub(sats);
+        spend.save(&self.data_dir);
+    }
+
     /// A warning to show when writing to someone (a reply or a message):
     /// people you trust say their key was compromised, so whoever reads it
     /// may not be them. Fetches the claims and vouches about them first.
@@ -267,6 +301,8 @@ impl Core {
         }
     }
 
+    /// Why this zap needs an explicit "yes" first, if it does: a large
+    /// amount, or an account your network says was compromised.
     pub async fn zap_warning(self: &Arc<Self>, target: &ZapTarget) -> Option<String> {
         use nm_trust::attest::Status;
         let mut who = vec![target.recipient];
@@ -355,8 +391,15 @@ impl Core {
         let endpoint = lnurl_endpoint(profile.lud16.as_deref(), profile.lud06.as_deref())
             .ok_or_else(|| zap_err("they don't have a lightning address in their profile"))?;
 
-        let http =
-            crate::network::http().timeout(Duration::from_secs(15)).build().map_err(|e| zap_err(e.to_string()))?;
+        // Their lightning address is theirs to choose: it's asked only on
+        // the public web, and so is wherever it sends us on.
+        if !crate::network::public_web(endpoint.as_str()) {
+            return Err(zap_err("their lightning address isn't on the public web"));
+        }
+        let http = crate::network::http_abroad()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|e| zap_err(e.to_string()))?;
         let params: PayParams = http
             .get(endpoint.clone())
             .send()
@@ -377,8 +420,8 @@ impl Core {
             )));
         }
         let callback = Url::parse(&params.callback).map_err(|_| zap_err("their wallet gave a bad callback"))?;
-        if callback.scheme() != "https" {
-            return Err(zap_err("their wallet's callback isn't https"));
+        if !crate::network::public_web(callback.as_str()) {
+            return Err(zap_err("their wallet's callback isn't a public https address"));
         }
 
         // The zap request, signed by your signer.
@@ -437,29 +480,13 @@ impl Core {
         }
 
         // Count it against today's budget before paying (a failed payment is
-        // given back). Checked again and reserved under one lock, so two zaps
-        // at once can't both fit under the budget.
-        {
-            let _guard = BUDGET.lock().await;
-            let daily = self.prefs.read().await.zap_daily_sats;
-            let mut spend = Spend::load(&self.data_dir);
-            if spend.sats + target.sats > daily {
-                return Err(zap_err(format!(
-                    "that would pass your daily budget of {daily} sats ({} spent today; Settings › Wallet)",
-                    spend.sats
-                )));
-            }
-            spend.sats += target.sats;
-            spend.save(&self.data_dir);
-        }
+        // given back).
+        self.reserve_spend(target.sats).await?;
         let paid = nwc.pay_invoice(PayInvoiceRequest { id: None, invoice: pr, amount: None }).await;
         match paid {
             Ok(_) => Ok(target.sats),
             Err(e) => {
-                let _guard = BUDGET.lock().await;
-                let mut spend = Spend::load(&self.data_dir);
-                spend.sats = spend.sats.saturating_sub(target.sats);
-                spend.save(&self.data_dir);
+                self.release_spend(target.sats).await;
                 Err(zap_err(format!("the payment failed: {e}")))
             }
         }
@@ -520,18 +547,8 @@ static BUDGET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// this rather than reading an endless body.
 const MAX_LNURL_BODY: usize = 64 * 1024;
 
-async fn json_capped<T: serde::de::DeserializeOwned>(mut r: reqwest::Response) -> Result<T, String> {
-    if r.content_length().is_some_and(|n| n as usize > MAX_LNURL_BODY) {
-        return Err("response too large".into());
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_LNURL_BODY {
-            return Err("response too large".into());
-        }
-    }
-    serde_json::from_slice(&body).map_err(|e| e.to_string())
+async fn json_capped<T: serde::de::DeserializeOwned>(r: reqwest::Response) -> Result<T, String> {
+    crate::network::json_capped(r, MAX_LNURL_BODY).await
 }
 
 /// Recipients' wallet-service keys (LNURL `nostrPubkey`), looked up once per
@@ -539,7 +556,62 @@ async fn json_capped<T: serde::de::DeserializeOwned>(mut r: reqwest::Response) -
 static PROVIDERS: std::sync::LazyLock<tokio::sync::Mutex<std::collections::HashMap<PublicKey, Option<PublicKey>>>> =
     std::sync::LazyLock::new(Default::default);
 
+async fn remember_provider(recipient: PublicKey, key: Option<PublicKey>) {
+    let mut known = PROVIDERS.lock().await;
+    if known.len() >= 5_000 {
+        known.clear();
+    }
+    known.insert(recipient, key);
+}
+
+/// Keys known to sign zap receipts: every wallet service seen for someone
+/// whose lightning address was looked up (kept between sessions). A receipt
+/// for a stranger, whose own address isn't looked up, counts only when one
+/// of these signed it: anyone can sign a receipt that merely holds
+/// together.
+static SERVICES: std::sync::LazyLock<tokio::sync::Mutex<Option<std::collections::HashSet<PublicKey>>>> =
+    std::sync::LazyLock::new(Default::default);
+const SERVICES_SCOPE: &str = "zaps";
+const SERVICES_KEY: &str = "services";
+const SERVICES_KEEP: usize = 400;
+
 impl Core {
+    /// Whether this key is a wallet service that signs zap receipts.
+    async fn zap_service_known(&self, key: &PublicKey) -> bool {
+        let mut services = SERVICES.lock().await;
+        if services.is_none() {
+            let saved: Vec<String> = self
+                .store
+                .get_value(SERVICES_SCOPE, SERVICES_KEY)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default();
+            *services = Some(saved.iter().filter_map(|h| PublicKey::from_hex(h).ok()).collect());
+        }
+        services.as_ref().is_some_and(|s| s.contains(key))
+    }
+
+    /// A wallet service's key, learned from a lightning address.
+    async fn remember_zap_service(&self, key: PublicKey) {
+        if self.zap_service_known(&key).await {
+            return;
+        }
+        let list: Vec<String> = {
+            let mut services = SERVICES.lock().await;
+            let set = services.get_or_insert_with(Default::default);
+            if set.len() >= SERVICES_KEEP {
+                return;
+            }
+            set.insert(key);
+            set.iter().map(|k| k.to_hex()).collect()
+        };
+        if let Ok(json) = serde_json::to_string(&list) {
+            let _ = self.store.set_value(SERVICES_SCOPE, SERVICES_KEY, &json).await;
+        }
+    }
+
     /// The key that signs zap receipts for this person, from their lightning
     /// address. `Err` when it couldn't be looked up right now.
     async fn zap_provider(&self, recipient: &PublicKey, lookup: bool) -> Result<Option<PublicKey>, ()> {
@@ -567,14 +639,21 @@ impl Core {
             .and_then(|e| Metadata::from_json(&e.content).ok())
             .ok_or(())?;
         let Some(endpoint) = lnurl_endpoint(profile.lud16.as_deref(), profile.lud06.as_deref()) else {
-            PROVIDERS.lock().await.insert(*recipient, None);
+            remember_provider(*recipient, None).await;
             return Ok(None);
         };
-        let http = crate::network::http().timeout(Duration::from_secs(5)).https_only(true).build().map_err(|_| ())?;
+        if !crate::network::public_web(endpoint.as_str()) {
+            PROVIDERS.lock().await.insert(*recipient, None);
+            return Ok(None);
+        }
+        let http = crate::network::http_abroad().timeout(Duration::from_secs(5)).build().map_err(|_| ())?;
         let params: PayParams = json_capped(http.get(endpoint).send().await.map_err(|_| ())?).await.map_err(|_| ())?;
         let key =
             params.allows_nostr.then_some(params.nostr_pubkey).flatten().and_then(|k| PublicKey::from_hex(&k).ok());
-        PROVIDERS.lock().await.insert(*recipient, key);
+        remember_provider(*recipient, key).await;
+        if let Some(key) = key {
+            self.remember_zap_service(key).await;
+        }
         Ok(key)
     }
 
@@ -586,14 +665,24 @@ impl Core {
     }
 
     /// Whether a receipt counts toward a note's zap total, and who zapped how
-    /// much (msats). Unconfirmable receipts (a stranger's wallet, not looked
-    /// up for privacy) count if they hold together; ones proven false don't.
+    /// much (msats). See `zap_counted`.
     pub(crate) async fn zap_counts(&self, receipt: &Event) -> Option<(PublicKey, u64)> {
+        self.zap_counted(receipt, false).await.map(|f| (f.zapper, f.msats))
+    }
+
+    /// A receipt that counts toward a total: it holds together, and was
+    /// signed by the recipient's wallet service. Where that can't be
+    /// confirmed (a stranger's wallet isn't looked up, for privacy; or it
+    /// didn't answer), it counts only if a known wallet service signed it:
+    /// anyone can sign a receipt for an invoice that was never paid.
+    /// `lookup`: look the recipient's wallet up even if you don't follow
+    /// them (you opened their stream or page).
+    pub async fn zap_counted(&self, receipt: &Event, lookup: bool) -> Option<ZapFacts> {
         let facts = check_receipt(receipt).ok()?;
-        match self.zap_provider(&facts.recipient, false).await {
-            Ok(Some(key)) if key == receipt.pubkey => Some((facts.zapper, facts.msats)),
+        match self.zap_provider(&facts.recipient, lookup).await {
+            Ok(Some(key)) if key == receipt.pubkey => Some(facts),
             Ok(_) => None,
-            Err(()) => Some((facts.zapper, facts.msats)),
+            Err(()) => self.zap_service_known(&receipt.pubkey).await.then_some(facts),
         }
     }
 

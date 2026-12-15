@@ -121,6 +121,16 @@ Item {
                     TapHandler { onTapped: view.linkActivated("profile:" + live.hostPubkey) }
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                 }
+                // Published by a stranger who names someone else as host.
+                Text {
+                    visible: live.publishedBy.length > 0
+                    textFormat: Text.PlainText
+                    text: "unconfirmed · published by " + live.publishedBy
+                    color: Skin.dangerText
+                    font.family: Skin.bodyFont; font.pixelSize: 12
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 260
+                }
                 Text { textFormat: Text.PlainText; visible: live.viewers > 0; text: live.viewers + " watching"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                 Item { Layout.fillWidth: true }
                 IconButton {

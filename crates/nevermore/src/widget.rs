@@ -238,13 +238,21 @@ async fn compute(core: &Arc<Core>, kind: &str, fresh: bool) -> Result<Value, Str
             let l = core.live_now().await;
             let pks: Vec<PublicKey> = l.iter().filter_map(|x| PublicKey::from_hex(&x.host).ok()).collect();
             let who = people(core, &pks).await;
+            // Hosts can be follows of follows: only your own follows'
+            // pictures load by themselves.
+            let near = trusted_set(core).await;
             Ok(json!(
                 l.iter()
                     .zip(&pks)
-                    .map(|(x, pk)| json!({
-                        "address": x.address, "title": x.title, "image": x.image, "viewers": x.viewers,
-                        "room": x.room, "host": person(&who, pk), "planned": x.planned, "starts": x.starts,
-                    }))
+                    .map(|(x, pk)| {
+                        let mut host = person(&who, pk);
+                        host["followed"] = json!(near.contains(pk));
+                        json!({
+                            "address": x.address, "title": x.title, "image": x.image, "viewers": x.viewers,
+                            "room": x.room, "host": host, "planned": x.planned, "starts": x.starts,
+                            "unconfirmed": x.unconfirmed,
+                        })
+                    })
                     .collect::<Vec<_>>()
             ))
         }
@@ -347,7 +355,14 @@ impl cxx_qt::Initialize for qobject::Widget {
         let qt = self.qt_thread();
         app::spawn(async move {
             let mut events = core.subscribe();
-            while let Ok(ev) = events.recv().await {
+            loop {
+                // Falling behind (a burst of events) skips some; it must not end
+                // the listening for good.
+                let ev = match events.recv().await {
+                    Ok(ev) => ev,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                };
                 if matches!(ev, nm_core::CoreEvent::TrustUpdated) {
                     let ok = qt.queue(|this| {
                         if this.kind.to_string() == "people" && !this.busy {

@@ -387,13 +387,12 @@ impl Core {
         self.blocked_relays.0.read().unwrap().contains(url)
     }
 
-    /// A relay sent mostly duplicate floods: stop using it this session,
-    /// unless it's one of your own relays (those you chose stay).
-    pub(crate) async fn penalise_relay(&self, url: &RelayUrl) {
+    /// Whether a relay is one you chose: in your relay lists, or one of the
+    /// relays Nevermore started with.
+    pub(crate) async fn is_own_relay(&self, url: &RelayUrl) -> bool {
         let own = self.relay_config().await;
         let same = |u: &String| RelayUrl::parse(u).ok().as_ref() == Some(url);
-        let mine = own
-            .outbox
+        own.outbox
             .iter()
             .chain(&own.inbox)
             .chain(&own.dm)
@@ -401,8 +400,13 @@ impl Core {
             .chain(&own.broadcast)
             .chain(&own.indexer)
             .any(same)
-            || self.bootstrap_relays.iter().any(|r| r == url);
-        if mine {
+            || self.bootstrap_relays.iter().any(|r| r == url)
+    }
+
+    /// A relay sent mostly duplicate floods: stop using it this session,
+    /// unless it's one of your own relays (those you chose stay).
+    pub(crate) async fn penalise_relay(&self, url: &RelayUrl) {
+        if self.is_own_relay(url).await {
             tracing::info!("{url} is sending duplicate floods, but it's one of your relays: kept");
             return;
         }
@@ -432,7 +436,7 @@ impl Core {
 
     /// Try adding a relay to the pool: false if it was refused (you blocked it).
     pub async fn relay_is_usable(&self, url: &RelayUrl) -> bool {
-        let _ = self.client.add_relay(url.clone()).await;
+        let _ = self.client.add_relay(url.clone()).capabilities(RelayCapabilities::GOSSIP).await;
         matches!(self.client.relay(url).await, Ok(Some(_)))
     }
 

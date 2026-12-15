@@ -37,8 +37,11 @@ Item {
     }
     // Video and PDFs open in their app. Any other type (it could be a script
     // or launcher in disguise) only shows its folder.
+    // The type is the sender's word; the file's ending is ours (only known
+    // types get one, the rest are ".bin"), so both must agree.
     function openSafely(url, type) {
-        if (/^(image\/|audio\/|video\/|application\/pdf$)/.test(type)) Qt.openUrlExternally(url)
+        const known = /\.(jpg|png|gif|webp|mp4|webm|ogg|mp3|m4a|wav|weba|pdf)$/i.test(url)
+        if (known && /^(image\/|audio\/|video\/|application\/pdf$)/.test(type)) Qt.openUrlExternally(url)
         else Qt.openUrlExternally(url.substring(0, url.lastIndexOf("/") + 1))
     }
     /// Decrypted files: message id -> local file URL.

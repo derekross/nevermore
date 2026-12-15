@@ -142,8 +142,7 @@ impl Core {
             .finalize(&throwaway)
             .map_err(|e| CoreError::Publish(e.to_string()))?;
         for r in &relays {
-            let _ =
-                self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ | RelayCapabilities::WRITE).await;
+            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::GOSSIP).await;
             let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
         }
         self.client

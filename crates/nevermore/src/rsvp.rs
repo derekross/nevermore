@@ -67,7 +67,11 @@ impl qobject::Rsvp {
         self.as_mut().changed();
         let qt = self.qt_thread();
         app::spawn(async move {
-            if let Some(e) = core.event(&id).await {
+            // Only for a calendar event (a recycled card can ask about the note it
+            // was just handed, before it knows that note's kind).
+            if let Some(e) = core.event(&id).await
+                && matches!(e.kind.as_u16(), 31922 | 31923)
+            {
                 let _ = qt.queue(move |this| this.finish(e, String::new()));
             }
         });

@@ -43,6 +43,9 @@ pub fn init() {
         } else {
             Paths::default_for_user()
         };
+        if let Some(p) = &paths {
+            crate::clipboard::tidy(&p.data);
+        }
         let app = App {
             runtime,
             ephemeral,

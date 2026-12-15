@@ -136,11 +136,15 @@ impl Core {
         }
         let mut compromised = std::collections::HashMap::new();
         for pk in subjects.into_iter().take(500) {
-            match self.attestation_status_local(&pk).await {
-                Status::Migrated { since, .. } | Status::Compromised { since, .. } => {
-                    compromised.insert(pk, since);
-                }
-                _ => {}
+            // Only when your network's word is strong enough to show the
+            // banner too: one follow's (or a stranger's, vouched by one)
+            // claim doesn't collapse someone's posts.
+            let status = self.attestation_status_local(&pk).await;
+            if !status.is_confident() {
+                continue;
+            }
+            if let Status::Migrated { since, .. } | Status::Compromised { since, .. } = status {
+                compromised.insert(pk, since);
             }
         }
         self.trust.write().await.compromised = compromised;

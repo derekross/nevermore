@@ -217,7 +217,14 @@ impl cxx_qt::Initialize for qobject::Assistant {
                 });
             }
             let mut events = core.subscribe();
-            while let Ok(ev) = events.recv().await {
+            loop {
+                // Falling behind (a burst of events) skips some; it must not end
+                // the listening for good.
+                let ev = match events.recv().await {
+                    Ok(ev) => ev,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                };
                 if matches!(ev, CoreEvent::Proposals) && qt.queue(|this| this.load_proposals()).is_err() {
                     break;
                 }
@@ -234,6 +241,14 @@ impl qobject::Assistant {
             let list = core.proposals().await;
             let mut out = Vec::new();
             for p in list {
+                // What to be careful about: shown on its own line, in full,
+                // so nothing someone else wrote (a long name, a note full
+                // of line breaks) can push it out of view.
+                let warning = match &p.action {
+                    Action::Zap { warning, .. } => warning.clone(),
+                    Action::Vouch { .. } => "Only approve if you checked with them yourself (a call, in person). Your vouch tells your followers it's really them.".to_string(),
+                    _ => String::new(),
+                };
                 let (detail, to_text) = match &p.action {
                     Action::Note { text } => (text.clone(), String::new()),
                     Action::Reply { to, text } | Action::React { to, reaction: text } => {
@@ -248,10 +263,11 @@ impl qobject::Assistant {
                                     .await
                                     .first()
                                     .and_then(nm_core::display_name)
+                                    .map(|n| crate::rows::one_line(&n, 40))
                                     .unwrap_or_else(|| crate::rows::short_npub(&e.pubkey));
-                                format!("{who}: {}", nm_core::decks::clip(&e.content, 200))
+                                format!("To {who}: {}", crate::rows::one_line(&e.content, 200))
                             }
-                            None => "a note that isn't stored here".into(),
+                            None => "To a note that isn't stored here".into(),
                         };
                         (text.clone(), about)
                     }
@@ -262,6 +278,7 @@ impl qobject::Assistant {
                                 .await
                                 .first()
                                 .and_then(nm_core::display_name)
+                                .map(|n| crate::rows::one_line(&n, 40))
                                 .unwrap_or_else(|| crate::rows::short_npub(&pk)),
                             None => pubkey.clone(),
                         };
@@ -275,12 +292,13 @@ impl qobject::Assistant {
                                     .await
                                     .first()
                                     .and_then(nm_core::display_name)
+                                    .map(|n| crate::rows::one_line(&n, 40))
                                     .unwrap_or_else(|| crate::rows::short_npub(&pk)),
                                 None => value.clone(),
                             },
                             "thread" => match EventId::from_hex(value).ok() {
                                 Some(id) => match core.event(&id).await {
-                                    Some(e) => nm_core::decks::clip(&e.content, 160),
+                                    Some(e) => crate::rows::one_line(&e.content, 160),
                                     None => "a thread that isn't stored here".into(),
                                 },
                                 None => value.clone(),
@@ -292,7 +310,7 @@ impl qobject::Assistant {
                     Action::Bookmark { id, .. } => {
                         let about = match EventId::from_hex(id).ok() {
                             Some(id) => match core.event(&id).await {
-                                Some(e) => nm_core::decks::clip(&e.content, 200),
+                                Some(e) => crate::rows::one_line(&e.content, 200),
                                 None => "a note that isn't stored here".into(),
                             },
                             None => id.clone(),
@@ -310,18 +328,14 @@ impl qobject::Assistant {
                                         .await
                                         .first()
                                         .and_then(nm_core::display_name)
+                                        .map(|n| crate::rows::one_line(&n, 40))
                                         .unwrap_or_else(|| crate::rows::short_npub(&pk)),
                                     None => hex,
                                 }
                             }
                         };
                         let (o, n) = (name(old).await, name(new).await);
-                        (
-                            note.clone(),
-                            format!(
-                                "That {o} moved to the new key {n}.\n⚠ Only approve if you checked with them yourself (a call, in person). Your vouch tells your followers it's really them."
-                            ),
-                        )
+                        (note.clone(), format!("That {o} moved to the new key {n}."))
                     }
                     Action::Deck { columns, widgets, .. } => {
                         let mut parts: Vec<String> = columns.iter().map(|c| c.title.clone()).collect();
@@ -329,25 +343,48 @@ impl qobject::Assistant {
                         (parts.join(", "), "A new deck on this computer; nothing is posted.".to_string())
                     }
                     Action::Widget { .. } => (String::new(), "Added to the deck you're looking at.".to_string()),
-                    Action::Zap { recipient, event, message, warning, .. } => {
-                        let name = match PublicKey::from_hex(recipient).ok() {
-                            Some(pk) => core
-                                .profiles(&[pk])
-                                .await
-                                .first()
-                                .and_then(nm_core::display_name)
-                                .unwrap_or_else(|| crate::rows::short_npub(&pk)),
-                            None => recipient.clone(),
-                        };
-                        let about = match event.as_deref().and_then(|e| EventId::from_hex(e).ok()) {
+                    Action::Zap { recipient, event, sats, message, warning } => {
+                        // Who is actually paid: worked out the way the zap
+                        // itself does (a note's zap split goes to others).
+                        let event_id = event.as_deref().and_then(|e| EventId::from_hex(e).ok());
+                        let mut names = Vec::new();
+                        if let Ok(pk) = PublicKey::from_hex(recipient) {
+                            let target = nm_core::ZapTarget {
+                                recipient: pk,
+                                event: event_id,
+                                sats: *sats,
+                                message: String::new(),
+                            };
+                            let parts = core.zap_recipients(&target).await;
+                            let split = parts.len() > 1 || parts.first().is_some_and(|(p, _)| *p != pk);
+                            for (who, share) in parts {
+                                let name = core
+                                    .profiles(&[who])
+                                    .await
+                                    .first()
+                                    .and_then(nm_core::display_name)
+                                    .map(|n| crate::rows::one_line(&n, 40))
+                                    .map(|n| crate::rows::one_line(&n, 40))
+                                    .unwrap_or_else(|| crate::rows::short_npub(&who));
+                                names.push(if split { format!("{name} ({share} sats)") } else { name });
+                            }
+                            if split {
+                                names.push("as the note's zap split says".to_string());
+                            }
+                        }
+                        let name = if names.is_empty() { recipient.clone() } else { names.join(", ") };
+                        let about = match event_id {
                             Some(id) => match core.event(&id).await {
-                                Some(e) => format!("To {name}, for: {}", nm_core::decks::clip(&e.content, 160)),
+                                Some(e) => {
+                                    format!("To {name}, for: {}", crate::rows::one_line(&e.content, 160))
+                                }
                                 None => format!("To {name}, for a note"),
                             },
                             None => format!("To {name}"),
                         };
-                        let to_text = if warning.is_empty() { about } else { format!("{about}\n⚠ {warning}") };
-                        (message.clone(), to_text)
+                        // (The warning is shown by itself, below.)
+                        let _ = warning;
+                        (message.clone(), about)
                     }
                     Action::Column { form, .. } => {
                         // What it would show now, so you can judge it.
@@ -359,19 +396,21 @@ impl qobject::Assistant {
                                 .await
                                 .first()
                                 .and_then(nm_core::display_name)
+                                .map(|n| crate::rows::one_line(&n, 40))
                                 .unwrap_or_else(|| crate::rows::short_npub(&e.pubkey));
                             items.push(serde_json::json!({ "id": e.id.to_hex(), "author": who,
-                                "text": nm_core::decks::clip(&e.content, 240), "at": e.created_at.as_secs() }));
+                                "text": crate::rows::one_line(&e.content, 240), "at": e.created_at.as_secs() }));
                         }
                         let sources: Vec<String> = form.sources.iter().map(nm_core::colform::describe_source).collect();
                         out.push(serde_json::json!({ "id": p.id, "kind": "column", "title": p.action.describe(),
-                            "detail": form.description, "sources": sources, "preview": items, "to_text": "", "why": p.why }));
+                            "detail": form.description, "sources": sources, "preview": items, "to_text": "", "why": p.why,
+                            "warning": "" }));
                         continue;
                     }
                 };
                 out.push(
                     serde_json::json!({ "id": p.id, "kind": "action", "title": p.action.describe(), "detail": detail,
-                    "to_text": to_text, "why": p.why }),
+                    "to_text": to_text, "why": p.why, "warning": warning }),
                 );
             }
             let json = serde_json::to_string(&out).unwrap_or_default();

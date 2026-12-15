@@ -33,7 +33,7 @@ Window {
             if (Session.state === "signedIn") { root.lastNpub = Session.npub; Session.refreshSettings(); NoteDrafts.refresh() }
             if (Session.state === "signedIn" && root.arg("open") === "write" && !articleEditor.visible) { articleEditor.startNew(); articleEditor.open() }
             if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
-            if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open(); if (root.arg("settingsend").length > 0) settingsEndTimer.start(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
+            if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.it().tab = root.arg("tab"); settingsPanel.open(); if (root.arg("settingsend").length > 0) settingsEndTimer.start(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
             if (Session.state === "signedIn" && root.arg("open") === "compose") { composer.compose(); if (root.arg("mode").length > 0) composer.testMode(root.arg("mode")) }
             // Test hooks: type into a new note (mention suggestions); with
             // --mention-post, pick the first suggestion and post it.
@@ -185,7 +185,7 @@ Window {
         }
         want.forEach((c, i) => {
             const row = { columnId: c.id, colTitle: c.title, colSubtitle: c.subtitle, key: c.key, shareable: c.shareable,
-                          shared: c.shared, imported: c.imported, synced: c.synced,
+                          shared: c.shared, imported: c.imported, synced: c.synced, held: c.held || "",
                           account: c.account || "", pinnable: !!c.pinnable }
             let at = -1
             for (let j = 0; j < deckModel.count; j++) if (deckModel.get(j).columnId === c.id) at = j
@@ -346,12 +346,15 @@ Window {
                     required property bool shared
                     required property bool imported
                     required property bool synced
+                    /// Relays the author's newer version adds (it waits for you).
+                    required property string held
                     required property string account
                     required property bool pinnable
                     width: root.focusMode ? root.focusWidth : 380
                     height: ListView.view.height
                     // Hidden (not just transparent) so it takes no clicks.
                     visible: !root.focusMode || active
+                    inView: x + width > deck.contentX && x < deck.contentX + deck.width
                     title: colTitle
                     subtitle: account.length > 0 ? "As " + root.accountName(account) + (colSubtitle.length > 0 ? " · " + colSubtitle : "") : colSubtitle
                     active: index === root.activeColumn
@@ -396,6 +399,12 @@ Window {
                                         col.shared ? "Update the shared copy of “" + col.title + "”?" : "Share “" + col.title + "” publicly?",
                                         "This publishes the column's settings as a public Nostr event anyone can import. “People I follow” is shared as a rule, not as your list.",
                                         col.shared ? "Update" : "Share", "", () => Decks.shareColumn(col.columnId)) }
+                                PopItem { visible: col.held.length > 0; height: visible ? implicitHeight : 0
+                                    text: "Review the author's update…"
+                                    onTriggered: shareConfirm.ask(
+                                        "Take the author's update to “" + col.title + "”?",
+                                        "The newer version of this column reads from relays your copy doesn't: " + col.held + ". Those relays will see your address and what the column asks them for.",
+                                        "Update", "", () => Decks.acceptColumnUpdate(col.columnId)) }
                                 PopItem { visible: col.imported; height: visible ? implicitHeight : 0
                                     text: col.synced ? "Stop syncing with the author" : "Keep in sync with the author"
                                     onTriggered: Decks.setKeepInSync(col.columnId, !col.synced) }
@@ -486,7 +495,7 @@ Window {
                 { label: "Write a note", key: "n", run: () => composer.compose() },
                 { label: "Write an article", key: "", run: () => { articleEditor.startNew(); articleEditor.open() } },
                 { label: "Note drafts", key: "", run: () => detail.open("drafts") },
-                { label: "Article drafts", key: "", run: () => { articleEditor.showDrafts = true; articleEditor.open() } },
+                { label: "Article drafts", key: "", run: () => { articleEditor.it().showDrafts = true; articleEditor.open() } },
                 { label: "Add a column", key: "a", run: () => columnBuilder.create() },
                 { label: root.focusMode ? "Show all columns" : "Focus on this column", key: "Shift+F", run: () => root.focusMode = !root.focusMode },
                 { label: "New dashboard (a deck of widgets)", key: "", run: () => root.addDashboard("") },
@@ -581,7 +590,21 @@ Window {
         onArticleRequested: (text) => articleEditor.startWith(text)
         onRoomRequested: (text) => startRoom.openWith(text)
     }
-    ColumnBuilder { id: columnBuilder }
+    // The largest dialogs (Settings, the article editor, the column
+    // builder: some three thousand lines between them) are built when first
+    // opened, not at launch. Each stands behind a small object with the
+    // same name and the functions the rest of the window calls.
+    Loader { id: columnBuilderLoader; active: false; sourceComponent: ColumnBuilder {} }
+    QtObject {
+        id: columnBuilder
+        readonly property bool visible: !!columnBuilderLoader.item && columnBuilderLoader.item.visible
+        function it() { columnBuilderLoader.active = true; return columnBuilderLoader.item }
+        function create() { it().create() }
+        function edit(id) { it().edit(id) }
+        function startImport(link) { it().startImport(link) }
+        function update(change) { it().update(change) }
+        function describe(q) { it().describe(q) }
+    }
     PromptDialog { id: prompt }
     // Test hook (--gallery=url,url…): the large viewer with several items.
     ImageViewer { id: testGallery }
@@ -656,7 +679,16 @@ Window {
     ConfirmDialog { id: shareConfirm; danger: false }
     ShareDialog { id: shareDialog }
     Notice { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 44; z: 5 }
-    ArticleEditor { id: articleEditor; onOpenArticle: (spec) => detail.open("article:" + spec) }
+    Loader { id: articleEditorLoader; active: false; sourceComponent: ArticleEditor { onOpenArticle: (spec) => detail.open("article:" + spec) } }
+    QtObject {
+        id: articleEditor
+        readonly property bool visible: !!articleEditorLoader.item && articleEditorLoader.item.visible
+        function it() { articleEditorLoader.active = true; return articleEditorLoader.item }
+        function open() { it().open() }
+        function startNew() { it().startNew() }
+        function startWith(text) { it().startWith(text) }
+        function editArticle(spec) { it().editArticle(spec) }
+    }
     function editArticle(spec) { articleEditor.editArticle(spec) }
     // Test hook (--ephemeral only): --autoscroll=<seconds> scrolls the first
     // column down without stopping, then prints frame times and row count.
@@ -690,7 +722,15 @@ Window {
         onTriggered: gaps.push(Math.round(frameTime * 1000))
     }
     StartRoomDialog { id: startRoom; onStarted: (address) => detail.open("live:" + address) }
-    SettingsPanel { id: settingsPanel; onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex) }
+    Loader { id: settingsLoader; active: false; sourceComponent: SettingsPanel { onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex) } }
+    QtObject {
+        id: settingsPanel
+        readonly property bool visible: !!settingsLoader.item && settingsLoader.item.visible
+        function it() { settingsLoader.active = true; return settingsLoader.item }
+        function open() { it().open() }
+        function startMigration(key) { it().startMigration(key) }
+        function testScrollToEnd() { it().testScrollToEnd() }
+    }
 
     // Developer flags: --skin=<name> forces a skin for this run (not saved);
     // --screenshot=<path> saves the window after the first columns load, then quits.
@@ -704,6 +744,10 @@ Window {
         return a ? a.substring(prefix.length) : ""
     }
     Component.onCompleted: {
+        // Tooltips often carry other people's text (a link, a GIF's title):
+        // the one shared tooltip shows it as plain text, never as markup
+        // (which could style a fake destination or fetch an image on hover).
+        ToolTip.toolTip.contentItem.textFormat = Text.PlainText
         const forced = arg("skin")
         if (forced.length > 0) Skin.name = forced
         if (arg("screenshot").length > 0) {

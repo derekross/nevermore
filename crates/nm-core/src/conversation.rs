@@ -21,7 +21,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::ai::Backend;
 use crate::assistant::tools;
-use crate::mcp::{ASK_INSTRUCTIONS, Endpoint, OPENCODE_DENY, SOCKET_ENV, TOKEN_ENV, write_private};
+use crate::mcp::{ASK_INSTRUCTIONS, Endpoint, OPENCODE_AGENT, SOCKET_ENV, TOKEN_ENV, write_private};
 use crate::{Core, CoreError};
 
 /// The longest a turn may go without a word from the model.
@@ -101,11 +101,7 @@ impl Core {
             }
             Backend::OpenCode { .. } => {
                 // Only Nevermore's tools: no shell, files, web or subagents.
-                let config = json!({
-                    "$schema": "https://opencode.ai/config.json",
-                    "permission": OPENCODE_DENY.clone(),
-                    "tools": { "*": false, "nevermore_*": true }
-                });
+                let config = crate::mcp::opencode_config(true, json!({}));
                 write_private(&work.join("opencode.json"), &config.to_string())?;
                 let mut c = tokio::process::Command::new("opencode");
                 c.arg("acp");
@@ -382,6 +378,21 @@ impl Conversation {
         if let Some(acp) = self.acp.as_mut() {
             acp.session = id.clone();
         }
+        // The session must run as our own agent (the only one whose rules
+        // the user's OpenCode config can't loosen): if it didn't start as
+        // it, switch; if that can't be done, don't go on.
+        let mode = session
+            .get("configOptions")
+            .and_then(Value::as_array)
+            .and_then(|o| o.iter().find(|c| c.get("id").and_then(Value::as_str) == Some("mode")))
+            .and_then(|c| c.get("currentValue"))
+            .and_then(Value::as_str);
+        if mode != Some(OPENCODE_AGENT) {
+            let set = json!({ "sessionId": id, "configId": "mode", "value": OPENCODE_AGENT });
+            self.acp_call("session/set_config_option", set, &mut quiet).await.map_err(|e| {
+                err(format!("OpenCode didn't start with Nevermore's restricted agent, so Lenore won't use it ({e})"))
+            })?;
+        }
         if let Some(m) = model {
             let set = json!({ "sessionId": id, "configId": "model", "value": m });
             self.acp_call("session/set_config_option", set, &mut quiet).await?;
@@ -418,7 +429,9 @@ mod tests {
             r#"read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","id":2,"result":{{"protocolVersion":1}}}}'
 read -r a; printf "%s\n" "$a" >> {log}
-echo '{{"jsonrpc":"2.0","id":3,"result":{{"sessionId":"s1"}}}}'
+echo '{{"jsonrpc":"2.0","id":3,"result":{{"sessionId":"s1","configOptions":[{{"id":"mode","currentValue":"build"}}]}}}}'
+read -r a; printf "%s\n" "$a" >> {log}
+echo '{{"jsonrpc":"2.0","id":4,"result":{{}}}}'
 read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t1","title":"nevermore_search_notes","status":"pending"}}}}}}'
 echo '{{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"t1","title":"nevermore_search_notes"}},"options":[{{"optionId":"yes","name":"Allow","kind":"allow_once"}},{{"optionId":"no","name":"Reject","kind":"reject_once"}}]}}}}'
@@ -429,7 +442,7 @@ echo '{{"jsonrpc":"2.0","id":"f1","method":"fs/read_text_file","params":{{"sessi
 read -r a; printf "%s\n" "$a" >> {log}
 echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Mara posted "}}}}}}}}'
 echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"about relays."}}}}}}}}'
-echo '{{"jsonrpc":"2.0","id":4,"result":{{"stopReason":"end_turn"}}}}'
+echo '{{"jsonrpc":"2.0","id":5,"result":{{"stopReason":"end_turn"}}}}'
 sleep 5
 "#,
             log = log.display()
@@ -457,12 +470,16 @@ sleep 5
         let server = &sent[1]["params"]["mcpServers"][0];
         assert_eq!(server["args"], json!(["--mcp-bridge"]));
         assert!(server["env"].as_array().unwrap().iter().any(|e| e["value"] == "secret-token"));
-        assert_eq!(sent[2]["method"], "session/prompt");
-        let prompt = sent[2]["params"]["prompt"][0]["text"].as_str().unwrap();
+        // The session started as another agent: it's moved to ours first.
+        assert_eq!(sent[2]["method"], "session/set_config_option");
+        assert_eq!(sent[2]["params"]["configId"], "mode");
+        assert_eq!(sent[2]["params"]["value"], OPENCODE_AGENT);
+        assert_eq!(sent[3]["method"], "session/prompt");
+        let prompt = sent[3]["params"]["prompt"][0]["text"].as_str().unwrap();
         assert!(prompt.starts_with(ASK_INSTRUCTIONS) && prompt.ends_with("What did Mara post?"));
-        assert_eq!(sent[3]["result"]["outcome"]["optionId"], "yes", "Nevermore's own tool is allowed");
-        assert_eq!(sent[4]["result"]["outcome"]["optionId"], "no", "anything else is refused");
-        assert!(sent[5]["error"].is_object(), "no file reading");
+        assert_eq!(sent[4]["result"]["outcome"]["optionId"], "yes", "Nevermore's own tool is allowed");
+        assert_eq!(sent[5]["result"]["outcome"]["optionId"], "no", "anything else is refused");
+        assert!(sent[6]["error"].is_object(), "no file reading");
         drop(conv);
         assert!(!work.exists(), "the private folder goes with the conversation");
     }

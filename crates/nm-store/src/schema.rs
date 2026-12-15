@@ -145,6 +145,20 @@ const MIGRATIONS: &[&str] = &[
      INSERT OR IGNORE INTO deleted_ids_new (id, pubkey) SELECT id, pubkey FROM deleted_ids;
      DROP TABLE deleted_ids;
      ALTER TABLE deleted_ids_new RENAME TO deleted_ids;",
+    // 10: each event remembers its search row. The search table can only
+    // find a row quickly by its own number (its `id` column has no index),
+    // so removing by id read the whole table for every event that went:
+    // each replaced profile, contact list or stream update.
+    "ALTER TABLE events ADD COLUMN fts INTEGER;
+     CREATE TABLE fts_map (id BLOB PRIMARY KEY, r INTEGER NOT NULL) WITHOUT ROWID;
+     INSERT OR IGNORE INTO fts_map (id, r) SELECT id, rowid FROM events_fts;
+     UPDATE events SET fts = (SELECT r FROM fts_map WHERE fts_map.id = events.id)
+         WHERE id IN (SELECT id FROM fts_map);
+     DROP TABLE fts_map;
+     DROP TRIGGER events_fts_delete;
+     CREATE TRIGGER events_fts_delete AFTER DELETE ON events WHEN old.fts IS NOT NULL BEGIN
+         DELETE FROM events_fts WHERE rowid = old.fts;
+     END;",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -161,6 +175,51 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store from before migration 10: its events learn their search
+    /// rows, and removing an event removes its search row (by number, not
+    /// by reading the whole search table).
+    #[test]
+    fn events_remember_their_search_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        for (i, sql) in MIGRATIONS.iter().take(9).enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO events (id, pubkey, kind, created_at, json) VALUES (x'01', x'aa', 1, 10, '{}');
+             INSERT INTO events (id, pubkey, kind, created_at, json) VALUES (x'02', x'aa', 7, 11, '{}');
+             INSERT INTO events (id, pubkey, kind, created_at, json) VALUES (x'03', x'aa', 1, 12, '{}');
+             INSERT INTO events_fts (id, text) VALUES (x'01', 'ravens at midnight');
+             INSERT INTO events_fts (id, text) VALUES (x'03', 'a quiet morning');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let fts = |id: u8| -> Option<i64> {
+            conn.query_row("SELECT fts FROM events WHERE id = ?1", [vec![id]], |r| r.get(0)).unwrap()
+        };
+        assert!(fts(1).is_some() && fts(3).is_some());
+        assert_eq!(fts(2), None, "a reaction has no search row");
+        let found = |word: &str| -> Vec<Vec<u8>> {
+            let mut q = conn.prepare("SELECT id FROM events_fts WHERE events_fts MATCH ?1").unwrap();
+            q.query_map([word], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(found("ravens"), vec![vec![1u8]]);
+        conn.execute("DELETE FROM events WHERE id = x'01'", []).unwrap();
+        assert!(found("ravens").is_empty(), "its search row went with it");
+        assert_eq!(found("morning"), vec![vec![3u8]], "and only its own");
+        // The removal is by row number: no scan of the search table.
+        let plan: Vec<String> = conn
+            .prepare("EXPLAIN QUERY PLAN DELETE FROM events_fts WHERE rowid = 5")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        // "INDEX 0:=" is the search table's lookup by row number; a bare
+        // "INDEX 0:" would be reading all of it.
+        assert!(plan.iter().any(|p| p.contains("0:=")), "{plan:?}");
+    }
 
     /// A store from before migration 6: its tag rows get their event's
     /// kind and time, and tag lookups use the new index.

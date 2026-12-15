@@ -112,13 +112,21 @@ impl Core {
             return Err(err(format!("that invoice is for {}, not bitcoin", inv.network)));
         }
         let msats = inv.msats.ok_or_else(|| err("that invoice has no amount; open it in a wallet app".into()))?;
+        // The same limits as a zap: the most per payment, and today's
+        // budget (part of a sat counts as a whole one).
+        let sats = msats.div_ceil(1000);
+        self.check_zap_limits(sats).await?;
         if inv.expired(nostr_sdk::prelude::Timestamp::now().as_secs()) {
             return Err(err("that invoice has expired".into()));
         }
         let nwc = self.wallet().await?.ok_or_else(|| err("connect a wallet first (Settings › Wallet)".into()))?;
-        nwc.pay_invoice(PayInvoiceRequest { id: None, invoice: inv.invoice, amount: None })
-            .await
-            .map_err(|e| err(format!("the payment failed: {e}")))?;
+        self.reserve_spend(sats).await?;
+        let paid = nwc.pay_invoice(PayInvoiceRequest { id: None, invoice: inv.invoice, amount: None }).await;
+        nwc.shutdown().await;
+        if let Err(e) = paid {
+            self.release_spend(sats).await;
+            return Err(err(format!("the payment failed: {e}")));
+        }
         Ok(msats / 1000)
     }
 }

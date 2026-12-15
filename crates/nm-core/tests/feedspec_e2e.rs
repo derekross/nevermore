@@ -139,6 +139,42 @@ async fn custom_columns_resolve_variables_and_filter() {
     // Sharing again updates the same address.
     assert_eq!(core.share_column(&col_id).await.unwrap().len(), naddr.len());
     assert_eq!(core.decks().await.column(&col_id).unwrap().shared.as_deref(), Some(shared_d.as_str()));
+
+    // A copy kept in sync with its author takes later versions by itself,
+    // except one that adds a relay: that waits until you accept it.
+    let mut decks = core.decks().await;
+    let mut copy = nm_core::decks::Column::custom(imported.spec.clone());
+    copy.origin = Some(nm_core::decks::Origin { keep_in_sync: true, ..imported.origin.clone() });
+    let copy_id = copy.id.clone();
+    decks.decks[0].columns.push(copy);
+    core.save_decks(decks).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let mut decks = core.decks().await;
+    let original = decks.column_mut(&col_id).unwrap();
+    original.title = "Rust, renamed".into();
+    original.spec.as_mut().unwrap().title = "Rust, renamed".into();
+    core.save_decks(decks).await.unwrap();
+    core.share_column(&col_id).await.unwrap();
+    assert_eq!(core.sync_imported_columns().await, 1, "a harmless update is taken");
+    assert_eq!(core.decks().await.column(&copy_id).unwrap().title, "Rust, renamed");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let mut decks = core.decks().await;
+    let original = decks.column_mut(&col_id).unwrap();
+    original.title = "Rust, elsewhere".into();
+    original.spec.as_mut().unwrap().title = "Rust, elsewhere".into();
+    original.spec.as_mut().unwrap().sources[0].relays = vec!["wss://relay.elsewhere.example".into()];
+    core.save_decks(decks).await.unwrap();
+    core.share_column(&col_id).await.unwrap();
+    assert_eq!(core.sync_imported_columns().await, 1, "noted, not applied");
+    let held = core.decks().await.column(&copy_id).unwrap().clone();
+    assert_eq!(held.title, "Rust, renamed", "still the version you had");
+    assert_eq!(held.origin.as_ref().unwrap().held, vec!["wss://relay.elsewhere.example".to_string()]);
+    assert_eq!(core.sync_imported_columns().await, 0, "and it keeps waiting");
+    assert!(core.accept_column_update(&copy_id).await);
+    let taken = core.decks().await.column(&copy_id).unwrap().clone();
+    assert_eq!(taken.title, "Rust, elsewhere");
+    assert_eq!(taken.spec.as_ref().unwrap().sources[0].relays, vec!["wss://relay.elsewhere.example".to_string()]);
+    assert!(taken.origin.as_ref().unwrap().held.is_empty());
     core.unshare_column(&shared_d).await.unwrap();
     let checker = common::client(&url).await;
     let deletions = checker

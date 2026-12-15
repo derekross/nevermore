@@ -24,6 +24,12 @@ pub fn media(data: &Path) -> String {
     ffi::clipboard_media(&cxx_qt_lib::QString::from(dir.to_string_lossy().as_ref())).to_string()
 }
 
+/// At start: pastes from earlier days go (they're pictures in the clear,
+/// beside an encrypted database).
+pub fn tidy(data: &Path) {
+    forget_old(&data.join("pasted"));
+}
+
 /// Saved pastes older than a day are done with (uploaded or dropped).
 fn forget_old(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };

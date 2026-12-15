@@ -55,13 +55,17 @@ Rectangle {
     /// At least half of the video is actually in view (inside every
     /// scrolling area around it), not just its card being near the screen.
     property bool seen: false
-    readonly property bool active: started && seen && MediaPrefs.playing === url
+    readonly property bool active: started && seen && !blocked && MediaPrefs.playing === url
     implicitHeight: 240
     color: "black"
     radius: Skin.radius / 3
     clip: true
 
     function hostOf(u) { const m = /^https?:\/\/([^\/]+)/.exec(u); return m ? m[1] : "an unknown server" }
+    // With the proxy set to "Everything": the players can't use it, so a
+    // video from the network isn't loaded at all (its server would see
+    // your address).
+    readonly property bool blocked: Session.proxyEverything && /^https?:/i.test(url)
 
     function measure() {
         if (!onScreen || !player.visible || !player.Window.window || width <= 0 || height <= 0) return false
@@ -111,7 +115,7 @@ Rectangle {
 
     MediaPlayer {
         id: media
-        source: player.started && !player.mpvMode ? player.url : ""
+        source: player.started && !player.mpvMode && !player.blocked ? player.url : ""
         loops: MediaPlayer.Infinite
         videoOutput: output
         audioOutput: AudioOutput { muted: MediaPrefs.videoMuted }
@@ -173,9 +177,13 @@ Rectangle {
     Button {
         id: playButton
         anchors.fill: parent
-        visible: !player.started
-        text: "▶  Play video from " + player.hostOf(player.url)
-        onClicked: { player.started = true; MediaPrefs.playing = player.url }
+        visible: !player.started || player.blocked
+        text: player.blocked ? "Not played: video can't go through your proxy.\nOpen " + player.hostOf(player.url) + " in your browser"
+                             : "▶  Play video from " + player.hostOf(player.url)
+        onClicked: {
+            if (player.blocked) { Qt.openUrlExternally(player.url); return }
+            player.started = true; MediaPrefs.playing = player.url
+        }
         contentItem: Text {
             textFormat: Text.PlainText; text: playButton.text; color: "white"; font.family: Skin.bodyFont; font.pixelSize: 14
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideMiddle }
@@ -183,7 +191,7 @@ Rectangle {
     }
 
     Row {
-        visible: player.started && stage.controlsShown
+        visible: player.started && !player.blocked && stage.controlsShown
         anchors { right: parent.right; bottom: parent.bottom; margins: player.fullscreen ? 20 : 8 }
         spacing: 6
         Button {

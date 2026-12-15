@@ -25,3 +25,10 @@ notify = "9"
 toml = "1"
 serde = { version = "1", features = ["derive"] }
 dirs = "7"
+
+# Release builds: thin link-time optimisation across the crates, and no
+# debug info in the binary. Panics still unwind (an abort would turn any
+# task's panic into the whole app exiting across the Qt boundary).
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

@@ -35,6 +35,8 @@ pub enum SignerError {
     Declined(String),
     #[error("the signer returned an event that doesn't match the request ({0}); it was not used")]
     Tampered(&'static str),
+    #[error("the signer couldn't show it holds that account's key, so it wasn't connected")]
+    Unproven,
     #[error("couldn't reach the signer: {0}")]
     Connection(String),
     #[error(transparent)]
@@ -60,6 +62,20 @@ pub struct RemoteSigner {
     account: PublicKey,
 }
 
+static PROXY: std::sync::OnceLock<Option<nostr_sdk::proxy::Proxy>> = std::sync::OnceLock::new();
+
+/// The proxy (Tor, SOCKS5) the signer's relay connections go through, as
+/// the rest of the app's do. Set once, when the app starts; without it the
+/// signer's relay would see your address whatever the proxy setting says.
+pub fn set_proxy(proxy: Option<nostr_sdk::proxy::Proxy>) {
+    let _ = PROXY.set(proxy);
+}
+
+fn relay_options() -> Option<nostr_sdk::relay::RelayOptions> {
+    let proxy = PROXY.get().cloned().flatten()?;
+    Some(nostr_sdk::relay::RelayOptions::default().proxy(proxy))
+}
+
 /// A `nostrconnect://` request waiting for the signer to accept it.
 pub struct PendingConnection {
     uri: NostrConnectUri,
@@ -75,8 +91,8 @@ impl PendingConnection {
 
     /// Wait for the signer to accept, then save the connection.
     pub async fn wait(self, keyring: &Keyring) -> Result<RemoteSigner, SignerError> {
-        let connect =
-            NostrConnect::new(self.uri, self.client_keys.clone(), self.timeout, None).map_err(from_connect)?;
+        let connect = NostrConnect::new(self.uri, self.client_keys.clone(), self.timeout, relay_options())
+            .map_err(from_connect)?;
         finish(connect, self.client_keys, keyring).await
     }
 }
@@ -107,7 +123,7 @@ pub async fn connect_bunker(link: &str, keyring: &Keyring, timeout: Duration) ->
         return Err(SignerError::InvalidLink);
     }
     let client_keys = Keys::generate();
-    let connect = NostrConnect::new(uri, client_keys.clone(), timeout, None).map_err(from_connect)?;
+    let connect = NostrConnect::new(uri, client_keys.clone(), timeout, relay_options()).map_err(from_connect)?;
     finish(connect, client_keys, keyring).await
 }
 
@@ -126,7 +142,7 @@ pub async fn restore(
     };
     let uri = NostrConnectUri::parse(link.as_str()).map_err(|_| SignerError::InvalidLink)?;
     let client_keys = Keys::parse(client_key.as_str()).map_err(|_| KeyringError::Damaged("signer client key"))?;
-    let connect = NostrConnect::new(uri, client_keys, timeout, None).map_err(from_connect)?;
+    let connect = NostrConnect::new(uri, client_keys, timeout, relay_options()).map_err(from_connect)?;
     // We already know who this account is; don't trust a different answer.
     connect.non_secure_set_user_public_key(*account).map_err(from_connect)?;
     Ok(Some(RemoteSigner { connect, account: *account }))
@@ -143,6 +159,22 @@ pub fn forget(account: &PublicKey, keyring: &Keyring) -> Result<(), SignerError>
 async fn finish(connect: NostrConnect, client_keys: Keys, keyring: &Keyring) -> Result<RemoteSigner, SignerError> {
     let account = connect.get_public_key_async().await.map_err(from_connect)?;
     tracing::debug!("signer returned the account key");
+    // Which account this is, is only the signer's word so far: a signer
+    // that names someone else's key would be saved as that account's signer
+    // and handed everything encrypted for it. Have it sign something only
+    // that key can: a login event no relay would accept (a random
+    // challenge, for a relay that can't exist).
+    let challenge = hex_secret();
+    let tags = [["relay", "wss://sign-in.nevermore.invalid"], ["challenge", challenge.as_str()]]
+        .into_iter()
+        .filter_map(|t| Tag::parse(t).ok());
+    let proof = EventBuilder::new(Kind::Authentication, "").tags(tags).finalize_unsigned(account);
+    let signed = connect.sign_event_async(proof.clone()).await.map_err(|e| match from_connect(e) {
+        // Not answering, or you saying no at the signer, are what they are.
+        e @ (SignerError::Timeout | SignerError::Declined(_)) => e,
+        _ => SignerError::Unproven,
+    })?;
+    check_signed(&proof, &signed).map_err(|_| SignerError::Unproven)?;
     // The bunker form needs no one-time secret, so it can reconnect later.
     let saved = connect.bunker_uri().await.map_err(from_connect)?;
     tracing::debug!("saving signer connection");

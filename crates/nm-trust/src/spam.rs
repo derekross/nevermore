@@ -35,6 +35,9 @@ pub struct Duplicates {
 }
 
 impl Duplicates {
+    /// How many different texts are remembered at once.
+    const MOST_TEXTS: usize = 200_000;
+
     fn exempt(content: &str) -> bool {
         let len = content.chars().count();
         len < 60 || (len < 180 && content.trim_start().starts_with("nostr:"))
@@ -47,6 +50,15 @@ impl Duplicates {
         }
         let mut h = DefaultHasher::new();
         e.content.trim().hash(&mut h);
+        // Over a long session this would otherwise only grow: past a
+        // bound, texts seen just once are forgotten (the repeats, which are
+        // what this is for, are kept), and if that's not enough, everything.
+        if self.seen.len() >= Self::MOST_TEXTS {
+            self.seen.retain(|_, ids| ids.len() > 1);
+            if self.seen.len() >= Self::MOST_TEXTS / 2 {
+                self.seen.clear();
+            }
+        }
         let ids = self.seen.entry(h.finish()).or_default();
         if ids.len() > 4096 {
             ids.clear();

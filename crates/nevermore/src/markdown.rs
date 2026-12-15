@@ -135,11 +135,10 @@ pub fn render(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> Vec<Bloc
                     in_link = in_link.saturating_sub(1);
                     // Closes whichever opened (<a> or <span>): Qt accepts either.
                     html.push_str("</a>");
-                    if let Some(host) = link_host.take() {
-                        let text = link_text.trim().to_lowercase();
-                        if !text.contains(&host) {
-                            html.push_str(&format!(" <span style=\"{HOST}\">({})</span>", escape(&host)));
-                        }
+                    if let Some(host) = link_host.take()
+                        && !text_names_only(&link_text, &host)
+                    {
+                        html.push_str(&format!(" <span style=\"{HOST}\">({})</span>", escape(&host)));
                     }
                 }
                 TagEnd::Table => html.push_str("</table>"),
@@ -186,12 +185,51 @@ pub fn reading_minutes(md: &str) -> u32 {
     words.div_ceil(238).max(1)
 }
 
+/// Whether a link's text already says where it goes: some word of it is
+/// that host (or an address on it), and no word is another site's. Merely
+/// containing the host isn't enough: "mybank.com/?evil.example" contains
+/// evil.example and names mybank.com.
+fn text_names_only(text: &str, host: &str) -> bool {
+    // The site a word names, if it names one: "https://a.example/x" and
+    // "a.example." both name a.example.
+    let site = |word: &str| -> Option<String> {
+        let w = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        let w = w.strip_prefix("https://").or_else(|| w.strip_prefix("http://")).unwrap_or(&w);
+        let w = w.split(['/', '?', '#']).next().unwrap_or("");
+        // user@host shows one site and goes to another: never "the host".
+        if w.contains('@') {
+            return Some(w.to_string());
+        }
+        let w = w.split(':').next().unwrap_or("").trim_start_matches("www.");
+        let dotted = w.contains('.') && !w.starts_with('.') && !w.ends_with('.');
+        (dotted && w.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))).then(|| w.to_string())
+    };
+    let named: Vec<String> = text.split_whitespace().filter_map(site).collect();
+    !named.is_empty() && named.iter().all(|n| n == host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn links_show_where_they_really_go() {
+        // The host inside another site's address is not the host named.
+        for sly in [
+            "[mybank.com/?evil.example](https://evil.example/login)",
+            "[mybank.com@evil.example](https://evil.example/login)",
+            "[evil.example mybank.com](https://evil.example/login)",
+            "[mybank.com.evil.example.co](https://evil.example/login)",
+        ] {
+            match &render(sly, |_| None)[0] {
+                Block::Html { html } => assert!(html.contains("(evil.example)"), "{html}"),
+                _ => panic!(),
+            }
+        }
+        match &render("[See https://www.evil.example/docs.](https://evil.example/docs)", |_| None)[0] {
+            Block::Html { html } => assert!(!html.contains("(evil.example)"), "{html}"),
+            _ => panic!(),
+        }
         let html = |md: &str| match &render(md, |_| None)[0] {
             Block::Html { html } => html.clone(),
             _ => panic!(),

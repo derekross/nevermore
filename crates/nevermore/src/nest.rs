@@ -212,6 +212,14 @@ impl qobject::Nest {
         let address = address.to_string();
         let Some(core) = app::core() else { return };
         self.as_mut().stop();
+        // Room audio travels over UDP, which a SOCKS proxy (Tor) can't
+        // carry: joining would show the room's server your address.
+        if crate::session::proxy_everything() {
+            self.fail(
+                "Audio rooms can't go through your proxy, so this one wasn't joined (it would show the room's server your address). To join, set the proxy to onion-only or off in Settings › Relays, and restart.",
+            );
+            return;
+        }
         {
             let mut r = self.as_mut().rust_mut();
             r.state = QString::from("joining");
@@ -324,6 +332,8 @@ impl qobject::Nest {
             people.extend(presence.iter().filter_map(|p| PublicKey::from_hex(&p.pubkey).ok()));
             core.fetch_missing_profiles(people.clone());
             let profiles = core.profiles(&people).await;
+            // You and the people you follow: their pictures load.
+            let near: HashSet<String> = crate::widget::trusted_set(&core).await.iter().map(|p| p.to_hex()).collect();
             let info = |hex: &str| -> (String, String) {
                 let p = profiles.iter().find(|e| e.pubkey.to_hex() == hex);
                 let name = p.and_then(nm_core::display_name).unwrap_or_else(|| format!("{}…", &hex[..8]));
@@ -342,6 +352,7 @@ impl qobject::Nest {
                 .map(|p| {
                     let (name, picture) = info(&p.pubkey);
                     serde_json::json!({"pubkey": p.pubkey, "name": name, "picture": picture, "role": p.role,
+                        "followed": near.contains(&p.pubkey),
                         "muted": pres.get(&p.pubkey).is_some_and(|x| x.muted)})
                 })
                 .collect();
@@ -350,7 +361,8 @@ impl qobject::Nest {
                 .filter(|p| !stage_keys.contains(&p.pubkey))
                 .map(|p| {
                     let (name, picture) = info(&p.pubkey);
-                    serde_json::json!({"pubkey": p.pubkey, "name": name, "picture": picture, "hand": p.hand})
+                    serde_json::json!({"pubkey": p.pubkey, "name": name, "picture": picture, "hand": p.hand,
+                        "followed": near.contains(&p.pubkey)})
                 })
                 .collect();
             let can_speak = me.is_some_and(|m| room.on_stage(&m));

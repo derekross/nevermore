@@ -77,7 +77,13 @@ Item {
     property int repostDelta: 0
     onStatsChanged: { myReaction = st.mine; myRepost = st.reposted; reactionDelta = 0; repostDelta = 0 }
     function askStats(fresh) { if (feed && hasActions && feed.wantStats) feed.wantStats(eventId, fresh) }
-    onEventIdChanged: askStats(false)
+    // The list recycles cards: one handed another note must forget what you
+    // did to the last one (opened a hidden note, a like not yet counted).
+    onEventIdChanged: {
+        revealed = false
+        myReaction = st.mine; myRepost = st.reposted; reactionDelta = 0; repostDelta = 0
+        askStats(false)
+    }
     Component.onCompleted: askStats(false)
     Timer { id: refresh; interval: 2500; onTriggered: card.askStats(true) }
 
@@ -362,6 +368,7 @@ Item {
             videos: card.videos
             autoload: card.autoload
             author: card.pubkey
+            noteId: card.eventId
             onScreen: card.onScreen
         }
 
@@ -385,17 +392,22 @@ Item {
                 count: card.st.reposts + card.repostDelta
                 active: card.myRepost
                 activeColor: Skin.link
-                onClicked: repostMenu.popup()
-                PopMenu {
+                onClicked: { repostMenu.active = true; repostMenu.item.popup() }
+                // Menus and the picker are made when first opened: a column
+                // holds hundreds of cards, and nearly none are ever opened.
+                Loader {
                     id: repostMenu
-                    PopItem {
-                        text: card.myRepost ? "Reposted" : "Repost"
-                        enabled: !card.myRepost
-                        onTriggered: card.repostNow()
-                    }
-                    PopItem {
-                        text: "Quote…"
-                        onTriggered: card.Window.window.openQuote(card.eventId, card.pubkey, card.author, card.content)
+                    active: false
+                    sourceComponent: PopMenu {
+                        PopItem {
+                            text: card.myRepost ? "Reposted" : "Repost"
+                            enabled: !card.myRepost
+                            onTriggered: card.repostNow()
+                        }
+                        PopItem {
+                            text: "Quote…"
+                            onTriggered: card.Window.window.openQuote(card.eventId, card.pubkey, card.author, card.content)
+                        }
                     }
                 }
             }
@@ -416,32 +428,37 @@ Item {
                 count: Math.max(0, card.st.reactions + card.reactionDelta)
                 active: card.myReaction.length > 0
                 onClicked: card.toggleReaction()
-                onPressAndHold: if (card.myReaction.length === 0) picker.open()
-                TapHandler { acceptedButtons: Qt.RightButton; onTapped: if (card.myReaction.length === 0) picker.open() }
-                Popup {
+                function pick() { if (card.myReaction.length === 0) { picker.active = true; picker.item.open() } }
+                onPressAndHold: pick()
+                TapHandler { acceptedButtons: Qt.RightButton; onTapped: reactButton.pick() }
+                Loader {
                     id: picker
-                    y: -height - 4
-                    padding: 4
-                    background: Rectangle {
-                        color: Skin.chrome === "floatingRail" ? "#1a1228" : Skin.surfaceRaised
-                        radius: Skin.avatarRound ? height / 2 : Skin.radius / 2
-                        border.width: 1
-                        border.color: Skin.lineActive
-                    }
-                    contentItem: Row {
-                        spacing: 2
-                        Repeater {
-                            model: JSON.parse(Actions.reactionsJson || "[]")
-                            AbstractButton {
-                                id: face
-                                required property string modelData
-                                implicitWidth: 36; implicitHeight: 36
-                                hoverEnabled: true
-                                Accessible.name: "React " + modelData
-                                onClicked: { picker.close(); card.react(modelData) }
-                                background: Rectangle { radius: width / 2; color: face.hovered || face.visualFocus ? Skin.surface : "transparent" }
-                                contentItem: Text { textFormat: Text.PlainText; text: face.modelData; font.pixelSize: face.hovered ? 22 : 19
-                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    active: false
+                    sourceComponent: Popup {
+                        id: faces
+                        y: -height - 4
+                        padding: 4
+                        background: Rectangle {
+                            color: Skin.chrome === "floatingRail" ? "#1a1228" : Skin.surfaceRaised
+                            radius: Skin.avatarRound ? height / 2 : Skin.radius / 2
+                            border.width: 1
+                            border.color: Skin.lineActive
+                        }
+                        contentItem: Row {
+                            spacing: 2
+                            Repeater {
+                                model: JSON.parse(Actions.reactionsJson || "[]")
+                                AbstractButton {
+                                    id: face
+                                    required property string modelData
+                                    implicitWidth: 36; implicitHeight: 36
+                                    hoverEnabled: true
+                                    Accessible.name: "React " + modelData
+                                    onClicked: { faces.close(); card.react(modelData) }
+                                    background: Rectangle { radius: width / 2; color: face.hovered || face.visualFocus ? Skin.surface : "transparent" }
+                                    contentItem: Text { textFormat: Text.PlainText; text: face.modelData; font.pixelSize: face.hovered ? 22 : 19
+                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                }
                             }
                         }
                     }
@@ -460,7 +477,9 @@ Item {
                 implicitHeight: 30
                 iconPath: "M5 12h.01M12 12h.01M19 12h.01"
                 label: "More"
-                onClicked: noteMenu.popup()
+                function menu() { Actions.loadBookmarks(); noteMenu.active = true; noteMenu.item.popup() }
+                id: moreButton
+                onClicked: menu()
                 // Test hook (--ephemeral only), on your own note: --tap=delete-menu
                 // opens this menu, delete-ask asks to delete it, delete-now deletes it.
                 Timer {
@@ -468,40 +487,45 @@ Item {
                     running: card.pubkey === Session.hex && tap.startsWith("delete-")
                     interval: 3000
                     onTriggered: {
-                        if (tap === "delete-menu") noteMenu.popup()
+                        if (tap === "delete-menu") moreButton.menu()
                         else if (tap === "delete-ask") card.Window.window.confirmDelete(card.eventId, "note")
                         else if (tap === "delete-now") Actions.deleteEvent(card.eventId)
                     }
                 }
-                PopMenu {
+                Loader {
                     id: noteMenu
-                    // Your own: delete it (NIP-09). Otherwise: mute and report.
-                    PopItem { danger: true; visible: card.pubkey === Session.hex; height: visible ? implicitHeight : 0
-                        text: "Delete…"
-                        onTriggered: card.Window.window.confirmDelete(card.eventId, card.kind === 30023 ? "article" : "note") }
-                    PopItem { danger: true; visible: card.pubkey !== Session.hex; height: visible ? implicitHeight : 0
-                        text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
-                    PopItem { danger: true; text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
-                    PopItem { danger: true; visible: card.pubkey !== Session.hex; height: visible ? implicitHeight : 0
-                        text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
-                    PopSeparator {}
-                    PopItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
-                    PopItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
-                    PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
-                        text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
-                    // Streams and rooms: share them by their address.
-                    PopItem { readonly property var info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
-                        visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
-                        text: info.type === "room" ? "Copy link to this room" : "Copy link to this stream"
-                        onTriggered: card.Window.window.copyText("nostr:" + info.naddr) }
-                    PopItem { readonly property var info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
-                        visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
-                        text: "Share as a note…"
-                        onTriggered: card.Window.window.quoteAddress(info.naddr, info.title || (info.type === "room" ? "Audio room" : "Live stream"), card.author) }
-                    PopItem { text: "Copy event"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
-                    PopItem { text: "Show JSON"; onTriggered: card.Window.window.showJson(card.eventId) }
-                    PopItem { text: "Broadcast to my relays"; onTriggered: Actions.broadcastEvent(card.eventId) }
-                    PopItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
+                    active: false
+                    sourceComponent: PopMenu {
+                        // Your own: delete it (NIP-09). Otherwise: mute and report.
+                        PopItem { danger: true; visible: card.pubkey === Session.hex; height: visible ? implicitHeight : 0
+                            text: "Delete…"
+                            onTriggered: card.Window.window.confirmDelete(card.eventId, card.kind === 30023 ? "article" : "note") }
+                        PopItem { danger: true; visible: card.pubkey !== Session.hex; height: visible ? implicitHeight : 0
+                            text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
+                        PopItem { danger: true; text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
+                        PopItem { danger: true; visible: card.pubkey !== Session.hex; height: visible ? implicitHeight : 0
+                            text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
+                        PopSeparator {}
+                        // One or the other, by whether it's bookmarked now.
+                        PopItem { readonly property bool saved: card.eventId.length > 0 && Actions.bookmarks.indexOf(card.eventId) >= 0
+                            text: saved ? "Remove bookmark" : "Bookmark (private)"
+                            onTriggered: Actions.bookmark(card.eventId, !saved) }
+                        PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
+                            text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
+                        // Streams and rooms: share them by their address.
+                        PopItem { readonly property var info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
+                            visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
+                            text: info.type === "room" ? "Copy link to this room" : "Copy link to this stream"
+                            onTriggered: card.Window.window.copyText("nostr:" + info.naddr) }
+                        PopItem { readonly property var info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
+                            visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
+                            text: "Share as a note…"
+                            onTriggered: card.Window.window.quoteAddress(info.naddr, info.title || (info.type === "room" ? "Audio room" : "Live stream"), card.author) }
+                        PopItem { text: "Copy event"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
+                        PopItem { text: "Show JSON"; onTriggered: card.Window.window.showJson(card.eventId) }
+                        PopItem { text: "Broadcast to my relays"; onTriggered: Actions.broadcastEvent(card.eventId) }
+                        PopItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
+                    }
                 }
             }
         }

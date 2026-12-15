@@ -371,13 +371,13 @@ impl Core {
         if missing.is_empty() {
             return found;
         }
-        for hint in hints {
-            let _ = self.client.add_relay(hint.clone()).await;
-            let _ = self.client.try_connect_relay(hint.clone(), Duration::from_secs(3)).await;
-        }
+        // Hints come from whoever wrote the note or link: a few, public
+        // relays only, asked for this and nothing else (see `visits`).
+        let hints = self.visit_relays(hints.iter().cloned(), crate::visits::HINTS, crate::visits::Stay::Once).await;
         let filter = Filter::new().ids(missing.iter().copied());
         let mut targets: Vec<RelayUrl> = self.bootstrap_relays.clone();
-        targets.extend(hints.iter().cloned());
+        targets.extend(hints);
+        // Your relays (read and write ones; visited relays aren't among them).
         targets.extend(self.client.relays().await.into_keys());
         targets.sort();
         targets.dedup();
@@ -591,9 +591,9 @@ impl Core {
             let started = std::time::Instant::now();
             // Sources that name their own relays are asked there only.
             for (filter, relays) in &pinned {
-                for r in relays {
-                    let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
-                    let _ = core.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
+                let relays = core.visit_relays(relays.iter().cloned(), 8, crate::visits::Stay::Live).await;
+                if relays.is_empty() {
+                    continue;
                 }
                 let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
                 match core.client.subscribe(target).await {
@@ -603,8 +603,9 @@ impl Core {
             }
             let search_relays = if is_search { core.search_relays().await } else { Vec::new() };
             if !live.is_empty() {
+                // Search relays are yours (Settings): asked by name only.
                 for r in &search_relays {
-                    let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+                    let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::GOSSIP).await;
                     let _ = core.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
                 }
                 // Outbox routing waits (up to a few seconds) for relay lists

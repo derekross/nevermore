@@ -117,9 +117,157 @@ impl crate::Core {
     }
 }
 
+/// Whether a host named by someone else is on the public internet: not this
+/// computer, not the local network. (Names are judged as written; this is a
+/// first line, not a defence against DNS that points inward.)
+pub fn public_host(host: &str) -> bool {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let v4_public = |ip: std::net::Ipv4Addr| {
+        let o = ip.octets();
+        !(ip.is_loopback()
+            || ip.is_private()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            || ip.is_multicast()
+            // Carrier-grade NAT, 100.64.0.0/10.
+            || (o[0] == 100 && (o[1] & 0xc0) == 64))
+    };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => v4_public(ip),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return v4_public(v4);
+            }
+            let first = ip.segments()[0];
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || (first & 0xfe00) == 0xfc00  // unique local
+                || (first & 0xffc0) == 0xfe80) // link-local
+        }
+        Err(_) => {
+            // A name: needs a dot, and none of the local-only endings.
+            host.contains('.')
+                && !["localhost", "local", "lan", "internal", "home", "home.arpa", "intranet"]
+                    .iter()
+                    .any(|end| host == *end || host.ends_with(&format!(".{end}")))
+        }
+    }
+}
+
+/// Whether an address someone else gave is fit to fetch without being
+/// asked (media that loads by itself, a preview, a file's fallback
+/// server): encrypted (or an onion service) and on the public internet.
+/// Plain http shows everyone on the way what you're looking at, and an
+/// address on your own network is a request made from inside it.
+pub fn public_web(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url.trim()) else { return false };
+    let Some(host) = u.host_str() else { return false };
+    let onion = host.to_ascii_lowercase().ends_with(".onion");
+    public_host(host) && (u.scheme() == "https" || (onion && u.scheme() == "http"))
+}
+
+/// A web client for addresses other people chose: it follows a redirect
+/// only to another address that passes `public_web` (a public page could
+/// otherwise send the request on to your router), a few at most.
+pub fn http_abroad() -> reqwest::ClientBuilder {
+    http().redirect(reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 4 {
+            attempt.error("too many redirects")
+        } else if public_web(attempt.url().as_str()) {
+            attempt.follow()
+        } else {
+            attempt.error("redirected off the public web")
+        }
+    }))
+}
+
+/// Read a JSON answer of at most `most` bytes: a server can't make us
+/// read without end.
+pub async fn json_capped<T: serde::de::DeserializeOwned>(mut r: reqwest::Response, most: usize) -> Result<T, String> {
+    if r.content_length().is_some_and(|n| n as usize > most) {
+        return Err("response too large".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+        body.extend_from_slice(&chunk);
+        if body.len() > most {
+            return Err("response too large".into());
+        }
+    }
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
+/// Whether a relay someone else named is fit to connect to: encrypted (or
+/// an onion service), on the public internet.
+pub fn public_relay(url: &nostr_sdk::prelude::RelayUrl) -> bool {
+    let Ok(u) = reqwest::Url::parse(url.as_str()) else { return false };
+    let Some(host) = u.host_str() else { return false };
+    let onion = host.to_ascii_lowercase().ends_with(".onion");
+    public_host(host) && (u.scheme() == "wss" || (onion && u.scheme() == "ws"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_public_encrypted_addresses_are_fetched_unasked() {
+        for ok in ["https://example.com/a.png", "http://abcdef.onion/a.png", " https://8.8.8.8/x "] {
+            assert!(public_web(ok), "{ok}");
+        }
+        for no in [
+            "http://example.com/a.png",
+            "https://192.168.1.1/admin",
+            "https://localhost/x",
+            "http://127.0.0.1:8080/",
+            "https://router.lan/",
+            "https://[::1]/",
+            "ftp://example.com/",
+            "example.com",
+        ] {
+            assert!(!public_web(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn only_public_hosts_and_encrypted_relays() {
+        for h in ["relay.damus.io", "8.8.8.8", "2606:4700::1111", "abcdef.onion"] {
+            assert!(public_host(h), "{h}");
+        }
+        for h in [
+            "localhost",
+            "printer.local",
+            "router.lan",
+            "nas",
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.1",
+            "172.16.0.9",
+            "169.254.1.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "[::1]",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+            "",
+        ] {
+            assert!(!public_host(h), "{h}");
+        }
+        let relay = |u: &str| public_relay(&nostr_sdk::prelude::RelayUrl::parse(u).unwrap());
+        assert!(relay("wss://relay.damus.io"));
+        assert!(relay("ws://abcdefabcdefabcdef.onion"));
+        assert!(!relay("ws://relay.damus.io"), "unencrypted");
+        assert!(!relay("wss://192.168.1.1"));
+        assert!(!relay("ws://127.0.0.1:7777"));
+        assert!(!relay("wss://localhost"));
+    }
 
     #[test]
     fn only_a_literal_address_counts() {

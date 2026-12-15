@@ -3239,6 +3239,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "dirs",
+ "libc",
  "nm-core",
  "nm-keyring",
  "nm-nests",
@@ -3328,9 +3329,11 @@ dependencies = [
 name = "nm-signer"
 version = "0.1.5"
 dependencies = [
+ "futures-util",
  "nm-keyring",
  "nostr",
  "nostr-connect",
+ "nostr-sdk",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

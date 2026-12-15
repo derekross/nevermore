@@ -48,7 +48,8 @@ Item {
         Image {
             id: img
             anchors.fill: parent
-            source: avatar.allowed && avatar.url.length > 0 ? avatar.url : ""
+            // Encrypted only: a picture loads without a click.
+            source: avatar.allowed && avatar.url.startsWith("https://") ? avatar.url : ""
             sourceSize.width: avatar.size * 2
             sourceSize.height: avatar.size * 2
             fillMode: Image.PreserveAspectCrop

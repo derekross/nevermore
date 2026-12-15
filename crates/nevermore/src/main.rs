@@ -42,7 +42,27 @@ mod writer;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
+/// A crash must not write this process's memory (the database key, opened
+/// messages, signer connections) to disk: the core size limit is zero. The
+/// crash itself is still logged, with where it happened (checked with
+/// systemd-coredump: "Storage: none"). Set NEVERMORE_CORE_DUMPS=1 to keep
+/// whole core dumps, to diagnose a crash.
+#[cfg(unix)]
+fn no_core_dumps() {
+    if std::env::var_os("NEVERMORE_CORE_DUMPS").is_some_and(|v| v == "1") {
+        return;
+    }
+    let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: setrlimit reads one plain struct and changes only this limit.
+    unsafe {
+        libc::setrlimit(libc::RLIMIT_CORE, &none);
+    }
+}
+#[cfg(not(unix))]
+fn no_core_dumps() {}
+
 fn main() {
+    no_core_dumps();
     // Started by the assistant (Claude Code / OpenCode) as its MCP server:
     // forward tool calls to the running app, then exit. stdout is the
     // protocol, so nothing else may print there.

@@ -141,9 +141,12 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
             Token::Hashtag(h) => c.segs.push(Seg::Hashtag(h.to_string())),
             Token::Url(url) => {
                 if matches!(url.scheme(), "http" | "https") {
-                    if is_image(&url) && c.images.len() < 8 {
+                    // Media loads by itself, so only from the public,
+                    // encrypted web; anything else stays a link to click.
+                    let loads = nm_core::network::public_web(url.as_str());
+                    if loads && is_image(&url) && c.images.len() < 8 {
                         c.images.push(url.to_string());
-                    } else if is_video(&url) && c.videos.len() < 4 {
+                    } else if loads && is_video(&url) && c.videos.len() < 4 {
                         c.videos.push(url.to_string());
                     } else {
                         c.segs.push(Seg::Link(url));
@@ -223,9 +226,19 @@ pub fn escape(s: &str) -> String {
 fn link_label(url: &Url) -> String {
     let host = url.host_str().unwrap_or("link").trim_start_matches("www.");
     let path = url.path().trim_end_matches('/');
+    // The host is what says where a link goes, and its end is what counts
+    // ("accounts.google.com.signin.evil.example" is evil.example): it's
+    // never cut from the right. The path gives way first; a host too long
+    // by itself loses its start.
+    const MOST: usize = 42;
+    let host_len = host.chars().count();
+    if host_len > MOST {
+        let tail: String = host.chars().skip(host_len - (MOST - 1)).collect();
+        return format!("…{tail}");
+    }
     let mut label = format!("{host}{path}");
-    if label.chars().count() > 42 {
-        label = label.chars().take(41).collect::<String>() + "…";
+    if label.chars().count() > MOST {
+        label = label.chars().take(MOST - 1).collect::<String>() + "…";
     }
     label
 }
@@ -344,6 +357,18 @@ pub fn to_plain(text: &str, name: impl Fn(&PublicKey) -> Option<String>, max: us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_labels_never_hide_where_a_link_goes() {
+        let label = |u: &str| link_label(&Url::parse(u).unwrap());
+        assert_eq!(label("https://www.example.com/a/"), "example.com/a");
+        // A long path gives way; the host stays whole.
+        let long = label("https://example.com/a/very/long/path/that/goes/on/and/on/for/ever");
+        assert!(long.starts_with("example.com/a/very") && long.ends_with('…') && long.chars().count() == 42, "{long}");
+        // A long host keeps its end: that's the site.
+        let sly = label("https://accounts.google.com.signin.verify.session.evil.example/login");
+        assert!(sly.starts_with('…') && sly.ends_with("session.evil.example"), "{sly}");
+    }
 
     #[test]
     fn invoices_become_cards() {

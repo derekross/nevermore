@@ -145,6 +145,32 @@ pub fn quote_preview(e: &Event) -> (PublicKey, String) {
     (e.pubkey, text)
 }
 
+/// Someone else's text on one line, for places where it sits beside
+/// something that must stay in view (an approval, a warning): line breaks
+/// and runs of space become one space, control and invisible formatting
+/// characters go, and it's cut to `most` characters.
+pub fn one_line(text: &str, most: usize) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in text.chars() {
+        let invisible =
+            matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+        if c.is_whitespace() || c == '\u{2028}' || c == '\u{2029}' {
+            gap = !out.is_empty();
+        } else if !c.is_control() && !invisible {
+            if gap {
+                out.push(' ');
+                gap = false;
+            }
+            out.push(c);
+        }
+    }
+    if out.chars().count() > most {
+        out = out.chars().take(most).collect::<String>() + "…";
+    }
+    out
+}
+
 /// Short, readable fallback for someone without a profile name.
 pub fn short_npub(pk: &PublicKey) -> String {
     let npub = pk.to_bech32().unwrap_or_default();
@@ -350,6 +376,14 @@ pub fn age(created_at: Timestamp, now: Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_line_keeps_text_from_pushing_things_away() {
+        assert_eq!(one_line("  Mara\n\n\n\n\nApprove this \t now ", 40), "Mara Approve this now");
+        assert_eq!(one_line("a\u{202e}b\u{200b}c\u{2028}d\u{0007}", 40), "abc d");
+        assert_eq!(one_line("abcdefgh", 4), "abcd…");
+        assert_eq!(one_line("\n \n", 4), "");
+    }
 
     fn ev(keys: &Keys, kind: Kind, content: &str, tags: Vec<Tag>) -> Event {
         EventBuilder::new(kind, content).tags(tags).finalize(keys).unwrap()

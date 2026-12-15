@@ -71,6 +71,10 @@ pub mod qobject {
         /// (preparing, your signer, mirroring).
         #[qproperty(QString, upload_name, cxx_name = "uploadName", READ, NOTIFY = changed)]
         #[qproperty(f64, upload_fraction, cxx_name = "uploadFraction", READ, NOTIFY = changed)]
+        /// The ids (hex, space separated) of the notes you've bookmarked,
+        /// once asked for with loadBookmarks(): a note's menu offers to
+        /// remove a bookmark only where there is one.
+        #[qproperty(QString, bookmarks, READ, NOTIFY = bookmarks_changed)]
         /// Your Blossom servers as JSON: {servers: [...], mine: bool}.
         #[qproperty(QString, blossom_json, cxx_name = "blossomJson", READ, NOTIFY = prefs_changed)]
         /// Wallet state and limits as JSON: {connected, balance, spentToday,
@@ -89,6 +93,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "prefsChanged"]
         fn prefs_changed(self: Pin<&mut Actions>);
+        #[qsignal]
+        #[cxx_name = "bookmarksChanged"]
+        fn bookmarks_changed(self: Pin<&mut Actions>);
         /// The raw JSON of an event, for Show JSON ("" if it couldn't be found).
         #[qsignal]
         #[cxx_name = "eventJsonReady"]
@@ -220,6 +227,11 @@ pub mod qobject {
         /// Bookmark (privately) or un-bookmark a note.
         #[qinvokable]
         fn bookmark(self: Pin<&mut Actions>, event_id: &QString, add: bool);
+        /// Read which notes are bookmarked into `bookmarks` (your signer
+        /// decrypts the private ones; asked again only when the list changed).
+        #[qinvokable]
+        #[cxx_name = "loadBookmarks"]
+        fn load_bookmarks(self: Pin<&mut Actions>);
         #[qinvokable]
         #[cxx_name = "refreshWallet"]
         fn refresh_wallet(self: Pin<&mut Actions>);
@@ -479,6 +491,7 @@ pub struct ActionsRust {
     upload_fraction: f64,
     unread_notifications: i32,
     blossom_json: QString,
+    bookmarks: QString,
     attachments: Vec<nm_core::Uploaded>,
     job: Option<MiningJob>,
 }
@@ -534,6 +547,20 @@ fn profile_tabs_json(prefs: &nm_core::Prefs) -> String {
 /// The microphone, open only while a voice note is being recorded.
 static VOICE_LEVEL: std::sync::Mutex<Option<(nm_nests::device::Microphone, tokio::task::AbortHandle)>> =
     std::sync::Mutex::new(None);
+
+/// Put the bookmarked ids where QML reads them (only if they changed).
+async fn show_bookmarks(core: &Arc<Core>, qt: &cxx_qt::CxxQtThread<qobject::Actions>) {
+    let Ok(ids) = core.bookmarks().await else { return };
+    let mut ids: Vec<String> = ids.iter().map(|id| id.to_hex()).collect();
+    ids.sort();
+    let ids = QString::from(ids.join(" ").as_str());
+    let _ = qt.queue(move |mut this| {
+        if this.bookmarks != ids {
+            this.as_mut().rust_mut().bookmarks = ids;
+            this.bookmarks_changed();
+        }
+    });
+}
 
 impl qobject::Actions {
     pub fn check_zap_split(self: Pin<&mut Self>, pubkey: &QString, event_id: &QString, sats: i32) {
@@ -1233,8 +1260,14 @@ impl qobject::Actions {
             let (servers, mine) = core.blossom_servers().await;
             let json = serde_json::json!({ "servers": servers, "mine": mine }).to_string();
             let _ = qt.queue(move |mut this| {
-                this.as_mut().rust_mut().blossom_json = QString::from(json.as_str());
-                this.prefs_changed();
+                // Asked every couple of seconds while Settings is open, and
+                // this signal is the one every preference notifies with:
+                // only when the list really changed.
+                let json = QString::from(json.as_str());
+                if this.blossom_json != json {
+                    this.as_mut().rust_mut().blossom_json = json;
+                    this.prefs_changed();
+                }
             });
         });
     }
@@ -1248,7 +1281,19 @@ impl qobject::Actions {
     pub fn bookmark(mut self: Pin<&mut Self>, event_id: &QString, add: bool) {
         let Ok(id) = EventId::from_hex(&event_id.to_string()) else { return };
         let verb = if add { "Saved the bookmark" } else { "Removed the bookmark" };
-        self.as_mut().run(verb, false, move |core, _| async move { core.set_bookmarked(id, add, true).await });
+        let qt = self.qt_thread();
+        self.as_mut().run(verb, false, move |core, _| async move {
+            let done = core.set_bookmarked(id, add, true).await;
+            // What the menus show follows what the list now holds.
+            show_bookmarks(&core, &qt).await;
+            done
+        });
+    }
+
+    pub fn load_bookmarks(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move { show_bookmarks(&core, &qt).await });
     }
 
     pub fn refresh_wallet(self: Pin<&mut Self>) {
@@ -1577,7 +1622,7 @@ impl qobject::Actions {
     pub fn discard_recording(&self, url: &QString) {
         let raw = url.to_string();
         let path = std::path::PathBuf::from(raw.strip_prefix("file://").unwrap_or(&raw));
-        if crate::messages::private_dir().is_some_and(|d| path.starts_with(d)) {
+        if crate::messages::in_private_dir(&path) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -1590,7 +1635,7 @@ impl qobject::Actions {
         let raw = url.to_string();
         let path = std::path::PathBuf::from(raw.strip_prefix("file://").unwrap_or(&raw));
         // Only recordings this app made, from its private folder.
-        if !crate::messages::private_dir().is_some_and(|d| path.starts_with(d)) {
+        if !crate::messages::in_private_dir(&path) {
             return;
         }
         let parent = EventId::from_hex(&parent_id.to_string()).ok();

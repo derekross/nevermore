@@ -128,9 +128,31 @@ impl Core {
             if unsigned.kind.is_addressable() {
                 head = head.identifier(unsigned.tags.identifier().unwrap_or_default());
             }
-            current = self.store.query(head).await.ok().and_then(|s| s.into_iter().next());
+            current = self.store.query(head.clone()).await.ok().and_then(|s| s.into_iter().next());
             if let Some(current) = &current {
                 guard_list_shrink(current, &unsigned)?;
+            }
+            // One of your lists, and none is stored here: before publishing a
+            // first one, make sure there really isn't one out there. Lists
+            // load at sign-in, but a relay that was slow or down then would
+            // leave a list unseen, and this edit (made from nothing) would
+            // replace it.
+            if current.is_none() && crate::ACCOUNT_LISTS.contains(&unsigned.kind.as_u16()) {
+                let what = "the list this would replace";
+                match self.client.fetch_events(head).timeout(Duration::from_secs(6)).await {
+                    Ok(found) if found.is_empty() => {}
+                    Ok(found) => {
+                        self.announce(found.into_iter().collect());
+                        return Err(CoreError::Publish(format!(
+                            "not published: {what} had not loaded from your relays yet. It has now; please try again."
+                        )));
+                    }
+                    Err(e) => {
+                        return Err(CoreError::Publish(format!(
+                            "not published: couldn't check your relays for {what} ({e}). Try again when they're reachable."
+                        )));
+                    }
+                }
             }
             if let Some(current) = &current
                 && current.created_at >= unsigned.created_at
@@ -219,8 +241,9 @@ impl Core {
         if !broadcast.is_empty() && !matches!(event.kind.as_u16(), 1059 | 13 | 14 | 15 | 24133 | 22242 | 27235) {
             let (client, event) = (self.client.clone(), event.clone());
             tokio::spawn(async move {
+                // By name only: with WRITE they'd get the private kinds too.
                 for r in &broadcast {
-                    let _ = client.add_relay(r.clone()).capabilities(RelayCapabilities::WRITE).await;
+                    let _ = client.add_relay(r.clone()).capabilities(RelayCapabilities::GOSSIP).await;
                 }
                 let _ = client.send_event(&event).to(broadcast).await;
             });
@@ -264,7 +287,7 @@ impl Core {
             return Err(CoreError::Publish("you have no relays set up to broadcast to".into()));
         }
         for r in &targets {
-            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::WRITE).await;
+            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::GOSSIP).await;
             let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
         }
         let asked = targets.len();

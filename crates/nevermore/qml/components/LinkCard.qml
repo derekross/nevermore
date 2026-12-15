@@ -105,7 +105,9 @@ Rectangle {
                 spacing: 2
                 Text {
                     Layout.fillWidth: true
-                    text: (card.ready && preview.site.length > 0 ? preview.site : card.hostOf(card.url))
+                    // Where it really goes first; what the page calls itself after.
+                    text: card.hostOf(card.url)
+                        + (card.ready && preview.site.length > 0 && preview.site.toLowerCase() !== card.hostOf(card.url).toLowerCase() ? " · " + preview.site : "")
                         + (preview.state === "loading" ? " · loading…" : "")
                     textFormat: Text.PlainText
                     elide: Text.ElideRight

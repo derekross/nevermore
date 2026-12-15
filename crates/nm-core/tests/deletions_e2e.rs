@@ -67,4 +67,56 @@ async fn deleting_and_seeing_deletions() {
     seed.send_event(&real).await.unwrap();
     core.look_up_deletions(vec![theirs.id], Vec::new(), None).await;
     assert!(core.event(&theirs.id).await.is_none(), "the author's deletion applies");
+    let gone = core.store().verified_deleted(&[theirs.id, mine.id]).await;
+    assert!(gone.contains(&theirs.id), "recorded as deleted by its author");
+
+    // Columns: the notes they show are watched together. Two columns
+    // showing the same note count it once; the deletion is found without
+    // either asking; the watcher stops once nothing is shown.
+    let (second, third) = (
+        EventBuilder::new(Kind::TextNote, "bob again").finalize(&bob).unwrap(),
+        EventBuilder::new(Kind::TextNote, "and again").finalize(&bob).unwrap(),
+    );
+    for e in [&second, &third] {
+        seed.send_event(e).await.unwrap();
+    }
+    core.fetch_by_ids(&[second.id, third.id], &[]).await;
+    assert!(core.event(&second.id).await.is_some());
+    let undo = EventBuilder::new(Kind::EventDeletion, "").tags([Tag::event(second.id)]).finalize(&bob).unwrap();
+    seed.send_event(&undo).await.unwrap();
+    core.watch_deletions(&[second.id, third.id]);
+    core.watch_deletions(&[second.id]);
+    assert_eq!(core.deletions_watched(), (2, true));
+    let mut found = false;
+    for _ in 0..40 {
+        if core.event(&second.id).await.is_none() {
+            found = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(found, "the watcher found the deletion");
+    assert!(core.event(&third.id).await.is_some(), "and left the other note");
+    core.unwatch_deletions(&[second.id, third.id]);
+    assert_eq!(core.deletions_watched().0, 1, "still shown by the other column");
+    core.unwatch_deletions(&[second.id]);
+    assert_eq!(core.deletions_watched().0, 0);
+
+    // An article deleted by its address (no ids named): the store still
+    // records which event went, so a column showing it can drop it.
+    let article =
+        EventBuilder::new(Kind::LongFormTextNote, "words").tags([Tag::identifier("post")]).finalize(&bob).unwrap();
+    seed.send_event(&article).await.unwrap();
+    core.fetch_by_ids(&[article.id], &[]).await;
+    assert!(core.event(&article.id).await.is_some());
+    let address = Coordinate::new(Kind::LongFormTextNote, bob.public_key()).identifier("post");
+    let by_address = EventBuilder::new(Kind::EventDeletion, "")
+        .tags([Tag::coordinate(address.clone(), None)])
+        .finalize(&bob)
+        .unwrap();
+    seed.send_event(&by_address).await.unwrap();
+    core.look_up_deletions(Vec::new(), vec![address], None).await;
+    assert!(core.event(&article.id).await.is_none(), "deleted by address");
+    assert!(core.store().verified_deleted(&[article.id]).await.contains(&article.id));
+    core.shutdown().await;
 }

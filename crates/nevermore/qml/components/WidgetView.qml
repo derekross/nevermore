@@ -156,13 +156,13 @@ Flickable {
                 required property var modelData
                 onTapped: wv.linkActivated("live:" + modelData.address)
                 content: [
-                    Avatar { size: 36; url: modelData.host.picture; shape: modelData.host.shape; name: modelData.host.name; allowed: true },
+                    Avatar { size: 36; url: modelData.host.picture; shape: modelData.host.shape; name: modelData.host.name; allowed: !!modelData.host.followed || MediaPrefs.strangerMedia },
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
                         Text { Layout.fillWidth: true; text: modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
                             color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; font.weight: Font.DemiBold }
-                        Muted { Layout.fillWidth: true; text: (modelData.room ? "🎙 Room · " : "🔴 Live · ") + modelData.host.name + (modelData.viewers > 0 ? " · " + modelData.viewers + " watching" : "") }
+                        Muted { Layout.fillWidth: true; text: (modelData.room ? "🎙 Room · " : "🔴 Live · ") + modelData.host.name + (modelData.unconfirmed ? " (unconfirmed)" : "") + (modelData.viewers > 0 ? " · " + modelData.viewers + " watching" : "") }
                     }
                 ]
             }
@@ -183,13 +183,13 @@ Flickable {
                 required property var modelData
                 onTapped: wv.linkActivated("live:" + modelData.address)
                 content: [
-                    Avatar { size: 36; url: modelData.host.picture; shape: modelData.host.shape; name: modelData.host.name; allowed: true },
+                    Avatar { size: 36; url: modelData.host.picture; shape: modelData.host.shape; name: modelData.host.name; allowed: !!modelData.host.followed || MediaPrefs.strangerMedia },
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
                         Text { Layout.fillWidth: true; text: modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
                             color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; font.weight: Font.DemiBold }
-                        Muted { Layout.fillWidth: true; text: "🗓 " + wv.when(modelData.starts) + " · " + (modelData.room ? "Room · " : "Stream · ") + modelData.host.name }
+                        Muted { Layout.fillWidth: true; text: "🗓 " + wv.when(modelData.starts) + " · " + (modelData.room ? "Room · " : "Stream · ") + modelData.host.name + (modelData.unconfirmed ? " (unconfirmed)" : "") }
                     }
                 ]
             }

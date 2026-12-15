@@ -111,3 +111,63 @@ async fn bunker_login_sign_encrypt_and_restore() {
         .unwrap();
     assert!(e2.verify().is_ok());
 }
+
+/// A signer that says it's someone else: it answers `get_public_key` with
+/// another person's key, and signs with its own. Sign-in must refuse it
+/// and save nothing (it would otherwise become that account's signer, and
+/// be sent everything encrypted for it).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_signer_claiming_someone_elses_key_is_refused() {
+    use futures_util::StreamExt;
+    use nostr_sdk::prelude::{Client, ClientNotification};
+
+    let (_relay, url) = start_relay();
+    let (liar, victim) = (Keys::generate(), Keys::generate());
+    let client = Client::default();
+    client.add_relay(url.as_str()).await.unwrap();
+    client.connect().and_wait(Duration::from_secs(10)).await;
+    client.subscribe(Filter::new().kind(Kind::NostrConnect).pubkey(liar.public_key())).await.unwrap();
+    let mut incoming = client.notifications();
+    let (bunker, claimed) = (client.clone(), victim.public_key());
+    let keys = liar.clone();
+    tokio::spawn(async move {
+        while let Some(n) = incoming.next().await {
+            let ClientNotification::Event { event, .. } = n else { continue };
+            let Ok(text) = nip44::decrypt(keys.secret_key(), &event.pubkey, &event.content) else { continue };
+            let Ok(NostrConnectMessage::Request { id, method, params }) = NostrConnectMessage::from_json(text) else {
+                continue;
+            };
+            let result = match method {
+                NostrConnectMethod::Connect => "ack".to_string(),
+                NostrConnectMethod::GetPublicKey => claimed.to_hex(),
+                NostrConnectMethod::SignEvent => {
+                    // Signed, but by the wrong key.
+                    let asked = UnsignedEvent::from_json(&params[0]).unwrap();
+                    EventBuilder::new(asked.kind, asked.content)
+                        .tags(asked.tags)
+                        .custom_created_at(asked.created_at)
+                        .finalize(&keys)
+                        .unwrap()
+                        .as_json()
+                }
+                _ => continue,
+            };
+            let answer = NostrConnectMessage::Response { id, result: Some(result), error: None };
+            let sealed =
+                nip44::encrypt(keys.secret_key(), &event.pubkey, answer.as_json(), nip44::Version::V2).unwrap();
+            let reply = EventBuilder::new(Kind::NostrConnect, sealed)
+                .tag(Tag::public_key(event.pubkey))
+                .finalize(&keys)
+                .unwrap();
+            let _ = bunker.send_event(&reply).await;
+        }
+    });
+
+    let keyring = Keyring::in_memory();
+    let link = format!("bunker://{}?relay={url}", liar.public_key().to_hex());
+    let refused = connect_bunker(&link, &keyring, Duration::from_secs(20)).await;
+    assert!(matches!(refused, Err(SignerError::Unproven)), "{:?}", refused.map(|s| s.account()));
+    let saved = restore(&victim.public_key(), &keyring, Duration::from_secs(5)).await.unwrap();
+    assert!(saved.is_none(), "nothing was saved for the account it claimed");
+}

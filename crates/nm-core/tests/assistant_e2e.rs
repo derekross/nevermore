@@ -71,6 +71,18 @@ async fn column_notes_are_stored() {
         .await
         .unwrap();
     assert!(sample["count"].as_u64().unwrap() >= 1, "{sample}");
+    assert!(sample.get("relays_not_asked").is_none(), "{sample}");
+    // A column the assistant makes up that names someone else's relay:
+    // that relay isn't contacted for a sample (only once you approve it).
+    let elsewhere = core
+        .call_tool(
+            "sample_feed",
+            &json!({ "column": { "title": "Elsewhere", "sources": [{ "kinds": [1], "who": "follows",
+                "relay": "wss://relay.elsewhere.example" }] } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(elsewhere["relays_not_asked"][0], "wss://relay.elsewhere.example", "{elsewhere}");
     assert!(core.call_tool("discover_hashtags", &json!({ "topic": "kept" })).await.is_ok());
     let authors = core.call_tool("discover_authors", &json!({ "topic": "kept" })).await.unwrap();
     assert!(authors.to_string().contains(&mara_npub), "{authors}");
@@ -84,6 +96,18 @@ async fn column_notes_are_stored() {
     assert!(core.proposals().await.is_empty());
     let too_much = core.call_tool("propose_zap", &json!({ "to": note.id.to_hex(), "sats": 10_000_000 })).await;
     assert!(too_much.is_err(), "over the per-zap limit isn't even queued");
+    // Naming one person and someone else's note isn't queued: the approval
+    // would show the person while the zap paid the note's author.
+    let me_npub = me.public_key().to_bech32().unwrap();
+    let mixed = core.call_tool("propose_zap", &json!({ "who": me_npub, "to": note.id.to_hex(), "sats": 21 })).await;
+    assert!(mixed.is_err(), "who and to must agree");
+    let agreed = core.call_tool("propose_zap", &json!({ "who": mara_npub, "to": note.id.to_hex(), "sats": 21 })).await;
+    assert!(agreed.is_ok(), "{agreed:?}");
+    // Paying an invoice keeps to the same per-payment limit (BOLT11's
+    // example invoice: 250,000 sats).
+    let coffee = "lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh";
+    let refused = core.pay_invoice(coffee).await.unwrap_err().to_string();
+    assert!(refused.contains("over your limit"), "{refused}");
     core.shutdown().await;
 }
 

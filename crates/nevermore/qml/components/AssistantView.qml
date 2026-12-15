@@ -68,10 +68,18 @@ Item {
                                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
                                 spacing: 4
                                 Text { textFormat: Text.PlainText; text: prop.modelData.title; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                // What to be careful about: always whole.
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: (prop.modelData.warning || "").length > 0
+                                    text: "⚠ " + (prop.modelData.warning || "")
+                                    textFormat: Text.PlainText; wrapMode: Text.Wrap
+                                    color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold
+                                }
                                 Text {
                                     Layout.fillWidth: true
                                     visible: prop.modelData.to_text.length > 0
-                                    text: "To " + prop.modelData.to_text
+                                    text: prop.modelData.to_text
                                     textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
                                     color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
                                 }

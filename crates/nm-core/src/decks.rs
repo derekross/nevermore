@@ -38,6 +38,11 @@ pub struct Origin {
     pub version: u64,
     /// Follow the author's later versions.
     pub keep_in_sync: bool,
+    /// Relays a later version reads from that the copy you have doesn't:
+    /// that version waits for your say-so (a relay you connect to sees
+    /// your address and what you ask it for).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -643,13 +648,10 @@ impl Core {
             Nip19::EventId(id) => (Filter::new().id(id), Vec::new(), id.to_hex()),
             _ => return Err(err("paste an naddr or nevent")),
         };
+        let relays = self.visit_relays(relays, crate::visits::HINTS, crate::visits::Stay::Once).await;
         let fetched = if relays.is_empty() {
             self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)).await
         } else {
-            for r in &relays {
-                let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
-                let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
-            }
             let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
             self.client.fetch_events(target).timeout(Duration::from_secs(8)).await
         };
@@ -668,19 +670,37 @@ impl Core {
         let mut relays: Vec<String> = spec.sources.iter().flat_map(|q| q.relays.clone()).collect();
         relays.sort();
         relays.dedup();
-        let origin =
-            Origin { address, author: event.pubkey.to_hex(), version: event.created_at.as_secs(), keep_in_sync: false };
+        let origin = Origin {
+            address,
+            author: event.pubkey.to_hex(),
+            version: event.created_at.as_secs(),
+            keep_in_sync: false,
+            held: Vec::new(),
+        };
         Ok(Imported { spec, origin, relays })
     }
 
-    /// Columns kept in sync with their author: pull newer versions.
-    /// Returns how many changed.
+    /// Columns kept in sync with their author: pull newer versions. One
+    /// that would connect you to relays the copy you have doesn't use
+    /// (and that aren't yours) isn't applied: it waits (`Origin::held`)
+    /// until you accept it. Returns how many columns changed.
     pub async fn sync_imported_columns(self: &Arc<Self>) -> usize {
+        self.sync_columns(None).await
+    }
+
+    /// Take the author's latest version of one synced column, new relays
+    /// and all (you were shown them).
+    pub async fn accept_column_update(self: &Arc<Self>, column: &str) -> bool {
+        self.sync_columns(Some(column)).await > 0
+    }
+
+    async fn sync_columns(self: &Arc<Self>, accept: Option<&str>) -> usize {
         let mut decks = self.decks().await;
         let synced: Vec<(String, Origin)> = decks
             .decks
             .iter()
             .flat_map(|d| d.columns.iter())
+            .filter(|c| accept.is_none_or(|id| c.id == id))
             .filter_map(|c| c.origin.clone().filter(|o| o.keep_in_sync).map(|o| (c.id.clone(), o)))
             .collect();
         let mut changed = 0;
@@ -693,12 +713,35 @@ impl Core {
                 continue;
             }
             let Ok(spec) = spec_from_event(&newest) else { continue };
+            // Relays it adds that you don't already use.
+            let mut added: Vec<String> = Vec::new();
+            if accept.is_none() {
+                let have = decks.column_mut(&id).and_then(|c| c.spec.as_ref().map(spec_relays)).unwrap_or_default();
+                for r in spec_relays(&spec) {
+                    let mine = match RelayUrl::parse(&r) {
+                        Ok(url) => self.is_own_relay(&url).await,
+                        Err(_) => false,
+                    };
+                    if !mine && !have.contains(&r) {
+                        added.push(r);
+                    }
+                }
+            }
             if let Some(c) = decks.column_mut(&id) {
+                if !added.is_empty() {
+                    if let Some(o) = c.origin.as_mut().filter(|o| o.held != added) {
+                        tracing::info!("a synced column's update adds relays; it waits for you");
+                        o.held = added;
+                        changed += 1;
+                    }
+                    continue;
+                }
                 c.title = spec.title.clone();
                 c.subtitle = spec.description.clone();
                 c.spec = Some(spec);
                 if let Some(o) = c.origin.as_mut() {
                     o.version = newest.created_at.as_secs();
+                    o.held.clear();
                 }
                 changed += 1;
             }
@@ -708,6 +751,16 @@ impl Core {
         }
         changed
     }
+}
+
+/// Every relay a column names (its sources and its variables' lookups).
+pub fn spec_relays(spec: &FeedSpec) -> std::collections::BTreeSet<String> {
+    spec.sources
+        .iter()
+        .flat_map(|q| q.relays.iter())
+        .chain(spec.variables.iter().flat_map(|v| v.filter.relays.iter()))
+        .cloned()
+        .collect()
 }
 
 /// A shared column found on the network, for the builder's list.

@@ -249,6 +249,32 @@ impl Store {
         self.deleters(id).await.ok()?.into_iter().find(|(_, v)| *v).map(|(pk, _)| pk)
     }
 
+    /// Which of these events their own authors deleted while they were
+    /// here (one lookup for the lot).
+    pub async fn verified_deleted(&self, ids: &[EventId]) -> std::collections::HashSet<EventId> {
+        let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.as_bytes().to_vec()).collect();
+        let found: Vec<Vec<u8>> = self
+            .reading(move |c| {
+                let mut out = Vec::new();
+                for chunk in ids.chunks(500) {
+                    let marks = vec!["?"; chunk.len()].join(",");
+                    let mut st = c
+                        .prepare(&format!("SELECT DISTINCT id FROM deleted_ids WHERE verified = 1 AND id IN ({marks})"))
+                        .map_err(storage)?;
+                    let rows = st
+                        .query_map(rusqlite::params_from_iter(chunk.iter()), |r| r.get::<_, Vec<u8>>(0))
+                        .map_err(storage)?;
+                    for r in rows {
+                        out.push(r.map_err(storage)?);
+                    }
+                }
+                Ok(out)
+            })
+            .await
+            .unwrap_or_default();
+        found.into_iter().filter_map(|b| EventId::from_slice(&b).ok()).collect()
+    }
+
     /// Save a private value.
     pub async fn set_value(&self, scope: &str, key: &str, value: &str) -> Result<(), DatabaseError> {
         let (scope, key, value) = (scope.to_string(), key.to_string(), value.to_string());
@@ -366,7 +392,7 @@ impl Store {
     /// An account's conversations, most recent first: (conversation, newest
     /// message json, its time, message count).
     pub async fn dm_conversations(&self, account: [u8; 32]) -> Result<Vec<DmConversation>, DatabaseError> {
-        self.blocking(move |c| {
+        self.reading(move |c| {
             let mut q = c
                 .prepare_cached(
                     "SELECT m.conversation, m.json, m.created_at, n.count, n.mine
@@ -402,7 +428,7 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<String>, DatabaseError> {
         let conversation = conversation.to_string();
-        self.blocking(move |c| {
+        self.reading(move |c| {
             let mut q = c
                 .prepare_cached(
                     "SELECT json FROM dm_messages WHERE account = ?1 AND conversation = ?2
@@ -422,7 +448,7 @@ impl Store {
 
     /// Newest audit entries first.
     pub async fn audit_log(&self, limit: usize) -> Result<Vec<AuditEntry>, DatabaseError> {
-        self.blocking(move |c| {
+        self.reading(move |c| {
             let mut stmt = c
                 .prepare("SELECT at, account, kind, event_id, outcome, summary FROM audit_log ORDER BY at DESC, rowid DESC LIMIT ?1")
                 .map_err(storage)?;
@@ -574,6 +600,17 @@ fn save_in(outer: &mut rusqlite::Transaction<'_>, event: &Event) -> Result<SaveE
                 params![ck, cpk, coord.identifier, created],
             )
             .map_err(storage)?;
+            // Which events that removes is recorded by id too (verified:
+            // they were here, and this is their author), so a column showing
+            // one can tell it was deleted.
+            tx.execute(
+                "INSERT INTO deleted_ids (id, pubkey, verified)
+                 SELECT id, pubkey, 1 FROM events
+                 WHERE kind = ?1 AND pubkey = ?2 AND IFNULL(d_tag, '') = ?3 AND created_at <= ?4
+                 ON CONFLICT (id, pubkey) DO UPDATE SET verified = 1",
+                params![ck, cpk, coord.identifier, created],
+            )
+            .map_err(storage)?;
             tx.execute(
                 "DELETE FROM events WHERE kind = ?1 AND pubkey = ?2 AND IFNULL(d_tag, '') = ?3 AND created_at <= ?4",
                 params![ck, cpk, coord.identifier, created],
@@ -589,14 +626,23 @@ fn save_in(outer: &mut rusqlite::Transaction<'_>, event: &Event) -> Result<SaveE
         .and_then(|t| t.content())
         .and_then(|v| v.parse::<i64>().ok());
 
-    tx.execute(
-        "INSERT INTO events (id, pubkey, kind, created_at, d_tag, expires_at, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![id, author, kind, created, d_tag, expires, event.as_json()],
+    // The search row first: the event keeps its number, which is the only
+    // quick way to find that row again when the event goes.
+    let fts: Option<i64> = match search_text(event) {
+        Some(text) => {
+            tx.prepare_cached("INSERT INTO events_fts (id, text) VALUES (?1, ?2)")
+                .and_then(|mut s| s.execute(params![id, text]))
+                .map_err(storage)?;
+            Some(tx.last_insert_rowid())
+        }
+        None => None,
+    };
+    tx.prepare_cached(
+        "INSERT INTO events (id, pubkey, kind, created_at, d_tag, expires_at, json, fts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
+    .and_then(|mut s| s.execute(params![id, author, kind, created, d_tag, expires, event.as_json(), fts]))
     .map_err(storage)?;
-    if let Some(text) = search_text(event) {
-        tx.execute("INSERT INTO events_fts (id, text) VALUES (?1, ?2)", params![id, text]).map_err(storage)?;
-    }
     if let Some((target, face)) = engagement_target(event) {
         tx.execute(
             "INSERT OR IGNORE INTO engagement (event_id, target, kind, author, face, created_at)

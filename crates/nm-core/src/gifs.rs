@@ -73,13 +73,13 @@ pub async fn search(query: &str) -> Result<Vec<Gif>, CoreError> {
         .https_only(true)
         .build()
         .map_err(|e| CoreError::Publish(e.to_string()))?;
-    let page: Page = client
+    let answer = client
         .get(url)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|_| CoreError::Publish("Couldn't reach the GIF service".into()))?
-        .json()
+        .map_err(|_| CoreError::Publish("Couldn't reach the GIF service".into()))?;
+    let page: Page = crate::network::json_capped(answer, 2 * 1024 * 1024)
         .await
         .map_err(|_| CoreError::Publish("The GIF service sent something unexpected".into()))?;
     Ok(to_gifs(page))

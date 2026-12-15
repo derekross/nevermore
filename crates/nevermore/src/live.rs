@@ -20,6 +20,9 @@ pub mod qobject {
         #[qproperty(QString, stream_url, cxx_name = "streamUrl", READ, NOTIFY = changed)]
         #[qproperty(QString, host, READ, NOTIFY = changed)]
         #[qproperty(QString, host_pubkey, cxx_name = "hostPubkey", READ, NOTIFY = changed)]
+        /// Who published the stream, when that's a stranger naming someone
+        /// else as host (empty when the host is confirmed).
+        #[qproperty(QString, published_by, cxx_name = "publishedBy", READ, NOTIFY = changed)]
         #[qproperty(QString, event_id, cxx_name = "eventId", READ, NOTIFY = changed)]
         #[qproperty(i32, viewers, READ, NOTIFY = changed)]
         #[qproperty(bool, room, READ, NOTIFY = changed)]
@@ -71,6 +74,7 @@ pub struct LiveRust {
     stream_url: QString,
     host: QString,
     host_pubkey: QString,
+    published_by: QString,
     event_id: QString,
     viewers: i32,
     room: bool,
@@ -121,15 +125,13 @@ async fn chat_json(core: &std::sync::Arc<nm_core::Core>, chat: &[Event]) -> Stri
         let who = chat_author(e);
         let (html, sats) = if e.kind == Kind::ZapReceipt {
             // Genuine zaps only: signed by the recipient's wallet service
-            // (looked up: you opened this stream). Unreachable wallet: shown.
-            let facts = match core.verify_zap_with(e, true).await {
-                Ok(Some(f)) => Some(f),
-                Ok(None) => nm_core::zaps::check_receipt(e).ok(),
-                Err(_) => None,
-            };
+            // (looked up: you opened this stream), or, if that can't be
+            // reached, by a wallet service known from elsewhere. Anything
+            // else is left out: it could be anyone's made-up receipt.
+            let Some(facts) = core.zap_counted(e, true).await else { continue };
             let comment = tag(e, "description");
             let comment = Event::from_json(&comment).map(|r| r.content).unwrap_or_default();
-            (crate::content::escape(&comment), facts.map(|f| f.msats / 1000).unwrap_or(0))
+            (crate::content::escape(&comment), facts.msats / 1000)
         } else if e.kind.as_u16() == 1312 {
             // A raid: the host sends viewers on to another stream.
             let to =
@@ -147,10 +149,20 @@ async fn chat_json(core: &std::sync::Arc<nm_core::Core>, chat: &[Event]) -> Stri
                 t if t.trim().is_empty() => "a clip".to_string(),
                 t => t,
             };
-            let link = if url.starts_with("https://") {
-                crate::content::anchor(&url, &title, crate::content::LINK_STYLE)
-            } else {
-                crate::content::escape(&title)
+            // The title is the clipper's own words: the link says where it
+            // really goes.
+            let title = crate::rows::one_line(&title, 80);
+            let host = nm_core::nostr_sdk::prelude::Url::parse(&url)
+                .ok()
+                .filter(|u| u.scheme() == "https")
+                .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()));
+            let link = match host {
+                Some(host) => format!(
+                    "{} ({})",
+                    crate::content::anchor(&url, &title, crate::content::LINK_STYLE),
+                    crate::content::escape(&host)
+                ),
+                None => crate::content::escape(&title),
             };
             (format!("🎬 clipped {link}"), 0)
         } else {
@@ -206,11 +218,25 @@ impl qobject::Live {
                 .and_then(nm_core::display_name)
                 .unwrap_or_else(|| crate::rows::short_npub(&host));
             let me = core.account().await;
-            // The video loads by itself only for you and people you follow.
-            let trusted = match me {
-                Some(m) if m == host => true,
-                Some(m) => core.follows(&m).await.contains(&host),
-                None => false,
+            // The video loads by itself only for you and people you follow,
+            // and only when the host really is them (not just named by a
+            // stranger who published the stream).
+            let confirmed = core.host_confirmed(&e).await;
+            let trusted = confirmed
+                && match me {
+                    Some(m) if m == host => true,
+                    Some(m) => core.follows(&m).await.contains(&host),
+                    None => false,
+                };
+            let published_by = if confirmed {
+                String::new()
+            } else {
+                core.profiles(&[e.pubkey])
+                    .await
+                    .first()
+                    .and_then(nm_core::display_name)
+                    .map(|n| crate::rows::one_line(&n, 40))
+                    .unwrap_or_else(|| crate::rows::short_npub(&e.pubkey))
             };
             let room = e.kind.as_u16() == 30312;
             let naddr = share_address(&e);
@@ -242,6 +268,7 @@ impl qobject::Live {
                     r.stream_url = QString::from(nm_core::live::stream_url(&e).unwrap_or_default().as_str());
                     r.host = QString::from(host_name.as_str());
                     r.host_pubkey = QString::from(host.to_hex().as_str());
+                    r.published_by = QString::from(published_by.as_str());
                     r.event_id = QString::from(e.id.to_hex().as_str());
                     r.viewers = tag(&e, "current_participants").parse().unwrap_or(0);
                     r.room = room;
@@ -301,7 +328,14 @@ impl qobject::Live {
                 });
             }
             let mut events = core.subscribe();
-            while let Ok(ev) = events.recv().await {
+            loop {
+                // Falling behind (a burst of events) skips some; it must not end
+                // the listening for good.
+                let ev = match events.recv().await {
+                    Ok(ev) => ev,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                };
                 let CoreEvent::Stored(batch) = ev else { continue };
                 let new: Vec<Event> = batch
                     .into_iter()

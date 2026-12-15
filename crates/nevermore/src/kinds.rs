@@ -24,9 +24,22 @@ fn tags<'a>(e: &'a Event, name: &'a str) -> impl Iterator<Item = &'a [String]> +
     e.tags.iter().filter(move |t| t.kind() == name).map(|t| t.as_slice())
 }
 
+/// A web address from a tag, if it really is one: it parses, has a host,
+/// and holds nothing that could pass for markup or a second address where
+/// it's shown.
 fn web(url: &str) -> Option<String> {
     let u = url.trim();
-    (u.starts_with("https://") || u.starts_with("http://")).then(|| u.to_string()).filter(|u| u.len() < 2048)
+    if u.len() >= 2048 || u.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"')) {
+        return None;
+    }
+    let parsed = Url::parse(u).ok()?;
+    let public = parsed.host_str().is_some_and(nm_core::network::public_host);
+    (matches!(parsed.scheme(), "https" | "http") && public).then(|| u.to_string())
+}
+
+/// As `web`, for media that loads by itself: encrypted too.
+fn media(url: &str) -> Option<String> {
+    web(url).filter(|u| nm_core::network::public_web(u))
 }
 
 fn cap(s: &str, n: usize) -> String {
@@ -39,7 +52,7 @@ pub fn imeta_media(e: &Event) -> (Vec<String>, Vec<String>) {
     let (mut images, mut videos) = (Vec::new(), Vec::new());
     for t in tags(e, "imeta") {
         let field = |k: &str| t.iter().skip(1).find_map(|f| f.strip_prefix(k).map(|v| v.trim().to_string()));
-        let Some(url) = field("url ").and_then(|u| web(&u)) else { continue };
+        let Some(url) = field("url ").and_then(|u| media(&u)) else { continue };
         let mime = field("m ").unwrap_or_default();
         let lower = url.to_lowercase();
         let video = mime.starts_with("video/")
@@ -320,7 +333,7 @@ pub fn card(e: &Event) -> Option<Value> {
         }
         // Voice notes (NIP-A0): the audio, its waveform and length.
         1222 | 1244 => {
-            let url = web(e.content.trim()).or_else(|| imeta_field(e, "url").and_then(|u| web(&u)));
+            let url = media(e.content.trim()).or_else(|| imeta_field(e, "url").and_then(|u| media(&u)));
             put("audio", json!(url));
             let wave: Vec<u32> = imeta_field(e, "waveform")
                 .map(|w| {
@@ -383,6 +396,21 @@ pub fn card(e: &Event) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_addresses_hold_no_markup() {
+        assert_eq!(web(" https://example.com/a?b=1 ").as_deref(), Some("https://example.com/a?b=1"));
+        for bad in [
+            "https://x/<img src=\"https://evil.example/t.png\">",
+            "https://x/<b>bold</b>",
+            "https://good.example https://evil.example",
+            "https://",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+        ] {
+            assert_eq!(web(bad), None, "{bad}");
+        }
+    }
 
     fn ev(kind: u16, content: &str, tags: &[&[&str]]) -> Event {
         let keys = Keys::generate();

@@ -35,7 +35,7 @@ jobs:
           pacman -Syu --noconfirm --needed base-devel git rustup qt6-base qt6-declarative \
             qt6-multimedia qt6-svg qt6-shadertools openssl perl opus alsa-lib mpv hicolor-icon-theme
           useradd -m builder
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TAG }}
           fetch-depth: 0
@@ -50,7 +50,7 @@ jobs:
             rustup default stable && cd '$GITHUB_WORKSPACE/packaging/arch' && makepkg --noconfirm"
           mkdir -p out
           cp packaging/arch/nevermore-*.pkg.tar.zst out/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux
           path: out/*
@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TAG }}
       - name: Install build dependencies
@@ -72,13 +72,13 @@ jobs:
             libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
             libxcb-xkb1 libfontconfig1 libwayland-cursor0 libwayland-egl1 libxrandr2 libdbus-1-3 libglib2.0-0 libpulse0
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: "6.9.*"
           modules: "qtmultimedia qtshadertools"
       - name: Build the AppImage
         run: packaging/appimage/build.sh "${TAG#v}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: appimage
           path: out/*.AppImage
@@ -87,7 +87,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TAG }}
       - name: Install build dependencies
@@ -120,7 +120,7 @@ jobs:
           mv "$app" dmg/
           ln -s /Applications dmg/Applications
           hdiutil create -volname Nevermore -srcfolder dmg -ov -format UDZO "out/Nevermore-$version-macos-arm64.dmg"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos
           path: out/*
@@ -129,11 +129,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TAG }}
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: "6.9.*"
           modules: "qtmultimedia qtshadertools"
@@ -155,7 +155,7 @@ jobs:
           windeployqt --release --no-translations --qmldir crates\nevermore\qml "$dir\nevermore.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path $dir -DestinationPath "out\$dir.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows
           path: out/*
@@ -169,7 +169,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: out
           merge-multiple: true
@@ -177,6 +177,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Checksums, so a download can be checked against the release
+          # (sha256sum -c SHA256SUMS --ignore-missing).
+          (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           ls -la out
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease --generate-notes --title "Nevermore $TAG" \
             || gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber

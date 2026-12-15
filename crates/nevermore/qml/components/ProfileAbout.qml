@@ -98,8 +98,12 @@ Flickable {
                 Rectangle {
                     width: 32; height: 32; radius: 16
                     color: Skin.surfaceRaised; border.width: 1; border.color: Skin.line; clip: true
-                    Image { anchors.fill: parent; source: modelData.image || ""; fillMode: Image.PreserveAspectCrop; asynchronous: true
-                        sourceSize: Qt.size(64, 64); visible: (aboutView.profile.followed || aboutView.profile.isMe || MediaPrefs.strangerMedia) && source.toString().startsWith("https://") }
+                    // (Not fetched at all for a stranger: an image that's only
+                    // hidden is still loaded, and tells its server you looked.)
+                    Image { anchors.fill: parent; fillMode: Image.PreserveAspectCrop; asynchronous: true
+                        readonly property bool allowed: (aboutView.profile.followed || aboutView.profile.isMe || MediaPrefs.strangerMedia) && (modelData.image || "").startsWith("https://")
+                        source: allowed ? modelData.image : ""
+                        sourceSize: Qt.size(64, 64); visible: allowed }
                 }
                 Line { text: modelData.name + (modelData.description.length > 0 ? " — " + modelData.description : ""); color: Skin.text }
             }

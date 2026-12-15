@@ -9,6 +9,8 @@ license.workspace = true
 [dependencies]
 nostr = { workspace = true, features = ["std", "nip44", "nip46", "os-rng"] }
 nostr-connect = "=0.45.4"
+# Relay options (the proxy) for the signer's own connection.
+nostr-sdk = { version = "=0.45.7", default-features = false }
 nm-keyring = { path = "../nm-keyring" }
 thiserror.workspace = true
 tokio.workspace = true
@@ -17,3 +19,5 @@ tracing = "0.1"
 [dev-dependencies]
 tokio = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# A stand-in signer that lies about its account, for the sign-in test.
+futures-util = { version = "0.3", default-features = false }

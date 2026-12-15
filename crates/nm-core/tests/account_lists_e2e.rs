@@ -97,5 +97,23 @@ async fn lists_on_your_own_relays_are_found_and_kept_current() {
     let other = RelayUrl::parse(&common::start_relay().url).unwrap();
     assert!(core.relay_is_usable(&other).await, "other relays are still fine");
 
+    // A list that's on your relays but never loaded here (dated before
+    // sign-in, so the live subscription doesn't carry it; as if its relay
+    // had been down). A first version made here must not replace it: the
+    // edit is refused, the list loads, and the next try builds on it.
+    let unseen = EventBuilder::new(Kind::Custom(10015), "")
+        .tag(Tag::hashtag("ravens"))
+        .custom_created_at(Timestamp::from_secs(Timestamp::now().as_secs() - 3600))
+        .finalize(&me)
+        .unwrap();
+    on_public.send_event(&unseen).await.unwrap();
+    assert!(core.event(&unseen.id).await.is_none(), "not loaded");
+    let first = || EventBuilder::new(Kind::Custom(10015), "").tag(Tag::hashtag("poe"));
+    let job = nm_core::pow::MiningJob::new;
+    let refused = core.publish(first(), nm_core::PowChoice::Off, job()).await.unwrap_err().to_string();
+    assert!(refused.contains("had not loaded"), "{refused}");
+    assert!(core.event(&unseen.id).await.is_some(), "it has now");
+    assert!(core.publish(first(), nm_core::PowChoice::Off, job()).await.is_ok(), "and an edit goes through");
+
     core.shutdown().await;
 }

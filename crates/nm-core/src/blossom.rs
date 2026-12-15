@@ -281,7 +281,8 @@ impl Core {
                 Some(ext) => format!("{}/{sha}.{ext}", s.trim_end_matches('/')),
                 None => format!("{}/{sha}", s.trim_end_matches('/')),
             })
-            .filter(|u| u != url)
+            // The author's list is theirs to write: only public servers.
+            .filter(|u| u != url && crate::network::public_web(u))
             .collect()
     }
 

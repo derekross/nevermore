@@ -30,6 +30,9 @@ pub struct LiveNow {
     pub planned: bool,
     /// When it started, or starts (unix seconds).
     pub starts: u64,
+    /// The host is only named by whoever published this, and that isn't
+    /// anyone your network knows.
+    pub unconfirmed: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -176,10 +179,16 @@ impl Core {
                     _ => return None,
                 };
                 let host = crate::live::host(&e);
-                let near = host == me
-                    || follows.contains(&host)
-                    || matches!(graph.graph.score(&host).hop, nm_trust::wot::Hop::FollowOfFollow);
-                near.then(|| LiveNow {
+                let near = |p: &PublicKey| {
+                    *p == me
+                        || follows.contains(p)
+                        || matches!(graph.graph.score(p).hop, nm_trust::wot::Hop::FollowOfFollow)
+                };
+                // A stranger naming someone you follow as host isn't shown
+                // as theirs.
+                let unconfirmed = host != e.pubkey && !near(&e.pubkey);
+                near(&host).then(|| LiveNow {
+                    unconfirmed,
                     address: a,
                     title: tag(&e, "title").unwrap_or("Untitled").chars().take(120).collect(),
                     host: host.to_hex(),
@@ -196,7 +205,7 @@ impl Core {
             .collect();
         let close = |l: &LiveNow| {
             let pk = PublicKey::from_hex(&l.host).ok();
-            !pk.is_some_and(|p| follows.contains(&p) || p == me)
+            l.unconfirmed || !pk.is_some_and(|p| follows.contains(&p) || p == me)
         };
         let (mut upcoming, mut live): (Vec<LiveNow>, Vec<LiveNow>) = out.drain(..).partition(|l| l.planned);
         // Live: people you follow first, then by audience. Upcoming: soonest.
@@ -294,12 +303,7 @@ impl Core {
                     day.reposts += 1;
                 }
                 Kind::ZapReceipt => {
-                    let facts = match self.verify_zap(e).await {
-                        Ok(Some(f)) => Some(f),
-                        Ok(None) => crate::zaps::check_receipt(e).ok(),
-                        Err(_) => None,
-                    };
-                    if let Some(facts) = facts {
+                    if let Some(facts) = self.zap_counted(e, false).await {
                         w.zaps += 1;
                         w.sats += facts.msats / 1000;
                         day.zaps += 1;

@@ -81,6 +81,7 @@ Rectangle {
             videos: np.note.videos || []
             autoload: !!np.note.trusted
             author: np.note.by ? np.note.by.pubkey : ""
+            noteId: np.note.id || ""
         }
     }
 }

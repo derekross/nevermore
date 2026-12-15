@@ -70,7 +70,9 @@ ColumnLayout {
                 size: parent.width
                 url: person.who.picture || ""
                 name: person.who.name || ""
-                allowed: panel.trusted
+                // Each person by themselves: a host you follow doesn't
+                // vouch for everyone who walks into the room.
+                allowed: panel.trusted && (!!person.who.followed || MediaPrefs.strangerMedia)
                 opacity: person.onStage && person.who.online === false ? 0.45 : 1
             }
             Text { textFormat: Text.PlainText; visible: !!person.who.hand; anchors.right: parent.right; anchors.top: parent.top; text: "✋"; font.pixelSize: 14 }

@@ -109,10 +109,7 @@ impl Core {
         let mut votes: Vec<Event> =
             self.store.query(filter.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
         let relays = self.poll_relays(poll).await;
-        for r in &relays {
-            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
-            let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
-        }
+        let relays = self.visit_relays(relays, 6, crate::visits::Stay::Once).await;
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
         if let Ok(found) = self.client.fetch_events(target).timeout(Duration::from_secs(6)).await {
             use nm_store::nostr_database::NostrDatabase;

@@ -136,6 +136,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setKeepInSync"]
         fn set_keep_in_sync(self: Pin<&mut Decks>, id: &QString, on: bool);
+        /// Take a synced column's waiting update (it adds relays; you've
+        /// been shown which).
+        #[qinvokable]
+        #[cxx_name = "acceptColumnUpdate"]
+        fn accept_column_update(self: Pin<&mut Decks>, id: &QString);
         /// Show a column as another of your saved accounts ("" = the active one).
         #[qinvokable]
         #[cxx_name = "setColumnAccount"]
@@ -191,6 +196,7 @@ fn decks_json(d: &Decks) -> String {
                     "shared": c.shared.is_some(),
                     "imported": c.origin.is_some(),
                     "synced": c.origin.as_ref().is_some_and(|o| o.keep_in_sync),
+                    "held": c.origin.as_ref().map(|o| o.held.join(", ")).unwrap_or_default(),
                     "account": c.account.clone().unwrap_or_default(),
                     "pinnable": nm_core::FeedKind::parse(nm_core::decks::split_account(&c.feed_key()).1).is_some_and(|k| k.pinnable()),
                 })).collect::<Vec<_>>(),
@@ -580,6 +586,18 @@ impl qobject::Decks {
         self.edit(move |d| {
             if let Some(c) = d.column_mut(&id) {
                 c.account = account;
+            }
+        });
+    }
+
+    pub fn accept_column_update(self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string();
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            if core.accept_column_update(&id).await {
+                let decks = core.decks().await;
+                let _ = qt.queue(move |this| this.apply(decks));
             }
         });
     }

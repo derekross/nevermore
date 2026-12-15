@@ -79,7 +79,12 @@ async fn relay_connections_go_through_the_proxy() {
         Config { paths: Paths { data: dir.clone() }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
     let core = Core::start(config, Keyring::in_memory()).await.unwrap();
     assert_eq!(core.network_running().mode, ProxyMode::All);
+    // The signer talks over its own connection: that goes through the
+    // proxy as well.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let before = carried.load(Ordering::SeqCst);
     common::sign_in(&core, &link).await;
+    assert!(carried.load(Ordering::SeqCst) > before, "the signer's connection went through the proxy");
     let note = core.post_note("through the proxy", PowChoice::Off, MiningJob::new()).await.unwrap();
     assert!(note.accepted_by >= 1, "the relay got it");
     assert!(carried.load(Ordering::SeqCst) >= 1, "the relay connection went through the proxy");

@@ -144,10 +144,30 @@ impl Vault {
             hex(&nonce),
             hex(&data)
         );
+        // Written beside the vault, private from the first byte, and on
+        // disk before it takes the vault's place: a power cut must leave
+        // either the old vault or the new one, never an empty file (it
+        // holds the database key and every signer connection).
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|_| KeyringError::Unavailable)?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp).map_err(|_| KeyringError::Unavailable)?;
+        std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|_| KeyringError::Unavailable)?;
+        file.sync_all().map_err(|_| KeyringError::Unavailable)?;
+        drop(file);
         restrict(&tmp);
-        std::fs::rename(&tmp, &self.path).map_err(|_| KeyringError::Unavailable)
+        std::fs::rename(&tmp, &self.path).map_err(|_| KeyringError::Unavailable)?;
+        // The rename itself, too (best effort: not every filesystem can).
+        if let Some(dir) = self.path.parent().and_then(|d| std::fs::File::open(d).ok()) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
     }
 }
 

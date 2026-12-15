@@ -140,7 +140,14 @@ impl cxx_qt::Initialize for qobject::Messages {
         let qt = self.qt_thread();
         app::spawn(async move {
             let mut events = core.subscribe();
-            while let Ok(ev) = events.recv().await {
+            loop {
+                // Falling behind (a burst of events) skips some; it must not end
+                // the listening for good.
+                let ev = match events.recv().await {
+                    Ok(ev) => ev,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                };
                 if let CoreEvent::Messages { opened, total } = ev {
                     let ok = qt.queue(move |mut this| {
                         let text = if total > 0 && opened < total {
@@ -398,7 +405,7 @@ impl qobject::Messages {
                 Err(e) => Err(nm_core::CoreError::Publish(format!("couldn't read the file: {e}"))),
             };
             // A voice recording isn't kept once it's sent.
-            if result.is_ok() && private_dir().is_some_and(|d| path.starts_with(d)) {
+            if result.is_ok() && in_private_dir(&path) {
                 let _ = tokio::fs::remove_file(&path).await;
             }
             let _ = qt.queue(move |mut this| {
@@ -460,4 +467,13 @@ pub(crate) fn new_recording_url(ext: &str) -> QString {
 /// The private folder for opened files and recordings (in memory).
 pub(crate) fn private_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR").map(|d| std::path::PathBuf::from(d).join("nevermore-files"))
+}
+
+/// Whether a path really is inside the private folder: as the filesystem
+/// resolves it (so "nevermore-files/../x" and links out of it don't pass).
+pub(crate) fn in_private_dir(path: &std::path::Path) -> bool {
+    let (Some(dir), Ok(path)) = (private_dir().and_then(|d| d.canonicalize().ok()), path.canonicalize()) else {
+        return false;
+    };
+    path.starts_with(dir)
 }

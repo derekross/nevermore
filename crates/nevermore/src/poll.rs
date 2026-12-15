@@ -67,7 +67,11 @@ impl qobject::Poll {
         self.as_mut().changed();
         let qt = self.qt_thread();
         app::spawn(async move {
-            if let Some(poll) = core.event(&id).await {
+            // Only for a poll (a recycled card can ask about the note it
+            // was just handed, before it knows that note's kind).
+            if let Some(poll) = core.event(&id).await
+                && poll.kind.as_u16() == 1068
+            {
                 let _ = qt.queue(move |this| this.finish(poll, String::new()));
             }
         });

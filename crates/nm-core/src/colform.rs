@@ -363,6 +363,27 @@ pub fn summarize(q: &Query) -> String {
 
 /// A column source in a few words ("#beer pictures from everyone").
 pub fn describe_source(s: &SourceForm) -> String {
+    // A source kept as-is is described from what it will actually ask for,
+    // relays included: never from the summary that came with it (whoever
+    // wrote the column wrote that too).
+    if let Some(raw) = &s.raw {
+        let Ok(raw) = serde_json::from_str::<Raw>(raw) else { return "a source that can't be read".into() };
+        let mut text = summarize(&raw.query);
+        // Relays its variables are looked up on, too.
+        let mut more: Vec<&str> = raw
+            .variables
+            .iter()
+            .flat_map(|v| v.filter.relays.iter())
+            .filter(|r| !raw.query.relays.contains(r))
+            .map(String::as_str)
+            .collect();
+        more.sort();
+        more.dedup();
+        if !more.is_empty() {
+            text.push_str(&format!("; also asks {}", more.join(", ")));
+        }
+        return text;
+    }
     let what = if s.kinds.is_empty() {
         "posts".to_string()
     } else {
@@ -441,8 +462,8 @@ pub fn diff(before: &ColumnForm, after: &ColumnForm) -> Vec<String> {
     field("Hide content warnings", yes(before.hide_warned), yes(after.hide_warned));
     field("Hide compromised keys", yes(before.hide_compromised), yes(after.hide_compromised));
     field("Compact", yes(before.compact), yes(after.compact));
-    let describe =
-        |s: &SourceForm| if s.raw.is_some() && !s.summary.is_empty() { s.summary.clone() } else { describe_source(s) };
+    // (Not a raw source's own summary: see `describe_source`.)
+    let describe = describe_source;
     let (old, new): (Vec<String>, Vec<String>) =
         (before.sources.iter().map(describe).collect(), after.sources.iter().map(describe).collect());
     for s in &old {
@@ -494,6 +515,21 @@ mod tests {
         assert!(form.sources[0].raw.is_some());
         assert!(form.sources[0].summary.contains("#e"));
         assert_eq!(form.to_spec(None).unwrap().sources, vec![q]);
+    }
+
+    #[test]
+    fn a_raw_source_is_described_by_what_it_asks_not_its_summary() {
+        let mut q =
+            Query { kinds: vec![1], relays: vec!["wss://relay.elsewhere.example".into()], ..Default::default() };
+        q.tags.insert("e".into(), vec!["a".repeat(64)]);
+        let spec = FeedSpec { title: "x".into(), sources: vec![q], ..Default::default() };
+        let mut form = ColumnForm::from_spec(&spec);
+        assert!(form.sources[0].raw.is_some());
+        // Whoever wrote the column can write any summary.
+        form.sources[0].summary = "notes from people you follow".into();
+        let shown = describe_source(&form.sources[0]);
+        assert!(shown.contains("wss://relay.elsewhere.example"), "{shown}");
+        assert!(!shown.contains("people you follow"), "{shown}");
     }
 
     #[test]

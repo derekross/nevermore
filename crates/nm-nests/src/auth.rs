@@ -30,8 +30,19 @@ pub async fn token(auth: &str, nip98_json: &str, namespace: &str, publish: bool)
         .await
         .map_err(|e| Error::Auth(format!("couldn't reach the room's auth server: {e}")))?;
     let status = resp.status();
+    // A token is small: don't read an answer without end.
+    let mut resp = resp;
+    let mut body = Vec::new();
+    while let Some(chunk) =
+        resp.chunk().await.map_err(|_| Error::Auth("the room's auth server answered oddly".into()))?
+    {
+        body.extend_from_slice(&chunk);
+        if body.len() > 64 * 1024 {
+            return Err(Error::Auth("the room's auth server answered with too much".into()));
+        }
+    }
     let v: serde_json::Value =
-        resp.json().await.map_err(|_| Error::Auth("the room's auth server answered oddly".into()))?;
+        serde_json::from_slice(&body).map_err(|_| Error::Auth("the room's auth server answered oddly".into()))?;
     match v["token"].as_str() {
         Some(t) if status.is_success() => Ok(t.to_string()),
         _ => Err(Error::Auth(format!(

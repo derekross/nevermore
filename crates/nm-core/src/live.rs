@@ -25,7 +25,8 @@ pub fn parse_address(spec: &str) -> Option<Coordinate> {
 }
 
 /// Who's hosting: the `p` tag marked host, else the event's author (some
-/// services sign the event for the streamer).
+/// services sign the event for the streamer). When the two differ this is
+/// only the signer's word: see `Core::host_confirmed` before trusting it.
 pub fn host(e: &Event) -> PublicKey {
     e.tags
         .iter()
@@ -42,7 +43,9 @@ pub fn stream_url(e: &Event) -> Option<String> {
         .iter()
         .filter(|t| t.kind() == "streaming")
         .filter_map(|t| t.content())
-        .find(|u| u.starts_with("https://") || u.starts_with("http://"))
+        // Played without asking when you trust the host: public and
+        // encrypted only.
+        .find(|u| crate::network::public_web(u))
         .map(String::from)
 }
 
@@ -57,6 +60,22 @@ fn relays_of(e: &Event) -> Vec<RelayUrl> {
 }
 
 impl Core {
+    /// Whether the stream's host is who it says. Anyone can publish a
+    /// stream naming someone else as host, so the name counts only when the
+    /// host signed it themself, or it's signed by you, someone you follow,
+    /// or someone they follow (a streaming service your network uses).
+    pub async fn host_confirmed(&self, stream: &Event) -> bool {
+        let signer = stream.pubkey;
+        if host(stream) == signer {
+            return true;
+        }
+        let Some(me) = self.account().await else { return false };
+        if signer == me || self.follows(&me).await.contains(&signer) {
+            return true;
+        }
+        matches!(self.trust.read().await.graph.score(&signer).hop, nm_trust::wot::Hop::FollowOfFollow)
+    }
+
     /// The newest version of a stream event (store, then relays).
     pub async fn live_event(&self, at: &Coordinate) -> Option<Event> {
         let filter = Filter::new().author(at.public_key).kind(at.kind).identifier(&at.identifier).limit(1);
@@ -85,14 +104,12 @@ impl Core {
             .kinds([Kind::from(1311), Kind::from(1312), Kind::from(1313), Kind::ZapReceipt])
             .coordinate(&a)
             .limit(200);
+        // The stream names its relays: visited for its chat only.
         let mut relays = relays_of(stream);
         relays.extend(self.bootstrap_relays.iter().cloned());
         relays.sort();
         relays.dedup();
-        for r in &relays {
-            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
-            let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
-        }
+        let relays = self.visit_relays(relays, 6, crate::visits::Stay::Live).await;
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
         let mut chat: Vec<Event> = match self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
             Ok(evs) => evs.into_iter().collect(),
@@ -130,14 +147,17 @@ impl Core {
             .await
             .map(|e| e.into_iter().collect())
             .unwrap_or_default();
+        // Genuine zaps only (you opened this stream: the goal owner's wallet
+        // is looked up): a receipt anyone made up doesn't fill the goal.
         let mut seen = std::collections::HashSet::new();
-        let raised_msats: u64 = receipts
-            .iter()
-            .filter(|r| seen.insert(r.id))
-            .filter_map(|r| crate::zaps::check_receipt(r).ok())
-            .filter(|f| f.event == Some(id))
-            .map(|f| f.msats)
-            .sum();
+        let mut raised_msats: u64 = 0;
+        for r in receipts.iter().filter(|r| seen.insert(r.id)) {
+            if let Some(f) = self.zap_counted(r, true).await
+                && f.event == Some(id)
+            {
+                raised_msats += f.msats;
+            }
+        }
         Some(Goal {
             description: goal.content.trim().chars().take(200).collect(),
             target_sats: target_msats / 1000,

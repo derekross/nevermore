@@ -42,6 +42,9 @@ pub mod qobject {
         #[qproperty(QString, network_json, cxx_name = "networkJson", READ, NOTIFY = settings_changed)]
         /// Why the last proxy change wasn't saved (empty when it was).
         #[qproperty(QString, network_error, cxx_name = "networkError", READ, NOTIFY = settings_changed)]
+        /// Running with the proxy set to "Everything": what can't go
+        /// through it (video, voice notes, audio rooms) isn't loaded.
+        #[qproperty(bool, proxy_everything, cxx_name = "proxyEverything", READ, NOTIFY = settings_changed)]
         /// Says a relay-list change worked (shown briefly).
         #[qproperty(QString, relay_done, cxx_name = "relayDone", READ, NOTIFY = changed)]
         type Session = super::SessionRust;
@@ -152,8 +155,23 @@ pub struct SessionRust {
     spell_json: QString,
     network_json: QString,
     network_error: QString,
+    proxy_everything: bool,
     relay_error: QString,
     relay_done: QString,
+}
+
+/// Whether this run sends everything through the proxy (as set when it
+/// started: the setting applies after a restart).
+pub fn proxy_everything() -> bool {
+    use nm_core::network::{NetworkSettings, ProxyMode};
+    let running = match app::core() {
+        Some(core) => core.network_running().clone(),
+        None => match app::get().data_dir.as_deref() {
+            Some(dir) => NetworkSettings::load(dir),
+            None => return false,
+        },
+    };
+    running.mode == ProxyMode::All && running.address().is_some()
 }
 
 impl Default for SessionRust {
@@ -176,6 +194,7 @@ impl Default for SessionRust {
             spell_json: QString::from("{}"),
             network_json: QString::from("{}"),
             network_error: QString::default(),
+            proxy_everything: proxy_everything(),
             relay_error: QString::default(),
             relay_done: QString::default(),
         }
@@ -264,11 +283,18 @@ impl qobject::Session {
             let relays = serde_json::to_string(&core.relay_list().await).unwrap_or_else(|_| "[]".into());
             let config = serde_json::to_string(&core.relay_config().await).unwrap_or_else(|_| "{}".into());
             let _ = qt.queue(move |mut this| {
+                // (Asked every couple of seconds while Settings is open:
+                // only say so when something changed.)
+                let (accounts, relays, config) =
+                    (QString::from(accounts.as_str()), QString::from(relays.as_str()), QString::from(config.as_str()));
+                if this.accounts_json == accounts && this.relays_json == relays && this.relay_config_json == config {
+                    return;
+                }
                 {
                     let mut r = this.as_mut().rust_mut();
-                    r.accounts_json = QString::from(accounts.as_str());
-                    r.relays_json = QString::from(relays.as_str());
-                    r.relay_config_json = QString::from(config.as_str());
+                    r.accounts_json = accounts;
+                    r.relays_json = relays;
+                    r.relay_config_json = config;
                 }
                 this.settings_changed();
             });
@@ -518,7 +544,14 @@ impl cxx_qt::Initialize for qobject::Session {
                 Ok(account) => this.set_account(account),
                 Err(e) => this.set("signedOut", &format!("Couldn't reconnect to your signer: {e}")),
             });
-            while let Ok(event) = events.recv().await {
+            loop {
+                // Falling behind (a burst of events) skips some; it must not end
+                // the listening for good.
+                let event = match events.recv().await {
+                    Ok(event) => event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                };
                 let update = match event {
                     CoreEvent::SignedIn(a) => Some(Some(a)),
                     CoreEvent::SignedOut => Some(None),

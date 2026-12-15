@@ -170,6 +170,8 @@ pub struct TimelineRust {
     older_busy: bool,
     /// Nothing older was found last time: stop asking.
     older_done: bool,
+    /// When you last scrolled back for older rows.
+    older_at: Option<std::time::Instant>,
     /// Counts by note (the original, for reposts), as JSON for QML.
     stats: HashMap<EventId, String>,
     stats_tx: Option<tokio::sync::mpsc::UnboundedSender<(EventId, bool)>>,
@@ -191,6 +193,7 @@ impl Default for TimelineRust {
             older_tx: None,
             older_busy: false,
             older_done: false,
+            older_at: None,
             stats: HashMap::new(),
             stats_tx: None,
         }
@@ -241,7 +244,37 @@ impl qobject::Timeline {
                 self.as_mut().end_insert_rows();
             }
         }
+        self.as_mut().trim();
         added
+    }
+
+    /// A column left open for days would keep every row it ever showed.
+    /// Past `MOST_ROWS`, the far end goes (it's still in the store:
+    /// scrolling back brings it again). Not while you're reading back
+    /// there, nor in a thread (which is read whole).
+    fn trim(mut self: Pin<&mut Self>) {
+        const MOST_ROWS: usize = 3000;
+        const KEEP_ROWS: usize = 2500;
+        const READING_BACK: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+        if self.rows.len() <= MOST_ROWS
+            || self.ascending
+            || self.older_busy
+            || self.older_at.is_some_and(|at| at.elapsed() < READING_BACK)
+        {
+            return;
+        }
+        let last = self.rows.len() - 1;
+        unsafe {
+            self.as_mut().begin_remove_rows(&QModelIndex::default(), KEEP_ROWS as i32, last as i32);
+            let mut r = self.as_mut().rust_mut();
+            let gone: Vec<Row> = r.rows.drain(KEEP_ROWS..).collect();
+            for row in &gone {
+                r.ids.remove(&row.id);
+                r.stats.remove(&row.target());
+            }
+            r.older_done = false;
+            self.as_mut().end_remove_rows();
+        }
     }
 
     pub fn load_older(mut self: Pin<&mut Self>) {
@@ -253,7 +286,9 @@ impl qobject::Timeline {
             return;
         };
         if tx.send(oldest).is_ok() {
-            self.as_mut().rust_mut().older_busy = true;
+            let mut r = self.as_mut().rust_mut();
+            r.older_busy = true;
+            r.older_at = Some(std::time::Instant::now());
         }
     }
 
@@ -468,7 +503,10 @@ impl qobject::Timeline {
                     || r.reposted_by.is_some_and(|pk| who.contains_key(&pk))
                     || r.content.as_ref().is_some_and(|c| c.mentions.iter().any(|m| names.contains_key(m)))
                     || r.quoted.iter().any(|(_, q)| q.as_ref().is_some_and(|(pk, _)| names.contains_key(pk)))
-                    || r.context.as_ref().is_some_and(|c| c.found.is_some())
+                    // (Only a context by one of these people: "any context"
+                    // made every row of Notifications redraw for each
+                    // profile that arrived, whoever's it was.)
+                    || r.context.as_ref().is_some_and(|c| c.found.as_ref().is_some_and(|(pk, _)| who.contains_key(pk)))
                     || r.reply_to.is_some_and(|pk| names.contains_key(&pk))
             })
             .map(|(i, _)| i as i32)
@@ -482,9 +520,18 @@ impl qobject::Timeline {
         roles.append(ROLE_REPLY_TO);
         roles.append(ROLE_AVATAR);
         roles.append(ROLE_REPOSTED_BY);
+        // Neighbouring rows go out as one change.
+        let mut runs: Vec<(i32, i32)> = Vec::new();
         for i in touched {
-            let idx = self.index(i, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&idx, &idx, &roles);
+            match runs.last_mut() {
+                Some((_, last)) if *last + 1 == i => *last = i,
+                _ => runs.push((i, i)),
+            }
+        }
+        for (first, last) in runs {
+            let (from, to) =
+                (self.index(first, 0, &QModelIndex::default()), self.index(last, 0, &QModelIndex::default()));
+            self.as_mut().data_changed(&from, &to, &roles);
         }
     }
 
@@ -583,9 +630,9 @@ impl qobject::Timeline {
             // of, and to drop when they're deleted.
             let mut shown: HashSet<EventId> = HashSet::new();
             let mut lookups: Vec<EventId> = Vec::new();
-            // The latest shown, re-checked now and then for deletions
-            // published since.
-            let mut recent: std::collections::VecDeque<EventId> = Default::default();
+            // Watched for deletions while this column is open (the core
+            // asks relays once for every open column together).
+            let mut watched = Watched { core: core.clone(), ids: Vec::new() };
             track(&first, &mut shown, &mut lookups);
             let empty = first.is_empty();
             let (first, names, wants) = paint_prep(&core, first).await;
@@ -635,17 +682,13 @@ impl qobject::Timeline {
                 });
                 resolve_quotes(&core, &qt, wants);
             }
-            // Ask relays whether any of these were deleted (like Amethyst:
-            // by the ids shown, not by every author's deletions).
-            let mut last_check = Timestamp::now();
-            remember(&mut recent, &lookups);
-            look_up(&core, std::mem::take(&mut lookups), None);
-            // Later rows are looked up a few seconds at a time.
-            let mut lookup_due: Option<tokio::time::Instant> = None;
-            let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK_EVERY, RECHECK_EVERY);
+            // Were any of these deleted? (Like Amethyst: asked by the ids
+            // shown, not by every author's deletions.)
+            watched.add(std::mem::take(&mut lookups));
             // Trust changes come in bursts while the graph builds: re-judge
             // at most every couple of seconds.
             let mut trust_due: Option<tokio::time::Instant> = None;
+            let mut last_rejudge: Option<tokio::time::Instant> = None;
 
             // Then follow new events.
             loop {
@@ -657,19 +700,6 @@ impl qobject::Timeline {
                         trust_due = None;
                         rejudge_now = true;
                         Ok(Ok(CoreEvent::TrustUpdated))
-                    }
-                    _ = async { tokio::time::sleep_until(lookup_due.expect("guarded")).await }, if lookup_due.is_some() => {
-                        lookup_due = None;
-                        remember(&mut recent, &lookups);
-                        look_up(&core, std::mem::take(&mut lookups), None);
-                        continue;
-                    }
-                    _ = recheck.tick() => {
-                        // Some slack for clocks and slow relays.
-                        let since = Timestamp::from_secs(last_check.as_secs().saturating_sub(120));
-                        last_check = Timestamp::now();
-                        look_up(&core, recent.iter().copied().filter(|id| shown.contains(id)).collect(), Some(since));
-                        continue;
                     }
                 };
                 let ev = match next {
@@ -683,7 +713,7 @@ impl qobject::Timeline {
                         }
                         let rows = judged_rows(&core, &kind, &page).await;
                         track(&rows, &mut shown, &mut lookups);
-                        lookup_due.get_or_insert_with(|| tokio::time::Instant::now() + LOOKUP_EVERY);
+                        watched.add(std::mem::take(&mut lookups));
                         let wants = quote_wants(&rows);
                         let authors: Vec<PublicKey> =
                             rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
@@ -706,7 +736,10 @@ impl qobject::Timeline {
                     Ok(CoreEvent::Stored(batch)) => batch,
                     Ok(CoreEvent::TrustUpdated) if !rejudge_now => {
                         if trust_due.is_none() {
-                            trust_due = Some(tokio::time::Instant::now() + TRUST_COALESCE);
+                            // Soon; but while the graph keeps moving, not
+                            // again right after the last time.
+                            let soon = tokio::time::Instant::now() + TRUST_COALESCE;
+                            trust_due = Some(last_rejudge.map_or(soon, |at| soon.max(at + TRUST_REST)));
                         }
                         continue;
                     }
@@ -714,9 +747,8 @@ impl qobject::Timeline {
                         let page = core.feed_page(&feed, None, 300).await;
                         let mutes = core.mutes().await;
                         let removed: HashSet<EventId> = page.iter().filter(|e| mutes.hides(e)).map(|e| e.id).collect();
-                        let judged = judged_rows(&core, &kind, &page).await;
-                        let verdicts: HashMap<EventId, Option<String>> =
-                            judged.into_iter().map(|r| (r.id, r.hidden)).collect();
+                        let verdicts = verdicts(&core, &kind, &mutes, &page).await;
+                        last_rejudge = Some(tokio::time::Instant::now());
                         let mut trusted: HashSet<PublicKey> = HashSet::new();
                         if let Some(me) = core.account().await {
                             trusted.extend(core.follows(&me).await);
@@ -793,7 +825,7 @@ impl qobject::Timeline {
                 let fresh: Vec<Row> = judged_rows(&core, &kind, &matching).await;
                 if !fresh.is_empty() {
                     track(&fresh, &mut shown, &mut lookups);
-                    lookup_due.get_or_insert_with(|| tokio::time::Instant::now() + LOOKUP_EVERY);
+                    watched.add(std::mem::take(&mut lookups));
                 }
                 let wants = quote_wants(&fresh);
                 let new_authors: Vec<PublicKey> = fresh
@@ -972,13 +1004,13 @@ impl qobject::Timeline {
 /// Rows for events, judged by the trust layer for this column. Muted authors
 /// are dropped; collapsed ones carry their reason.
 async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, events: &[Event]) -> Vec<Row> {
-    use nm_core::nm_trust::verdict::Verdict;
     let policy = kind.policy();
     // Filters that need counts or trust, and the rank for sorted columns.
     let ranks = match kind {
         FeedKind::Spec(spec) => Some(core.arrange(spec, events).await),
         _ => None,
     };
+    let mutes = core.mutes().await;
     let mut out = Vec::with_capacity(events.len());
     for e in events {
         let rank = match &ranks {
@@ -999,36 +1031,80 @@ async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, even
         };
         // Reposts show the original; muting either the reposter or the
         // original's author hides it.
-        let (shown, original) = if matches!(e.kind, Kind::Repost | Kind::GenericRepost) {
-            let original = crate::rows::embedded_original(e);
-            if let Some(o) = &original
-                && core.mutes().await.hides(o)
-            {
-                continue;
-            }
-            (crate::rows::repost_row(e, original.as_ref()), original)
+        let original =
+            if matches!(e.kind, Kind::Repost | Kind::GenericRepost) { crate::rows::embedded_original(e) } else { None };
+        let Some(hidden) = verdict_for(core, policy, &mutes, e, original.as_ref(), parent_at).await else { continue };
+        let mut r = if matches!(e.kind, Kind::Repost | Kind::GenericRepost) {
+            crate::rows::repost_row(e, original.as_ref())
         } else {
-            (row(e), None)
+            row(e)
         };
-        let judged = original.as_ref().unwrap_or(e);
-        let mut r = shown;
         r.rank = rank;
-        match core.judge(judged, policy, parent_at).await {
-            Verdict::Hide => continue,
-            Verdict::Show => {}
-            Verdict::Collapse(reason) => r.hidden = Some(reason.describe()),
-        }
-        if original.is_some() && core.judge(e, policy, None).await == Verdict::Hide {
-            continue; // you muted the reposter
-        }
-        // Zap receipts: only genuine ones count (signed by the recipient's
-        // wallet service, amount from the paid invoice).
-        if e.kind == Kind::ZapReceipt
-            && let Err(reason) = core.verify_zap(e).await
-        {
-            r.hidden = Some(format!("Unverified zap: {reason}"));
-        }
+        r.hidden = hidden;
         out.push(r);
+    }
+    out
+}
+
+/// Whether a note is shown in a column: `None` it isn't; `Some(reason)` it
+/// is, collapsed behind a reason if there is one. `original`: the note a
+/// repost carries.
+async fn verdict_for(
+    core: &std::sync::Arc<nm_core::Core>,
+    policy: nm_core::nm_trust::verdict::Policy,
+    mutes: &nm_core::Mutes,
+    e: &Event,
+    original: Option<&Event>,
+    parent_at: Option<Timestamp>,
+) -> Option<Option<String>> {
+    use nm_core::nm_trust::verdict::Verdict;
+    if original.is_some_and(|o| mutes.hides(o)) {
+        return None;
+    }
+    let mut hidden = match core.judge(original.unwrap_or(e), policy, parent_at).await {
+        Verdict::Hide => return None,
+        Verdict::Show => None,
+        Verdict::Collapse(reason) => Some(reason.describe()),
+    };
+    if original.is_some() && core.judge(e, policy, None).await == Verdict::Hide {
+        return None; // you muted the reposter
+    }
+    // Zap receipts: only genuine ones count (signed by the recipient's
+    // wallet service, amount from the paid invoice).
+    if e.kind == Kind::ZapReceipt
+        && let Err(reason) = core.verify_zap(e).await
+    {
+        hidden = Some(format!("Unverified zap: {reason}"));
+    }
+    Some(hidden)
+}
+
+/// The verdicts alone, for rows already on screen (trust changed). Unlike
+/// `judged_rows` this builds no rows and counts no engagement: a column
+/// re-judges every time the trust graph moves, and that used to render
+/// every note again just to read one field.
+async fn verdicts(
+    core: &std::sync::Arc<nm_core::Core>,
+    kind: &FeedKind,
+    mutes: &nm_core::Mutes,
+    events: &[Event],
+) -> HashMap<EventId, Option<String>> {
+    let policy = kind.policy();
+    let mut out = HashMap::with_capacity(events.len());
+    for e in events {
+        let parent_at = if policy.min_rank > 0 {
+            match nm_core::reply_parents(e).last() {
+                Some(p) => core.event(p).await.map(|p| p.created_at),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let original =
+            if matches!(e.kind, Kind::Repost | Kind::GenericRepost) { crate::rows::embedded_original(e) } else { None };
+        if let Some(hidden) = verdict_for(core, policy, mutes, e, original.as_ref(), parent_at).await {
+            out.insert(e.id, hidden);
+        }
     }
     out
 }
@@ -1059,18 +1135,25 @@ fn quote_wants(rows: &[Row]) -> QuoteWants {
 
 /// Resolve what `quote_wants` found: from the store now, the rest fetched in
 /// the background (using nevent relay hints) and applied when they land.
-/// How long new rows wait before their deletions are looked up together.
-const LOOKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+/// The events a column shows, watched for deletions for as long as the
+/// column is open (dropped with its task).
+struct Watched {
+    core: std::sync::Arc<nm_core::Core>,
+    ids: Vec<EventId>,
+}
 
-/// How often an open column asks again about its latest notes.
-const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
-/// How many of the latest shown notes the re-check covers.
-const RECHECK_KEEP: usize = 600;
+impl Watched {
+    fn add(&mut self, ids: Vec<EventId>) {
+        if !ids.is_empty() {
+            self.core.watch_deletions(&ids);
+            self.ids.extend(ids);
+        }
+    }
+}
 
-fn remember(recent: &mut std::collections::VecDeque<EventId>, ids: &[EventId]) {
-    recent.extend(ids.iter().copied());
-    while recent.len() > RECHECK_KEEP {
-        recent.pop_front();
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.core.unwatch_deletions(&self.ids);
     }
 }
 
@@ -1088,16 +1171,6 @@ fn track(rows: &[Row], shown: &mut HashSet<EventId>, lookups: &mut Vec<EventId>)
     }
 }
 
-/// Ask relays for deletions of these ids (in the background). Found ones
-/// are stored and announced, and come back here as deletions.
-fn look_up(core: &std::sync::Arc<nm_core::Core>, ids: Vec<EventId>, since: Option<Timestamp>) {
-    if ids.is_empty() {
-        return;
-    }
-    let core = core.clone();
-    app::spawn(async move { core.look_up_deletions(ids, Vec::new(), since).await });
-}
-
 /// Which shown events these deletions removed: gone from the store, and
 /// deleted by their own author (the store checked).
 async fn deleted_among(
@@ -1105,20 +1178,18 @@ async fn deleted_among(
     deletions: &[&Event],
     shown: &HashSet<EventId>,
 ) -> HashSet<EventId> {
-    // An address deletion names no ids: check everything shown.
+    // An address deletion names no ids: check everything shown (one
+    // lookup for the lot; the store records which events it removed).
     let by_address = deletions.iter().any(|d| d.tags.coordinates().next().is_some());
     let candidates: Vec<EventId> = if by_address {
         shown.iter().copied().collect()
     } else {
         deletions.iter().flat_map(|d| d.tags.event_ids()).filter(|id| shown.contains(id)).collect()
     };
-    let mut gone = HashSet::new();
-    for id in candidates {
-        if core.event(&id).await.is_none() && core.store().verified_deleter(&id).await.is_some() {
-            gone.insert(id);
-        }
+    if candidates.is_empty() {
+        return HashSet::new();
     }
-    gone
+    core.store().verified_deleted(&candidates).await
 }
 
 /// The notes a thread asked for by id: the opened note and what it answers.
@@ -1196,6 +1267,8 @@ type Who = (Option<String>, Option<String>, Option<String>);
 const FIRST_PAINT: usize = 40;
 /// Trust updates within this long are handled as one.
 const TRUST_COALESCE: std::time::Duration = std::time::Duration::from_secs(2);
+/// And at least this long between two re-judgings of one column.
+const TRUST_REST: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// Quotes, names and missing profiles for rows about to be shown.
 async fn paint_prep(

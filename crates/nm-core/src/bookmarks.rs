@@ -34,13 +34,37 @@ pub(crate) fn edit_bookmarks(
     (p, s)
 }
 
+/// The bookmark list as last read: (that version's event id, the ids in it).
+static READ: std::sync::Mutex<Option<(EventId, HashSet<EventId>)>> = std::sync::Mutex::new(None);
+
 impl Core {
     /// Ids of everything you bookmarked, public and private.
     pub async fn bookmarks(&self) -> Result<HashSet<EventId>, CoreError> {
+        // The same version of the list as last time: no need to have the
+        // signer decrypt it again (menus ask each time one opens).
+        let me = self.account().await.ok_or(CoreError::SignedOut)?;
+        let newest = self
+            .store
+            .query(Filter::new().author(me).kind(Kind::Bookmarks).limit(1))
+            .await
+            .ok()
+            .and_then(|s| s.into_iter().next())
+            .map(|e| e.id);
+        if let Some(newest) = newest
+            && let Some((version, ids)) = READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && *version == newest
+        {
+            return Ok(ids.clone());
+        }
         let (list, private) = self.read_private_list(Kind::Bookmarks, "bookmark list").await?;
+        let version = list.as_ref().map(|l| l.id);
         let public: Vec<Tag> = list.map(|l| l.tags.iter().cloned().collect()).unwrap_or_default();
         let private = private.unwrap_or_default();
-        Ok(bookmarked_ids(&public).chain(bookmarked_ids(&private)).collect())
+        let ids: HashSet<EventId> = bookmarked_ids(&public).chain(bookmarked_ids(&private)).collect();
+        if let Some(version) = version {
+            *READ.lock().unwrap_or_else(|e| e.into_inner()) = Some((version, ids.clone()));
+        }
+        Ok(ids)
     }
 
     /// Bookmark or un-bookmark a note.

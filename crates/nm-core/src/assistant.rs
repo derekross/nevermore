@@ -367,6 +367,10 @@ fn clip(s: &str, n: usize) -> String {
     crate::decks::clip(s, n)
 }
 
+/// Told to the assistant when a column it made up names relays that
+/// aren't the user's.
+const NOT_ASKED: &str = "This column names relays that aren't the user's: they weren't contacted, so the sample only has what is already stored here. They are asked once the user approves the column.";
+
 impl Core {
     fn note_json(&self, e: &Event, names: &std::collections::HashMap<PublicKey, String>) -> Value {
         Self::note_json_clipped(e, names, 1500)
@@ -540,7 +544,7 @@ impl Core {
                 let local = found.len();
                 let relays = self.search_relays().await;
                 for r in &relays {
-                    let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+                    let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::GOSSIP).await;
                     let _ = self.client.try_connect_relay(r.clone(), std::time::Duration::from_secs(3)).await;
                 }
                 let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone().limit(100)])));
@@ -567,12 +571,18 @@ impl Core {
                     return Err(CoreError::Publish("give the column a title".into()));
                 }
                 let spec = form.to_spec(None).map_err(CoreError::Publish)?;
-                let sample = self.preview_spec(&spec, 20).await;
+                // Relays the column names that aren't yours are asked only
+                // once you've approved it: until then, what's stored here.
+                let (sample, waiting) = self.preview_spec(&spec, 20, false).await;
                 let names = self.names_for(&sample).await;
                 let preview: Vec<EventId> = sample.iter().map(|e| e.id).collect();
                 let mut out =
                     self.propose_with(Action::Column { form, share: true }, arg(args, "why"), preview).await?;
                 out["preview_count"] = json!(sample.len());
+                if !waiting.is_empty() {
+                    out["relays_not_asked"] = json!(waiting);
+                    out["note"] = json!(NOT_ASKED);
+                }
                 out["preview_sample"] =
                     json!(sample.iter().take(5).map(|e| self.note_json(e, &names)).collect::<Vec<_>>());
                 out["note"] = json!(format!(
@@ -677,7 +687,8 @@ impl Core {
                     CoreError::Publish("that column is about the user personally (notifications or messages)".into())
                 })?;
                 let n = limit(args, 20, 50);
-                let notes = self.preview_spec(&spec, n).await;
+                // A column the user already has: its relays are in use.
+                let (notes, _) = self.preview_spec(&spec, n, true).await;
                 let mut r = self.notes_result(notes, n).await;
                 r["column"] = json!({"title": column.title, "spec": crate::colform::ColumnForm::from_spec(&spec)});
                 Ok(r)
@@ -688,9 +699,13 @@ impl Core {
                     .map_err(|e| CoreError::Publish(format!("the column isn't in the right shape: {e}")))?;
                 let spec = form.to_spec(None).map_err(CoreError::Publish)?;
                 let n = limit(args, 10, 30);
-                let notes = self.preview_spec(&spec, n).await;
+                let (notes, waiting) = self.preview_spec(&spec, n, false).await;
                 let mut r = self.notes_result(notes.clone(), n).await;
                 r["count"] = json!(notes.len());
+                if !waiting.is_empty() {
+                    r["relays_not_asked"] = json!(waiting);
+                    r["note"] = json!(NOT_ASKED);
+                }
                 Ok(r)
             }
             "discover_hashtags" => {
@@ -977,15 +992,31 @@ impl Core {
                     "" => None,
                     to => Some(event_id(to)?),
                 };
-                let recipient = match (arg(args, "who"), event) {
-                    ("", Some(id)) => {
+                // A zap for a note goes to the note's author (or its zap
+                // split): `who` can't name someone else, or the approval
+                // would show one person and pay another.
+                let author = match event {
+                    Some(id) => {
                         if self.event(&id).await.is_none() {
                             self.fetch_by_ids(&[id], &[]).await;
                         }
-                        self.event(&id).await.ok_or(CoreError::NotFound)?.pubkey
+                        Some(self.event(&id).await.ok_or(CoreError::NotFound)?.pubkey)
                     }
+                    None => None,
+                };
+                let recipient = match (arg(args, "who"), author) {
+                    ("", Some(author)) => author,
                     ("", None) => return Err(CoreError::Publish("say who to zap (`who`) or which note (`to`)".into())),
-                    (who, _) => pubkey(who)?,
+                    (who, None) => pubkey(who)?,
+                    (who, Some(author)) => {
+                        if pubkey(who)? != author {
+                            return Err(CoreError::Publish(
+                                "that note isn't by that person: give `to` (the note) or `who` (the person), not both"
+                                    .into(),
+                            ));
+                        }
+                        author
+                    }
                 };
                 // Over the hard limits: say so now rather than queue it.
                 self.check_zap_limits(sats).await?;
@@ -1039,14 +1070,42 @@ impl Core {
 
     /// What a column would show right now: the store, then relays (its own
     /// relays, or outbox routing), through its filters and your mutes.
-    pub async fn preview_spec(self: &Arc<Self>, spec: &crate::feedspec::FeedSpec, n: usize) -> Vec<Event> {
-        let Some(me) = self.account().await else { return Vec::new() };
-        let Ok(sources) = self.spec_filters(&me, spec).await else { return Vec::new() };
+    /// `named_relays`: whether relays the column names that aren't yours
+    /// may be asked. Not for a column the assistant made up: what it read
+    /// could have told it to point one at someone's relay, which would then
+    /// see your address and the filter (your follows, if it uses them).
+    /// Those relays are given back instead, and only what's stored here is
+    /// used for their sources.
+    pub async fn preview_spec(
+        self: &Arc<Self>,
+        spec: &crate::feedspec::FeedSpec,
+        n: usize,
+        named_relays: bool,
+    ) -> (Vec<Event>, Vec<String>) {
+        let Some(me) = self.account().await else { return (Vec::new(), Vec::new()) };
+        let Ok(sources) = self.spec_filters(&me, spec).await else { return (Vec::new(), Vec::new()) };
         let mut found: Vec<Event> = Vec::new();
+        let mut waiting: Vec<String> = Vec::new();
         let mut set = tokio::task::JoinSet::new();
         for (f, relays) in sources {
             if let Ok(local) = self.store.query(f.clone().limit(200)).await {
                 found.extend(local);
+            }
+            let named = !relays.is_empty();
+            let mut relays = relays;
+            if !named_relays {
+                let mut mine = Vec::new();
+                for r in relays {
+                    if self.is_own_relay(&r).await {
+                        mine.push(r);
+                    } else if !waiting.contains(&r.to_string()) {
+                        waiting.push(r.to_string());
+                    }
+                }
+                relays = mine;
+            }
+            if named && relays.is_empty() {
+                continue;
             }
             let core = self.clone();
             set.spawn(async move {
@@ -1054,10 +1113,7 @@ impl Core {
                 let target = if relays.is_empty() {
                     ReqTarget::auto(vec![f])
                 } else {
-                    for r in &relays {
-                        let _ = core.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
-                        let _ = core.client.try_connect_relay(r.clone(), std::time::Duration::from_secs(3)).await;
-                    }
+                    let relays = core.visit_relays(relays, 8, crate::visits::Stay::Once).await;
                     ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])))
                 };
                 core.client.fetch_events(target).timeout(std::time::Duration::from_secs(6)).await.ok()
@@ -1082,7 +1138,7 @@ impl Core {
                 out.push(e);
             }
         }
-        out
+        (out, waiting)
     }
 
     async fn propose_with(&self, action: Action, why: &str, preview: Vec<EventId>) -> Result<Value, CoreError> {

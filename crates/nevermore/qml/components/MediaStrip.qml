@@ -14,6 +14,10 @@ ColumnLayout {
     /// Hex pubkey of the note's author, for Blossom fallbacks.
     property string author: ""
     property bool onScreen: true
+    /// The note these belong to: "Show" is for that note only (cards are
+    /// recycled, and the next note's media is someone else's).
+    property string noteId: ""
+    onNoteIdChanged: revealed = false
     property bool revealed: false
     spacing: 6
     visible: images.length > 0 || videos.length > 0

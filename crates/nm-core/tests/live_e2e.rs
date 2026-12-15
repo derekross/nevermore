@@ -55,6 +55,21 @@ async fn chat_round_trip() {
         .unwrap();
     assert_eq!(back.len(), 1, "the message reached the stream's relay");
     assert!(core.send_live_chat(&found, "   ").await.is_err(), "empty messages are refused");
+
+    // A host who signed their own stream is who they say. A stranger's
+    // stream that names them as host is only the stranger's word.
+    assert!(core.host_confirmed(&found).await);
+    let stranger = Keys::generate();
+    let spoof = EventBuilder::new(Kind::from(30311), "")
+        .tags([
+            Tag::identifier("s9"),
+            Tag::parse(["status", "live"]).unwrap(),
+            Tag::parse(["p", &host.public_key().to_hex(), "", "host"]).unwrap(),
+        ])
+        .finalize(&stranger)
+        .unwrap();
+    assert_eq!(nm_core::live::host(&spoof), host.public_key(), "names the host");
+    assert!(!core.host_confirmed(&spoof).await, "but that isn't taken on trust");
     core.shutdown().await;
 }
 
@@ -112,6 +127,24 @@ async fn goals_raids_clips_and_your_audio_server() {
         .finalize(&Keys::generate())
         .unwrap();
     seed.send_event(&forged).await.unwrap();
+    // One that does hold together (a real signed request, an invoice for
+    // the amount) but is signed by a key that's nobody's wallet service:
+    // anyone can make these, so it doesn't fill the goal either.
+    let request = EventBuilder::new(Kind::ZapRequest, "")
+        .tags([Tag::public_key(host.public_key()), Tag::event(goal.id), Tag::parse(["amount", "10000000"]).unwrap()])
+        .finalize(&Keys::generate())
+        .unwrap();
+    let made_up = EventBuilder::new(Kind::ZapReceipt, "")
+        .tags([
+            Tag::public_key(host.public_key()),
+            Tag::event(goal.id),
+            Tag::parse(["bolt11", "lnbc100u1pmadeup"]).unwrap(),
+            Tag::parse(["description", &request.as_json()]).unwrap(),
+        ])
+        .finalize(&Keys::generate())
+        .unwrap();
+    assert!(nm_core::zaps::check_receipt(&made_up).is_ok(), "it holds together");
+    seed.send_event(&made_up).await.unwrap();
     let stream = EventBuilder::new(Kind::from(30311), "")
         .tags([
             Tag::identifier("s2"),

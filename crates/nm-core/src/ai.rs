@@ -331,7 +331,7 @@ impl Core {
             }
             Backend::OpenCode { model } => {
                 let mut c = tokio::process::Command::new("opencode");
-                c.args(["run", "--format", "json", "--archived"]);
+                c.args(["run", "--format", "json", "--archived", "--agent", crate::mcp::OPENCODE_AGENT]);
                 if let Some(m) = model {
                     c.args(["--model", m]);
                 }
@@ -343,12 +343,7 @@ impl Core {
         // carries other people's text, so the model must not be able to act.
         let work = crate::mcp::private_dir().map_err(|e| CoreError::Publish(e.to_string()))?;
         if matches!(backend, Backend::OpenCode { .. }) {
-            let config = serde_json::json!({
-                "$schema": "https://opencode.ai/config.json",
-                "permission": crate::mcp::OPENCODE_DENY.clone(),
-                "tools": { "*": false },
-                "mcp": {}
-            });
+            let config = crate::mcp::opencode_config(false, serde_json::json!({}));
             crate::mcp::write_private(&work.join("opencode.json"), &config.to_string())?;
         }
         let _cleanup = RemoveOnDrop(work.clone());

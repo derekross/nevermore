@@ -102,6 +102,25 @@ enum Unopened {
     Later,
 }
 
+/// How many of `n` gift wraps that just arrived live may be opened now:
+/// at most `LIVE_PER_MINUTE` a minute across the session.
+pub(crate) fn live_allowance(n: usize) -> usize {
+    const LIVE_PER_MINUTE: usize = 60;
+    static RECENT: std::sync::Mutex<std::collections::VecDeque<std::time::Instant>> =
+        std::sync::Mutex::new(std::collections::VecDeque::new());
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    while recent.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(60)) {
+        recent.pop_front();
+    }
+    let allowed = n.min(LIVE_PER_MINUTE.saturating_sub(recent.len()));
+    recent.extend(std::iter::repeat_n(now, allowed));
+    if allowed < n {
+        tracing::info!("{} messages arrived faster than they're opened; the rest wait for the next sync", n - allowed);
+    }
+    allowed
+}
+
 /// Wraps one `open_wraps` call is opening; released when it ends.
 struct Claim<'a> {
     core: &'a Core,
@@ -170,6 +189,10 @@ impl Core {
         if !matches!(rumor.kind.as_u16(), 14 | 15) {
             return Err(Unopened::Bad("not a message"));
         }
+        // The id is worked out here, never taken from the sender: messages
+        // are kept by id, so a made-up one could stand in for (and keep
+        // out) someone else's message.
+        rumor.id = None;
         rumor.ensure_id();
         Ok(rumor)
     }
@@ -281,8 +304,9 @@ impl Core {
         relays.extend(self.bootstrap_relays.iter().cloned());
         relays.sort();
         relays.dedup();
+        // Your own relays, asked by name (not given your other subscriptions).
         for r in &relays {
-            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::READ).await;
+            let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::GOSSIP).await;
             let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
         }
         // Wraps carry a randomized time up to two days back: look a bit further.
@@ -550,12 +574,19 @@ impl Core {
         }
         let mut urls = vec![rumor.content.trim().to_string()];
         urls.extend(rumor.tags.iter().filter(|t| t.kind() == "fallback").filter_map(|t| t.content()).map(String::from));
-        let http = crate::network::http()
+        let http = crate::network::http_abroad()
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| CoreError::Publish(e.to_string()))?;
         let mut sealed = None;
-        for u in urls.iter().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
+        // The sender chose where the file is: only the public web is asked,
+        // or a media server of your own (which may well be on your network).
+        let (mine, _) = self.blossom_servers().await;
+        let allowed = |u: &str| {
+            crate::network::public_web(u)
+                || mine.iter().any(|s| u.starts_with(&format!("{}/", s.trim_end_matches('/'))))
+        };
+        for u in urls.iter().filter(|u| allowed(u)) {
             if let Ok(r) = http.get(u).send().await
                 && r.status().is_success()
                 && r.content_length().is_none_or(|l| l as usize <= MAX_FILE)
@@ -635,12 +666,15 @@ impl Core {
                 .custom_created_at(jittered_now())
                 .finalize(&once)
                 .map_err(|e| CoreError::Publish(e.to_string()))?;
-            for r in relays {
-                let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::WRITE).await;
-                let _ = self.client.try_connect_relay(r.clone(), Duration::from_secs(3)).await;
-            }
-            match tokio::time::timeout(Duration::from_secs(15), self.client.send_event(&wrap).to(relays.clone())).await
-            {
+            // Their DM relays get this message, and nothing else of yours.
+            let relays = self.visit_relays(relays.iter().cloned(), 6, crate::visits::Stay::Once).await;
+            let sent = match relays.is_empty() {
+                true => Err(()),
+                false => tokio::time::timeout(Duration::from_secs(15), self.client.send_event(&wrap).to(relays))
+                    .await
+                    .map_err(|_| ()),
+            };
+            match sent {
                 Ok(Ok(out)) if !out.success.is_empty() => {
                     if *who != me {
                         delivered += 1;

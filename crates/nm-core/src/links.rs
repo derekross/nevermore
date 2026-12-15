@@ -52,9 +52,8 @@ pub fn youtube_id(url: &str) -> Option<String> {
 }
 
 fn http() -> reqwest::Client {
-    crate::network::http()
+    crate::network::http_abroad()
         .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::limited(4))
         .user_agent("Mozilla/5.0 (compatible; Nevermore link preview)")
         .https_only(true)
         .build()
@@ -149,14 +148,20 @@ fn clip(s: &str, n: usize) -> String {
 impl Core {
     /// A preview for an https link, cached for the session.
     pub async fn link_preview(&self, url: &str) -> Option<LinkPreview> {
-        if !url.starts_with("https://") {
+        // (Not a page on your own network, whoever posted the link.)
+        if !url.starts_with("https://") || !crate::network::public_web(url) {
             return None;
         }
         if let Some(hit) = cache().lock().unwrap().get(url) {
             return hit.clone();
         }
         let found = fetch_preview(url).await;
-        cache().lock().unwrap().insert(url.to_string(), found.clone());
+        let mut cache = cache().lock().unwrap();
+        // A session's worth: past that, start over rather than keep growing.
+        if cache.len() >= 2_000 {
+            cache.clear();
+        }
+        cache.insert(url.to_string(), found.clone());
         found
     }
 
@@ -164,9 +169,15 @@ impl Core {
     pub async fn youtube_stream(&self, url: &str) -> Result<String, CoreError> {
         let id = youtube_id(url).ok_or_else(|| CoreError::Publish("That isn't a YouTube video link".into()))?;
         let watch = format!("https://www.youtube.com/watch?v={id}");
+        // Through the proxy when everything goes through it.
+        let proxy: Vec<String> = match (self.network.mode, self.network.address()) {
+            (crate::network::ProxyMode::All, Some(addr)) => vec!["--proxy".into(), format!("socks5h://{addr}")],
+            _ => Vec::new(),
+        };
         let out = tokio::time::timeout(
             Duration::from_secs(40),
             tokio::process::Command::new("yt-dlp")
+                .args(proxy)
                 // One progressive (audio + video) stream the player can open.
                 .args(["--no-playlist", "--no-warnings", "-f", "18/best[vcodec!=none][acodec!=none]", "-g", "--"])
                 .arg(&watch)
@@ -200,7 +211,8 @@ async fn fetch_preview(url: &str) -> Option<LinkPreview> {
             [("url", url), ("format", "json")],
         )
         .ok()?;
-        let o: OEmbed = client.get(api).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        let answer = client.get(api).send().await.ok()?.error_for_status().ok()?;
+        let o: OEmbed = crate::network::json_capped(answer, 256 * 1024).await.ok()?;
         return Some(LinkPreview {
             url: url.to_string(),
             site: "YouTube".into(),

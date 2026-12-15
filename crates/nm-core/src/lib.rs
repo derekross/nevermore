@@ -50,6 +50,7 @@ pub mod spell;
 pub mod sync;
 mod themes;
 mod trust;
+mod visits;
 pub mod waveform;
 pub mod widgets;
 pub mod writing;
@@ -92,6 +93,20 @@ pub use zaps::{WalletInfo, ZapTarget};
 /// relay lists. Users can change these in settings.
 pub const DEFAULT_RELAYS: &[&str] =
     &["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub"];
+/// The most a relay may send in one event. The SDK already caps a message
+/// at 5 MB and an event at 2,000 tags (10,000 for a follow list); without
+/// a size cap on events, a relay could still fill the disk five megabytes
+/// at a time. Half a megabyte is far above any note or article; the lists
+/// that grow with the people in them get more.
+fn relay_limits() -> RelayLimits {
+    let mut limits = RelayLimits::default();
+    limits.events.max_size = Some(512 * 1024);
+    for (kind, most) in [(3u16, 2 * 1024 * 1024), (10000, 1024 * 1024), (30000, 1024 * 1024), (39089, 1024 * 1024)] {
+        limits.events.max_size_per_kind.insert(Kind::from(kind), Some(most));
+    }
+    limits
+}
+
 /// Your own replaceable lists, loaded at sign-in and watched for changes
 /// (profile, follows, NIP-65 relays, and the NIP-51 lists Nevermore reads or
 /// edits; every list it edits must be loaded first).
@@ -244,6 +259,8 @@ pub struct Core {
     /// Deletions: where your own events were seen, and deleted events to
     /// tell relays about again.
     deletions: deletions::DeletionState,
+    /// Relays other people named, visited for lookups.
+    visits: visits::Visits,
 }
 
 /// A sensitive change waiting for you to confirm it before it's signed.
@@ -264,7 +281,10 @@ impl Core {
         let store = Store::open(&data_dir.join("events.db"), &key)?;
         drop(key);
 
-        let gossip = NostrGossipMemory::unbounded();
+        // Where people post, for as many people as could matter in a
+        // session (least recently used first out): every relay list a
+        // relay sends is noted here, so without a bound it only grows.
+        let gossip = NostrGossipMemory::bounded(GOSSIP_PEOPLE);
         seed_gossip(&store, &gossip).await;
 
         // Don't hold a new feed back for long while relay lists sync; the
@@ -288,7 +308,13 @@ impl Core {
         auth.set_policy(relay_auth::Policy::parse(&saved_prefs.auth_policy));
         let network = network::NetworkSettings::load(&data_dir);
         network::set_http_proxy(&network);
-        let mut builder = Client::builder().authenticator(auth.clone());
+        // The signer's and the wallet's own relay connections too.
+        nm_signer::set_proxy(network::relay_proxy(&network));
+        // A relay can answer a request with any validly signed event: only
+        // take ones that match what was asked (author, kind, ids, tags, time).
+        // Lookups for one author's list or draft rely on this.
+        let mut builder =
+            Client::builder().authenticator(auth.clone()).verify_subscriptions(true).relay_limits(relay_limits());
         if let Some(proxy) = network::relay_proxy(&network) {
             builder = builder.proxy(proxy);
         }
@@ -346,10 +372,13 @@ impl Core {
             nspam_jobs,
             confirmer: std::sync::RwLock::new(None),
             deletions: Default::default(),
+            visits: Default::default(),
         });
         tokio::spawn(trust::nspam_worker(Arc::downgrade(&core), nspam_queue));
         core.load_safelist().await;
         core.clone().spawn_notification_pump();
+        // Again now that the database and settings files exist.
+        restrict_permissions(&core.data_dir);
         Ok(core)
     }
 
@@ -411,6 +440,11 @@ impl Core {
         let mut accounts = self.accounts.write().await;
         accounts.remove(&account);
         accounts.save(&self.data_dir)?;
+        // Nobody left signed in: the wallet goes too, or whoever signs in
+        // next on this computer could spend from it.
+        if accounts.all().is_empty() {
+            let _ = self.disconnect_wallet().await;
+        }
         let _ = self.events.send(CoreEvent::SignedOut);
         Ok(())
     }
@@ -584,7 +618,12 @@ impl Core {
                                 let core = self.clone();
                                 tokio::spawn(async move { core.load_blocked_relays().await });
                             }
-                            let wraps: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::GiftWrap).cloned().collect();
+                            let mut wraps: Vec<Event> =
+                                batch.iter().filter(|e| e.kind == Kind::GiftWrap).cloned().collect();
+                            // Opening one asks your signer twice, and anyone
+                            // can send them: past a steady stream, the rest
+                            // stay stored and open with the next sync.
+                            wraps.truncate(crate::dms::live_allowance(wraps.len()));
                             if !wraps.is_empty() {
                                 let core = self.clone();
                                 tokio::spawn(async move { core.open_wraps(wraps).await });
@@ -626,11 +665,15 @@ fn nm_signer_relays() -> Vec<&'static str> {
     vec!["wss://relay.nsec.app", "wss://relay.primal.net"]
 }
 
+/// How many people's relays the gossip layer remembers at once.
+const GOSSIP_PEOPLE: std::num::NonZeroUsize = std::num::NonZeroUsize::new(20_000).unwrap();
+
 /// Relay lists already in the store tell the gossip layer where people post,
 /// so outbox routing works right after a restart.
 async fn seed_gossip(store: &Store, gossip: &NostrGossipMemory) {
     use nm_store::nostr_database::NostrDatabase;
-    let filter = Filter::new().kinds([Kind::RelayList, Kind::InboxRelays]);
+    // The newest ones, as many as it keeps (two lists a person).
+    let filter = Filter::new().kinds([Kind::RelayList, Kind::InboxRelays]).limit(GOSSIP_PEOPLE.get() * 2);
     match store.query(filter).await {
         Ok(events) => {
             for e in events.iter() {
@@ -641,10 +684,24 @@ async fn seed_gossip(store: &Store, gossip: &NostrGossipMemory) {
     }
 }
 
+/// The data folder is yours alone, and so is each file in it (the folder's
+/// mode would do, until a backup or a sync tool restores it looser).
 #[cfg(unix)]
 fn restrict_permissions(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+        tracing::warn!(
+            "couldn't make the data folder private ({e}): other users of this computer may be able to read it"
+        );
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_file())
+            && entry.metadata().is_ok_and(|m| m.permissions().mode() & 0o077 != 0)
+        {
+            let _ = std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o600));
+        }
+    }
 }
 
 #[cfg(not(unix))]
