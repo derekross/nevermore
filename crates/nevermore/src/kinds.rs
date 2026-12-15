@@ -288,6 +288,7 @@ pub fn card(e: &Event) -> Option<Value> {
             "emoji"
         }
         30311 | 30312 => {
+            put("naddr", json!(crate::live::share_address(e)));
             put("title", json!(title));
             put("summary", json!(summary));
             put("image", json!(image));

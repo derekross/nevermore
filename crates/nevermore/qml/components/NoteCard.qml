@@ -471,6 +471,15 @@ Item {
                     PopItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }
                     PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
                         text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
+                    // Streams and rooms: share them by their address.
+                    PopItem { readonly property var info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
+                        visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
+                        text: info.type === "room" ? "Copy link to this room" : "Copy link to this stream"
+                        onTriggered: card.Window.window.copyText("nostr:" + info.naddr) }
+                    PopItem { readonly property var info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
+                        visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
+                        text: "Share as a note…"
+                        onTriggered: card.Window.window.quoteAddress(info.naddr, info.title || (info.type === "room" ? "Audio room" : "Live stream"), card.author) }
                     PopItem { text: "Copy event"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
                     PopItem { text: "Show JSON"; onTriggered: card.Window.window.showJson(card.eventId) }
                     PopItem { text: "Broadcast to my relays"; onTriggered: Actions.broadcastEvent(card.eventId) }

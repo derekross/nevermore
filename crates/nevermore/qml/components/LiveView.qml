@@ -114,6 +114,27 @@ Item {
                     label: "Zap " + live.host
                     onClicked: view.Window.window.openZap(live.hostPubkey, live.eventId, live.host)
                 }
+                IconButton {
+                    id: shareBtn
+                    visible: live.naddr.length > 0
+                    iconPath: Icons.share
+                    label: live.room ? "Share this room" : "Share this stream"
+                    onClicked: shareMenu.popup(shareBtn, 0, shareBtn.height)
+                    // Test hook (--ephemeral only): --tap=share opens this menu.
+                    Timer {
+                        running: shareBtn.visible && view.Window.window && view.Window.window.arg && view.Window.window.arg("tap") === "share"
+                        interval: 800
+                        onTriggered: shareMenu.popup(shareBtn, 0, shareBtn.height)
+                    }
+                    PopMenu {
+                        id: shareMenu
+                        PopItem { text: "Copy Nostr link"; onTriggered: view.Window.window.copyText("nostr:" + live.naddr) }
+                        PopItem { text: live.room ? "Copy Nests link" : "Copy zap.stream link"; visible: live.webUrl.length > 0; height: visible ? implicitHeight : 0
+                            onTriggered: view.Window.window.copyText(live.webUrl) }
+                        PopItem { text: "Share as a note…"
+                            onTriggered: view.Window.window.quoteAddress(live.naddr, live.title.length > 0 ? live.title : (live.room ? "Audio room" : "Live stream"), live.host) }
+                    }
+                }
                 Button {
                     id: webBtn
                     visible: live.room && live.webUrl.length > 0

@@ -74,6 +74,11 @@ fn mentions_in(text: &str) -> Vec<Mention> {
                 }
                 v
             }
+            // A quoted stream, room or article: by its address (NIP-18).
+            Nip21::Coordinate(c) => {
+                let author = c.public_key.to_hex();
+                vec![("q", c.coordinate.to_string(), first(&c.relays), None), ("p", author, None, None)]
+            }
             _ => continue,
         };
         for item in items.drain(..) {
@@ -250,6 +255,18 @@ mod tests {
         let tags: Vec<Vec<String>> = e.tags.iter().map(|t| t.as_slice().to_vec()).collect();
         assert!(tags.contains(&vec!["q".into(), id.to_hex(), String::new(), author.to_hex()]), "{tags:?}");
         assert!(tags.contains(&vec!["p".into(), author.to_hex()]), "{tags:?}");
+    }
+
+    #[test]
+    fn a_quoted_address_tags_it_and_its_author() {
+        let host = Keys::generate().public_key();
+        let relay = RelayUrl::parse("wss://relay.example").unwrap();
+        let c = Coordinate::new(Kind::from(30311), host).identifier("stream-1");
+        let naddr = Nip19Coordinate::new(c.clone(), [relay.clone()]).to_bech32().unwrap();
+        let e = add_mention_tags(unsigned(1, &format!("Watch this\n\nnostr:{naddr}")));
+        let tags: Vec<Vec<String>> = e.tags.iter().map(|t| t.as_slice().to_vec()).collect();
+        assert!(tags.contains(&vec!["q".into(), c.to_string(), relay.to_string()]), "{tags:?}");
+        assert!(tags.contains(&vec!["p".into(), host.to_hex()]), "{tags:?}");
     }
 
     #[test]

@@ -83,6 +83,14 @@ Popup {
         quoting = { id: eventId, pubkey: authorHex, author: authorName || "", text: text || "", link: link }
     }
 
+    /// Quote a stream, room or other address: its link goes below, like a note.
+    function quoteAddress(naddr, title, authorName) {
+        if (resume()) return
+        compose()
+        if (!/^naddr1[0-9a-z]+$/.test(naddr || "")) return
+        quoting = { id: "", pubkey: "", author: authorName || "", text: title || "", link: "nostr:" + naddr }
+    }
+
     // Poll
     property var pollOptions: ["", ""]
     property bool pollMultiple: false
@@ -573,7 +581,8 @@ Popup {
                 }
                 Text {
                     textFormat: Text.PlainText
-                    text: "bits · " + Actions.powEstimate(composer.effectiveBits)
+                    // Reads hashRate so it updates when the speed measurement finishes.
+                    text: "bits · " + (Actions.hashRate >= 0 ? Actions.powEstimate(composer.effectiveBits) : "")
                     color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
                 }
             }

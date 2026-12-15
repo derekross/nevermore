@@ -466,7 +466,7 @@ Popup {
                             Accessible.name: "Proof of work bits"
                         }
                         Text {
-                            textFormat: Text.PlainText; visible: Actions.powBits > 0; text: "bits · " + Actions.powEstimate(Actions.powBits)
+                            textFormat: Text.PlainText; visible: Actions.powBits > 0; text: "bits · " + (Actions.hashRate >= 0 ? Actions.powEstimate(Actions.powBits) : "")
                             color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
                     RowLayout {

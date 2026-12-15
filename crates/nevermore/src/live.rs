@@ -25,6 +25,9 @@ pub mod qobject {
         #[qproperty(bool, room, READ, NOTIFY = changed)]
         /// For audio rooms: where to listen on the web.
         #[qproperty(QString, web_url, cxx_name = "webUrl", READ, NOTIFY = changed)]
+        /// `naddr1…` for sharing: the stream or room's address, with up to
+        /// two of the relays it names.
+        #[qproperty(QString, naddr, READ, NOTIFY = changed)]
         /// [{id, name, pubkey, html, sats}]
         #[qproperty(QString, chat_json, cxx_name = "chatJson", READ, NOTIFY = changed)]
         #[qproperty(bool, trusted, READ, NOTIFY = changed)]
@@ -72,6 +75,7 @@ pub struct LiveRust {
     viewers: i32,
     room: bool,
     web_url: QString,
+    naddr: QString,
     chat_json: QString,
     trusted: bool,
     goal: QString,
@@ -79,6 +83,22 @@ pub struct LiveRust {
     goal_raised: i32,
     error: QString,
     stream: Option<Event>,
+}
+
+fn coordinate(e: &Event) -> Coordinate {
+    Coordinate::new(e.kind, e.pubkey).identifier(e.tags.identifier().unwrap_or_default())
+}
+
+/// The stream or room's `naddr`, with up to two relays from its `relays` tag
+/// so other apps can find it.
+pub(crate) fn share_address(e: &Event) -> String {
+    let relays: Vec<RelayUrl> = e
+        .tags
+        .iter()
+        .find(|t| t.kind() == "relays")
+        .map(|t| t.as_slice().iter().skip(1).filter_map(|u| RelayUrl::parse(u).ok()).take(2).collect())
+        .unwrap_or_default();
+    Nip19Coordinate::new(coordinate(e), relays).to_bech32().unwrap_or_default()
 }
 
 fn tag(e: &Event, n: &str) -> String {
@@ -193,15 +213,12 @@ impl qobject::Live {
                 None => false,
             };
             let room = e.kind.as_u16() == 30312;
-            let web = if room {
-                let c = Coordinate::new(e.kind, e.pubkey).identifier(e.tags.identifier().unwrap_or_default());
-                Nip19Coordinate::new(c, Vec::<RelayUrl>::new())
-                    .to_bech32()
-                    .map(|n| format!("https://nostrnests.com/{n}"))
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
+            let naddr = share_address(&e);
+            // Rooms open in Nests; streams on zap.stream.
+            let web = Nip19Coordinate::new(coordinate(&e), Vec::<RelayUrl>::new())
+                .to_bech32()
+                .map(|n| if room { format!("https://nostrnests.com/{n}") } else { format!("https://zap.stream/{n}") })
+                .unwrap_or_default();
             let (chat, goal) = tokio::join!(core.live_chat(&e), core.stream_goal(&e));
             let chat_text = chat_json(&core, &chat).await;
             let stream = e.clone();
@@ -229,6 +246,7 @@ impl qobject::Live {
                     r.viewers = tag(&e, "current_participants").parse().unwrap_or(0);
                     r.room = room;
                     r.web_url = QString::from(web.as_str());
+                    r.naddr = QString::from(naddr.as_str());
                     r.chat_json = QString::from(chat_text.as_str());
                     r.trusted = trusted;
                     let clamp = |n: u64| n.min(i32::MAX as u64) as i32;

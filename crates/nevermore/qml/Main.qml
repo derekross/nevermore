@@ -547,6 +547,8 @@ Window {
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
     function openZap(pubkey, eventId, name) { zapDialog.openFor(pubkey, eventId, name) }
+    /// Write a note that quotes a stream, room or other address (naddr1…).
+    function quoteAddress(naddr, title, author) { composer.quoteAddress(naddr, title, author) }
     function openQuote(eventId, pubkey, author, text) { composer.quoteNote(eventId, pubkey, author, text) }
     function importColumn(link) { columnBuilder.startImport(link) }
     function copyText(text) { clip.text = text; clip.selectAll(); clip.copy(); Actions.notify("Copied") }
