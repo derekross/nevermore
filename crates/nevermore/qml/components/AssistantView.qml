@@ -211,8 +211,9 @@ Item {
                 height: visible ? implicitHeight + 16 : 0
                 leftPadding: 16; rightPadding: 16
                 wrapMode: Text.Wrap
-                text: assistant.backend.length > 0
-                      ? "Ask about your network: “What happened overnight?”, “Who's talking about relays?”, “Summarise this thread”. Lenore runs on " + assistant.backend + " and reads through Nevermore's tools; anything Lenore proposes waits here for your approval."
+                // Decks.assistant follows Settings › Lenore as it changes.
+                text: Decks.assistant.length > 0
+                      ? "Ask about your network: “What happened overnight?”, “Who's talking about relays?”, “Summarise this thread”. Lenore runs on " + Decks.assistant + " and reads through Nevermore's tools; anything Lenore proposes waits here for your approval."
                       : "Lenore isn't set up yet. Install Claude Code or OpenCode, then choose it in Settings › Lenore."
                 color: Skin.textMuted
                 font.family: Skin.bodyFont

@@ -587,6 +587,8 @@ Window {
         function onChanged() { if (Actions.uploading) console.info("upload", Actions.uploadName, Actions.uploadStatus, Actions.uploadFraction.toFixed(2)) } }
     // Test hook: stop the background send (it then shows as failed on the rail).
     Timer { id: cancelTimer; onTriggered: if (Qt.application.arguments.indexOf("--ephemeral") >= 0) Actions.cancel() }
+    // Settings › Lenore saved: which program Lenore runs on may have changed.
+    Connections { target: Actions; function onPrefsChanged() { Decks.refreshAssistant() } }
     Connections { target: Actions; enabled: root.arg("pow").length > 0
         function onChanged() { console.warn("TEST notice:", Actions.notice, "progress:", Actions.progress, "busy:", Actions.busy) } }
     PopMenu {

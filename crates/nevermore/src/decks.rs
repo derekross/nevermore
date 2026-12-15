@@ -58,6 +58,11 @@ pub mod qobject {
         /// Read this account's decks (call on sign-in and account switch).
         #[qinvokable]
         fn reload(self: Pin<&mut Decks>);
+        /// Look again at which assistant program Lenore runs on (after
+        /// Settings › Lenore changes, here or on another device).
+        #[qinvokable]
+        #[cxx_name = "refreshAssistant"]
+        fn refresh_assistant(self: Pin<&mut Decks>);
         /// The welcome prompt was answered or skipped.
         #[qinvokable]
         #[cxx_name = "dismissWelcome"]
@@ -589,24 +594,42 @@ impl qobject::Decks {
     }
 }
 
-impl cxx_qt::Initialize for qobject::Decks {
-    /// Decks that arrive from another device replace the shown ones.
-    fn initialize(self: Pin<&mut Self>) {
+impl qobject::Decks {
+    pub fn refresh_assistant(self: Pin<&mut Self>) {
         let Some(core) = app::core() else { return };
         let qt = self.qt_thread();
         app::spawn(async move {
             let prefs = core.prefs().await;
             let name = nm_core::ai::Backend::choose(&prefs.ai_backend, &prefs.ai_model).map(|b| b.name()).unwrap_or("");
             let _ = qt.queue(move |mut this| {
-                this.as_mut().rust_mut().assistant = QString::from(name);
-                this.busy_changed();
+                if this.assistant.to_string() != name {
+                    this.as_mut().rust_mut().assistant = QString::from(name);
+                    this.busy_changed();
+                }
             });
+        });
+    }
+}
+
+impl cxx_qt::Initialize for qobject::Decks {
+    /// Decks that arrive from another device replace the shown ones.
+    fn initialize(self: Pin<&mut Self>) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        self.refresh_assistant();
+        app::spawn(async move {
             let mut events = core.subscribe();
             loop {
                 match events.recv().await {
                     Ok(nm_core::CoreEvent::Synced) | Ok(nm_core::CoreEvent::DecksChanged) => {
                         let decks = core.decks().await;
-                        if qt.queue(move |this| this.apply(decks)).is_err() {
+                        if qt
+                            .queue(move |mut this| {
+                                this.as_mut().refresh_assistant();
+                                this.apply(decks)
+                            })
+                            .is_err()
+                        {
                             break;
                         }
                     }
