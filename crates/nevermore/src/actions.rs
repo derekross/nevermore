@@ -1332,7 +1332,8 @@ impl qobject::Actions {
         let Some(inv) = nm_core::invoice::decode(&invoice.to_string()) else { return QString::default() };
         let now = nm_core::nostr_sdk::prelude::Timestamp::now().as_secs();
         // Wallets scan uppercase invoices as a denser QR code.
-        let (qr, modules) = crate::qr::svg_path(&format!("lightning:{}", inv.invoice.to_uppercase())).unwrap_or_default();
+        let (qr, modules) =
+            crate::qr::svg_path(&format!("lightning:{}", inv.invoice.to_uppercase())).unwrap_or_default();
         let json = serde_json::json!({
             "invoice": inv.invoice,
             "sats": inv.msats.map(|m| m / 1000),

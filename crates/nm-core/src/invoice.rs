@@ -37,7 +37,8 @@ impl Invoice {
     }
 }
 
-const PREFIXES: &[(&str, &str)] = &[("lnbcrt", "regtest"), ("lntbs", "signet"), ("lntb", "testnet"), ("lnbc", "bitcoin")];
+const PREFIXES: &[(&str, &str)] =
+    &[("lnbcrt", "regtest"), ("lntbs", "signet"), ("lntb", "testnet"), ("lnbc", "bitcoin")];
 
 /// Read a BOLT11 invoice (with or without `lightning:`). None if it isn't one.
 pub fn decode(text: &str) -> Option<Invoice> {
@@ -75,14 +76,7 @@ pub fn decode(text: &str) -> Option<Invoice> {
         }
         i += 3 + len;
     }
-    Some(Invoice {
-        invoice,
-        network,
-        msats,
-        description,
-        created_at,
-        expires_at: created_at.saturating_add(expiry),
-    })
+    Some(Invoice { invoice, network, msats, description, created_at, expires_at: created_at.saturating_add(expiry) })
 }
 
 /// 5-bit groups → bytes (any leftover padding bits dropped).
@@ -154,7 +148,9 @@ mod tests {
         broken.replace_range(40..41, "q");
         assert!(decode(&broken).is_none(), "bad checksum");
         assert!(decode("lnbc1").is_none());
-        assert!(!is_invoice("lnurl1dp68gurn8ghj7um9wfmxjcm99e3k7mf0v9cxj0m385ekvcenxc6r2c35xvukxefcv5mkvv34x5ekzd3ev56nyd3hxqurzepexejxxepnxscrvwfnv9nxzcn9xq6xyefhvgcxxcmyxymnserxfq5fns"));
+        assert!(!is_invoice(
+            "lnurl1dp68gurn8ghj7um9wfmxjcm99e3k7mf0v9cxj0m385ekvcenxc6r2c35xvukxefcv5mkvv34x5ekzd3ev56nyd3hxqurzepexejxxepnxscrvwfnv9nxzcn9xq6xyefhvgcxxcmyxymnserxfq5fns"
+        ));
         assert!(!is_invoice("lnbcool"));
     }
 }
