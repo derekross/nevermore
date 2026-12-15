@@ -180,7 +180,7 @@ needs polish as you go; one combined list afterwards is all that's needed.
   clears it (and syncs with your settings); Cut/Copy/Paste/Select all are always there, and Paste
   in the composer and article editor still attaches a copied picture. Settings › Posting › Spell
   check: System language, any installed dictionary, or Off.
-- [ ] Lightning invoices in notes and DMs show as a card instead of the long string: amount (or
+- [x] Lightning invoices in notes and DMs show as a card instead of the long string: amount (or
   "Any amount"), the invoice's note, "Expires in …" (or "Expired", greyed, no buttons) and a QR
   code your phone wallet can scan. Click the QR: "Invoice copied". ↗ opens it in a wallet app on
   this computer (or says no app handles it). Pay (wallet connected, amount set, not expired) asks
