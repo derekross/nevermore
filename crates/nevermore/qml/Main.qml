@@ -19,6 +19,8 @@ Window {
     // Focus mode: just the active column, centred at a reading width.
     // h / l still move between columns.
     property bool focusMode: false
+    /// A video is full screen (it takes Escape and F11 while it is).
+    property bool videoFullscreen: false
     readonly property int focusWidth: Math.min(680, deck.width - 2 * Skin.gap)
     // Adding another account shows the sign-in screen over the deck.
     property bool addingAccount: false

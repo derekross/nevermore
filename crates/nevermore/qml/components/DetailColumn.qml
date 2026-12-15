@@ -206,5 +206,5 @@ Item {
 
     Shortcut { sequence: "t"; enabled: detail.showingLive; onActivated: detail.toggleTheatre() }
     // Escape leaves theatre mode first, then goes back.
-    Shortcut { sequence: "Escape"; enabled: detail.visible; onActivated: { if (detail.theatre) detail.toggleTheatre(); else detail.back() } }
+    Shortcut { sequence: "Escape"; enabled: detail.visible && !(Window.window && Window.window.videoFullscreen); onActivated: { if (detail.theatre) detail.toggleTheatre(); else detail.back() } }
 }
