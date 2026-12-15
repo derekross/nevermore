@@ -177,7 +177,7 @@ fn zap_err(msg: impl Into<String>) -> CoreError {
 }
 
 impl Core {
-    async fn wallet(&self) -> Result<Option<NostrWalletConnect>, CoreError> {
+    pub(crate) async fn wallet(&self) -> Result<Option<NostrWalletConnect>, CoreError> {
         let Some(uri) = self.keyring.get(&Secret::WalletConnection)? else { return Ok(None) };
         let uri = NostrWalletConnectUri::parse(uri.as_str())
             .map_err(|_| zap_err("the saved wallet connection is invalid"))?;

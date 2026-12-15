@@ -251,6 +251,7 @@ impl qobject::Messages {
                             "name": sender.map(|s| name_of(&who, &s)).unwrap_or_default(),
                             "mine": m.mine,
                             "html": html,
+                            "invoices": c.invoices,
                             "at": m.at,
                             "file_url": m.file_url,
                             "file_type": m.file_type,

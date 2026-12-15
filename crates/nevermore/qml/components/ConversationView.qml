@@ -170,8 +170,10 @@ Item {
                     readonly property int maxW: Math.round(thread.width * 0.78)
                     readonly property bool isFile: msg.modelData.file_url.length > 0
                     readonly property string local: view.opened[msg.modelData.id] || ""
-                    width: Math.min(maxW, Math.max(isFile ? fileBox.implicitWidth : body.implicitWidth, stamp.implicitWidth) + 24)
-                    height: (isFile ? fileBox.implicitHeight : body.implicitHeight) + stamp.implicitHeight + 18
+                    readonly property var invoices: msg.modelData.invoices || []
+                    width: Math.min(maxW, Math.max(isFile ? fileBox.implicitWidth : body.implicitWidth, stamp.implicitWidth,
+                                                   invoices.length > 0 ? 320 : 0) + 24)
+                    height: (isFile ? fileBox.implicitHeight : body.implicitHeight) + invoiceBox.height + stamp.implicitHeight + 18
                     x: msg.mine ? thread.width - width - 12 : 12
                     radius: Skin.pill > 0 ? 14 : Math.max(2, Skin.radius / 3)
                     color: msg.mine ? Qt.rgba(Skin.accent.r, Skin.accent.g, Skin.accent.b, 0.28) : Skin.surfaceRaised
@@ -250,6 +252,24 @@ Item {
                         font.pixelSize: Skin.bodySize - 1
                         onLinkActivated: (link) => view.linkActivated(link)
                         HoverHandler { cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    }
+                    // Lightning invoices from the message.
+                    Column {
+                        id: invoiceBox
+                        x: 12
+                        y: body.y + body.height + 6
+                        width: bubble.width - 24
+                        height: bubble.invoices.length > 0 ? implicitHeight + 6 : 0
+                        spacing: 6
+                        Repeater {
+                            model: bubble.isFile ? [] : bubble.invoices
+                            InvoiceCard {
+                                required property string modelData
+                                width: invoiceBox.width
+                                invoice: modelData
+                                from: msg.mine ? "" : msg.modelData.name
+                            }
+                        }
                     }
                     Text {
                         textFormat: Text.PlainText

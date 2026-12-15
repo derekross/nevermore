@@ -43,6 +43,7 @@ pub mod relay_info;
 mod relays;
 pub mod semantic;
 mod settings;
+pub mod invoice;
 pub mod spell;
 pub mod sync;
 mod themes;

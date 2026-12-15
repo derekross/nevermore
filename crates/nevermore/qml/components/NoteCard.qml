@@ -32,6 +32,8 @@ Item {
     property var videos: []
     /// The first web link, shown as a preview card.
     property string link: ""
+    // Lightning invoices from the text, shown as cards.
+    property var invoices: []
     property string shape: ""
     /// Proof of work (bits); a badge shows at or above Settings › Posting.
     property int pow: 0
@@ -332,6 +334,16 @@ Item {
                 Layout.topMargin: 4
                 note: modelData
                 onOpen: (spec) => card.linkActivated(spec)
+            }
+        }
+        Repeater {
+            model: card.collapsed ? [] : card.invoices
+            InvoiceCard {
+                required property string modelData
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                invoice: modelData
+                from: card.author
             }
         }
         LinkCard {

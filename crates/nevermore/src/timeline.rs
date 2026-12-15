@@ -145,6 +145,8 @@ const ROLE_CARD: i32 = 0x0115;
 const ROLE_STATS: i32 = 0x0116;
 /// A custom-emoji reaction's image URL, or "".
 const ROLE_REACTION_IMAGE: i32 = 0x0117;
+/// Lightning invoices in the text, shown as cards.
+const ROLE_INVOICES: i32 = 0x0118;
 /// Rows per page when scrolling back.
 const OLDER_PAGE: usize = 200;
 
@@ -750,6 +752,13 @@ impl qobject::Timeline {
             ROLE_LINK => {
                 s(&r.content.as_ref().and_then(|c| crate::content::links(c).into_iter().next()).unwrap_or_default())
             }
+            ROLE_INVOICES => {
+                let mut list = cxx_qt_lib::QStringList::default();
+                for inv in r.content.iter().flat_map(|c| c.invoices.iter()) {
+                    list.append(QString::from(inv.as_str()));
+                }
+                QVariant::from(&list)
+            }
             ROLE_VIDEOS => {
                 let mut list = cxx_qt_lib::QStringList::default();
                 for url in r.content.iter().flat_map(|c| c.videos.iter()).chain(r.media.1.iter()) {
@@ -832,6 +841,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_POW, QByteArray::from("pow"));
         roles.insert(ROLE_SHAPE, QByteArray::from("shape"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));
+        roles.insert(ROLE_INVOICES, QByteArray::from("invoices"));
         roles
     }
 

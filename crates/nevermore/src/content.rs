@@ -37,6 +37,21 @@ pub struct Content {
     pub mentions: Vec<PublicKey>,
     /// Quoted notes, in order, with relay hints from `nevent`s.
     pub quotes: Vec<(EventId, Vec<RelayUrl>)>,
+    /// Lightning invoices pulled out of the text, shown as cards below it.
+    pub invoices: Vec<String>,
+}
+
+/// An invoice word goes to the cards (up to four) instead of the text.
+fn take_invoice(c: &mut Content, word: &str) -> bool {
+    if !nm_core::invoice::is_invoice(word) {
+        return false;
+    }
+    if c.invoices.len() < 4 {
+        let raw = word.trim();
+        let raw = raw.get(10..).filter(|_| raw[..10].eq_ignore_ascii_case("lightning:")).unwrap_or(raw);
+        c.invoices.push(raw.to_ascii_lowercase());
+    }
+    true
 }
 
 const IMAGE_EXT: &[&str] = &[".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"];
@@ -107,6 +122,19 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
     let mut c = Content::default();
     for token in NostrParser::new().parse(text) {
         match token {
+            Token::Text(t) if t.to_ascii_lowercase().contains("ln") => {
+                // Invoice words go to cards; the rest stays text.
+                let mut kept = String::new();
+                for piece in t.split_inclusive(char::is_whitespace) {
+                    let word = piece.trim_end();
+                    if take_invoice(&mut c, word) {
+                        kept.push_str(&piece[word.len()..]);
+                    } else {
+                        kept.push_str(piece);
+                    }
+                }
+                split_emoji(&kept, emoji, &mut c.segs)
+            }
             Token::Text(t) => split_emoji(t, emoji, &mut c.segs),
             Token::Whitespace => push_text(&mut c.segs, " "),
             Token::LineBreak => c.segs.push(Seg::Break),
@@ -120,7 +148,7 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
                     } else {
                         c.segs.push(Seg::Link(url));
                     }
-                } else {
+                } else if !take_invoice(&mut c, url.as_str()) {
                     push_text(&mut c.segs, url.as_str());
                 }
             }
@@ -316,6 +344,20 @@ pub fn to_plain(text: &str, name: impl Fn(&PublicKey) -> Option<String>, max: us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invoices_become_cards() {
+        let inv = "lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh";
+        for text in [format!("Coffee? {inv} thanks"), format!("Coffee? lightning:{} thanks", inv.to_uppercase())] {
+            let c = parse(&text);
+            assert_eq!(c.invoices, vec![inv.to_string()], "{text}");
+            let shown = to_styled(&c.segs, |_| None, false);
+            assert!(!shown.to_lowercase().contains("lnbc"), "{shown}");
+            assert!(shown.contains("Coffee?") && shown.contains("thanks"));
+        }
+        // Lookalikes stay text.
+        assert!(parse("lnbc is a prefix").invoices.is_empty());
+    }
 
     #[test]
     fn plain_previews_name_mentions() {

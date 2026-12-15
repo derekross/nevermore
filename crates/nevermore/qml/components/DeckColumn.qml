@@ -184,6 +184,7 @@ FocusScope {
                 repostedBy: model.repostedBy
                 videos: model.videos
                 link: model.link
+                invoices: model.invoices
                 context: model.context
                 kind: model.kind
                 kindCard: model.card

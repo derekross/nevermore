@@ -221,6 +221,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setZapLimits"]
         fn set_zap_limits(self: Pin<&mut Actions>, max: i32, daily: i32, confirm_above: i32);
+        /// A Lightning invoice for its card: {invoice, sats|null, description,
+        /// expires_at, expired, network, qr, modules}, or "" if it isn't one.
+        #[qinvokable]
+        #[cxx_name = "readInvoice"]
+        fn read_invoice(self: &Actions, invoice: &QString) -> QString;
+        /// Pay an invoice from your wallet (the card asked you first).
+        #[qinvokable]
+        #[cxx_name = "payInvoice"]
+        fn pay_invoice(self: Pin<&mut Actions>, invoice: &QString);
         /// Zap someone. Without `confirmed`, a large zap or a zap to a
         /// compromised account asks first (zapNeedsConfirmation).
         #[qinvokable]
@@ -1310,6 +1319,52 @@ impl qobject::Actions {
             let _ = qt.queue(move |mut this| {
                 let text = match result {
                     Ok(n) => format!("Zapped {n} sats"),
+                    Err(e) => e.to_string(),
+                };
+                this.as_mut().rust_mut().wallet_json = QString::from(json.as_str());
+                this.as_mut().set_state(false, "", Some(&text));
+                this.prefs_changed();
+            });
+        });
+    }
+
+    pub fn read_invoice(&self, invoice: &QString) -> QString {
+        let Some(inv) = nm_core::invoice::decode(&invoice.to_string()) else { return QString::default() };
+        let now = nm_core::nostr_sdk::prelude::Timestamp::now().as_secs();
+        // Wallets scan uppercase invoices as a denser QR code.
+        let (qr, modules) = crate::qr::svg_path(&format!("lightning:{}", inv.invoice.to_uppercase())).unwrap_or_default();
+        let json = serde_json::json!({
+            "invoice": inv.invoice,
+            "sats": inv.msats.map(|m| m / 1000),
+            "description": inv.description,
+            "expires_at": inv.expires_at,
+            "expired": inv.expired(now),
+            "network": inv.network,
+            "qr": qr,
+            "modules": modules,
+        });
+        QString::from(json.to_string().as_str())
+    }
+
+    pub fn pay_invoice(mut self: Pin<&mut Self>, invoice: &QString) {
+        if self.busy {
+            return;
+        }
+        let Some(core) = app::core() else { return };
+        let invoice = invoice.to_string();
+        self.as_mut().set_state(true, "Paying…", None);
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let result = guarded({
+                let core = core.clone();
+                async move { core.pay_invoice(&invoice).await }
+            })
+            .await;
+            let info = core.wallet_info().await;
+            let json = wallet_json(&core, &info).await;
+            let _ = qt.queue(move |mut this| {
+                let text = match result {
+                    Ok(n) => format!("Paid {n} sats"),
                     Err(e) => e.to_string(),
                 };
                 this.as_mut().rust_mut().wallet_json = QString::from(json.as_str());
