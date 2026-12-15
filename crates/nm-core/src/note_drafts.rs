@@ -95,17 +95,18 @@ impl NoteDraft {
         let mut text = u.content.clone();
         // A quote: its link is the last line.
         let mut quoting = None;
-        if u.tags.iter().any(|t| t.kind() == "q") {
-            if let Some((before, last)) = text.trim_end().rsplit_once('\n').or(Some(("", text.trim_end()))) {
-                let last = last.trim();
-                if last.starts_with("nostr:") && quote_target(last).is_some() {
-                    quoting = Some(serde_json::json!({ "id": "", "pubkey": "", "author": "", "text": "", "link": last }));
-                    text = before.trim_end().to_string();
-                }
+        if u.tags.iter().any(|t| t.kind() == "q")
+            && let Some((before, last)) = text.trim_end().rsplit_once('\n').or(Some(("", text.trim_end())))
+        {
+            let last = last.trim();
+            if last.starts_with("nostr:") && quote_target(last).is_some() {
+                quoting = Some(serde_json::json!({ "id": "", "pubkey": "", "author": "", "text": "", "link": last }));
+                text = before.trim_end().to_string();
             }
         }
         // A reply: the e tag marked "reply", else "root", else the last one.
-        let es: Vec<&[String]> = u.tags.iter().map(|t| t.as_slice()).filter(|s| s.first().is_some_and(|k| k == "e")).collect();
+        let es: Vec<&[String]> =
+            u.tags.iter().map(|t| t.as_slice()).filter(|s| s.first().is_some_and(|k| k == "e")).collect();
         let parent = es
             .iter()
             .find(|s| s.get(3).is_some_and(|m| m == "reply"))
@@ -113,8 +114,10 @@ impl NoteDraft {
             .or(es.last())
             .and_then(|s| s.get(1))
             .and_then(|id| EventId::from_hex(id).ok());
-        let reply_to = parent.map(|id| serde_json::json!({ "id": id.to_hex(), "pubkey": "", "author": "", "content": "" }));
-        let warning = u.tags.iter().find(|t| t.kind() == "content-warning").map(|t| t.content().unwrap_or("").to_string());
+        let reply_to =
+            parent.map(|id| serde_json::json!({ "id": id.to_hex(), "pubkey": "", "author": "", "content": "" }));
+        let warning =
+            u.tags.iter().find(|t| t.kind() == "content-warning").map(|t| t.content().unwrap_or("").to_string());
         Some(Self { text, reply_to, quoting, warning, saved_at: u.created_at.as_secs(), ..Default::default() })
     }
 }
@@ -251,10 +254,10 @@ impl Core {
             }
             // Kept with the wrap's time, so the next fetch skips it.
             draft.saved_at = wrap.created_at.as_secs();
-            if let Ok(json) = serde_json::to_string(&draft) {
-                if self.store.set_value(&scope, &draft.d, &json).await.is_ok() {
-                    changed += 1;
-                }
+            if let Ok(json) = serde_json::to_string(&draft)
+                && self.store.set_value(&scope, &draft.d, &json).await.is_ok()
+            {
+                changed += 1;
             }
         }
         changed
@@ -274,16 +277,15 @@ impl Core {
                 r["author"] = Value::from(self.name_for(e.pubkey).await);
             }
         }
-        if let Some(q) = draft.quoting.as_mut() {
-            if let Some(target) = q.get("link").and_then(Value::as_str).and_then(quote_target) {
-                if let Ok(id) = EventId::from_hex(&target) {
-                    q["id"] = Value::from(id.to_hex());
-                    if let Some(e) = self.event(&id).await {
-                        q["pubkey"] = Value::from(e.pubkey.to_hex());
-                        q["text"] = Value::from(e.content.chars().take(280).collect::<String>());
-                        q["author"] = Value::from(self.name_for(e.pubkey).await);
-                    }
-                }
+        if let Some(q) = draft.quoting.as_mut()
+            && let Some(target) = q.get("link").and_then(Value::as_str).and_then(quote_target)
+            && let Ok(id) = EventId::from_hex(&target)
+        {
+            q["id"] = Value::from(id.to_hex());
+            if let Some(e) = self.event(&id).await {
+                q["pubkey"] = Value::from(e.pubkey.to_hex());
+                q["text"] = Value::from(e.content.chars().take(280).collect::<String>());
+                q["author"] = Value::from(self.name_for(e.pubkey).await);
             }
         }
     }
@@ -293,9 +295,9 @@ impl Core {
         use nm_store::nostr_database::NostrDatabase;
         let filter = Filter::new().author(pk).kind(Kind::Metadata).limit(1);
         let meta = self.store.query(filter).await.ok().and_then(|evs| evs.into_iter().next());
-        let name = meta.and_then(|e| Metadata::from_json(&e.content).ok()).and_then(|m| {
-            m.display_name.filter(|n| !n.trim().is_empty()).or(m.name.filter(|n| !n.trim().is_empty()))
-        });
+        let name = meta
+            .and_then(|e| Metadata::from_json(&e.content).ok())
+            .and_then(|m| m.display_name.filter(|n| !n.trim().is_empty()).or(m.name.filter(|n| !n.trim().is_empty())));
         name.unwrap_or_else(|| {
             let npub = pk.to_bech32().unwrap_or_default();
             format!("{}…", &npub[..npub.len().min(12)])
@@ -316,8 +318,12 @@ mod tests {
         let draft = NoteDraft {
             d: "abc".into(),
             text: "agreed\n".into(),
-            reply_to: Some(serde_json::json!({ "id": parent.id.to_hex(), "pubkey": parent.pubkey.to_hex(), "author": "P", "content": "parent" })),
-            quoting: Some(serde_json::json!({ "id": quoted.id.to_hex(), "pubkey": "", "author": "", "text": "", "link": link })),
+            reply_to: Some(
+                serde_json::json!({ "id": parent.id.to_hex(), "pubkey": parent.pubkey.to_hex(), "author": "P", "content": "parent" }),
+            ),
+            quoting: Some(
+                serde_json::json!({ "id": quoted.id.to_hex(), "pubkey": "", "author": "", "text": "", "link": link }),
+            ),
             warning: Some("spoilers".into()),
             ..Default::default()
         };

@@ -237,7 +237,10 @@ impl Store {
                     .map_err(storage)
             })
             .await?;
-        Ok(rows.into_iter().filter_map(|(b, v)| nostr::prelude::PublicKey::from_slice(&b).ok().map(|pk| (pk, v))).collect())
+        Ok(rows
+            .into_iter()
+            .filter_map(|(b, v)| nostr::prelude::PublicKey::from_slice(&b).ok().map(|pk| (pk, v)))
+            .collect())
     }
 
     /// The verified deleter of this event (its author), if it was deleted

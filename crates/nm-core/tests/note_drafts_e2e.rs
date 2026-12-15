@@ -35,7 +35,9 @@ async fn drafts_follow_you_between_devices() {
     let (laptop, b1) = device("laptop", &relay.url, &me).await;
     let draft = NoteDraft {
         text: "I think it's great".into(),
-        reply_to: Some(serde_json::json!({ "id": parent.id.to_hex(), "pubkey": parent.pubkey.to_hex(), "author": "", "content": "" })),
+        reply_to: Some(
+            serde_json::json!({ "id": parent.id.to_hex(), "pubkey": parent.pubkey.to_hex(), "author": "", "content": "" }),
+        ),
         ..Default::default()
     };
     laptop.sync_note_draft(draft).await.unwrap();

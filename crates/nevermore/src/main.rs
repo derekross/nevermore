@@ -24,6 +24,7 @@ mod media_cache;
 mod messages;
 mod migration;
 mod nest;
+mod note_drafts;
 mod omarchy;
 mod omarchy_theme;
 mod poll;
@@ -38,7 +39,6 @@ mod ui_scale;
 mod vault;
 mod widget;
 mod writer;
-mod note_drafts;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 

@@ -108,7 +108,9 @@ impl qobject::NoteDrafts {
             let result = core.sync_note_draft(draft).await;
             let _ = qt.queue(move |mut this| {
                 if let Err(e) = result {
-                    this.as_mut().failed(QString::from(format!("Draft kept here; couldn't save it to your relays: {e}").as_str()));
+                    this.as_mut().failed(QString::from(
+                        format!("Draft kept here; couldn't save it to your relays: {e}").as_str(),
+                    ));
                 }
                 this.refresh();
             });
@@ -128,7 +130,8 @@ impl qobject::NoteDrafts {
             let _ = qt.queue(|this| this.refresh());
             if let Err(e) = core.delete_note_draft(&d).await {
                 let _ = qt.queue(move |mut this| {
-                    this.as_mut().failed(QString::from(format!("Couldn't delete the draft on your relays: {e}").as_str()));
+                    this.as_mut()
+                        .failed(QString::from(format!("Couldn't delete the draft on your relays: {e}").as_str()));
                 });
             }
         });

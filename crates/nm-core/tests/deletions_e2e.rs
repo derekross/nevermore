@@ -25,7 +25,9 @@ async fn deleting_and_seeing_deletions() {
     common::sign_in(&core, &link).await;
     let on_relay = |filter: Filter| {
         let seed = seed.clone();
-        async move { seed.fetch_events(filter).timeout(Duration::from_secs(5)).await.unwrap().into_iter().collect::<Vec<Event>>() }
+        async move {
+            seed.fetch_events(filter).timeout(Duration::from_secs(5)).await.unwrap().into_iter().collect::<Vec<Event>>()
+        }
     };
 
     // My note, then deleting it.

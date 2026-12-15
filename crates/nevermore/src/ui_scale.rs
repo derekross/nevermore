@@ -127,11 +127,12 @@ fn saved_scale(ini: &str) -> Option<f64> {
         let line = line.trim();
         if line.starts_with('[') {
             in_appearance = line == "[appearance]";
-        } else if in_appearance && let Some((k, v)) = line.split_once('=') {
-            if k.trim() == "uiScale" {
-                let v: f64 = v.trim().trim_matches('"').parse().ok()?;
-                return v.is_finite().then(|| v.clamp(MIN, MAX));
-            }
+        } else if in_appearance
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == "uiScale"
+        {
+            let v: f64 = v.trim().trim_matches('"').parse().ok()?;
+            return v.is_finite().then(|| v.clamp(MIN, MAX));
         }
     }
     None

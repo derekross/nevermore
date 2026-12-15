@@ -771,7 +771,11 @@ impl qobject::Timeline {
                     if focus_at.is_some() {
                         let placeholders = deleted_ancestors(&core, &feed, thread_earliest, &thread_people).await;
                         if !placeholders.is_empty()
-                            && qt.queue(move |mut this| { this.as_mut().merge(placeholders); }).is_err()
+                            && qt
+                                .queue(move |mut this| {
+                                    this.as_mut().merge(placeholders);
+                                })
+                                .is_err()
                         {
                             break;
                         }

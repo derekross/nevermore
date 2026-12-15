@@ -77,7 +77,8 @@ impl Core {
         }
         let seen: Vec<RelayUrl> = {
             let map = self.deletions.seen_on.lock().unwrap();
-            let mut v: Vec<RelayUrl> = events.iter().flat_map(|e| map.get(&e.id).cloned().unwrap_or_default()).collect();
+            let mut v: Vec<RelayUrl> =
+                events.iter().flat_map(|e| map.get(&e.id).cloned().unwrap_or_default()).collect();
             v.sort();
             v.dedup();
             v
@@ -101,7 +102,12 @@ impl Core {
     /// column shows them. What's found is stored (the store checks each
     /// deletion's author) and announced, so open columns drop those notes.
     /// `since`: only deletions published after it (for re-checks).
-    pub async fn look_up_deletions(self: &Arc<Self>, ids: Vec<EventId>, coords: Vec<Coordinate>, since: Option<Timestamp>) {
+    pub async fn look_up_deletions(
+        self: &Arc<Self>,
+        ids: Vec<EventId>,
+        coords: Vec<Coordinate>,
+        since: Option<Timestamp>,
+    ) {
         let base = || {
             let f = Filter::new().kind(Kind::EventDeletion);
             match since {
@@ -112,10 +118,7 @@ impl Core {
         let mut filters: Vec<Filter> = ids.chunks(LOOKUP_CHUNK).map(|c| base().events(c.iter().copied())).collect();
         if !coords.is_empty() {
             let a: Vec<String> = coords.iter().take(LOOKUP_CHUNK).map(|c| c.to_string()).collect();
-            filters.push(
-                base()
-                    .custom_tags(SingleLetterTag::from_char('a').expect("a is a valid tag"), a),
-            );
+            filters.push(base().custom_tags(SingleLetterTag::from_char('a').expect("a is a valid tag"), a));
         }
         for f in filters {
             if let Ok(found) = self.client.fetch_events(f).timeout(Duration::from_secs(6)).await {
@@ -181,14 +184,10 @@ mod tests {
     fn tags_name_each_event_its_kind_and_author() {
         let k = Keys::generate();
         let note = EventBuilder::new(Kind::TextNote, "oops").finalize(&k).unwrap();
-        let article = EventBuilder::new(Kind::LongFormTextNote, "body")
-            .tags([Tag::identifier("my-post")])
-            .finalize(&k)
-            .unwrap();
-        let tags: Vec<Vec<String>> = deletion_tags(&[note.clone(), article.clone()])
-            .iter()
-            .map(|t| t.as_slice().to_vec())
-            .collect();
+        let article =
+            EventBuilder::new(Kind::LongFormTextNote, "body").tags([Tag::identifier("my-post")]).finalize(&k).unwrap();
+        let tags: Vec<Vec<String>> =
+            deletion_tags(&[note.clone(), article.clone()]).iter().map(|t| t.as_slice().to_vec()).collect();
         assert!(tags.contains(&vec!["e".into(), note.id.to_hex()]), "{tags:?}");
         assert!(tags.contains(&vec!["e".into(), article.id.to_hex()]), "{tags:?}");
         let addr = format!("30023:{}:my-post", k.public_key().to_hex());
