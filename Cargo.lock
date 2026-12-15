@@ -3232,7 +3232,7 @@ checksum = "fd6f12461d14b5768028d39fab3cdfbcefb0bc7f09e95f413a00b6fdedcc9c2d"
 
 [[package]]
 name = "nevermore"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -3257,7 +3257,7 @@ dependencies = [
 
 [[package]]
 name = "nm-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3293,7 +3293,7 @@ dependencies = [
 
 [[package]]
 name = "nm-keyring"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
@@ -3305,7 +3305,7 @@ dependencies = [
 
 [[package]]
 name = "nm-nests"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3326,7 +3326,7 @@ dependencies = [
 
 [[package]]
 name = "nm-signer"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "nm-keyring",
  "nostr",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "nm-store"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "nostr",
  "nostr-database",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "nm-trust"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "flate2",
