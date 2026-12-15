@@ -35,6 +35,7 @@ const QML: &[&str] = &[
     "qml/components/PromptDialog.qml",
     "qml/components/LinkCard.qml",
     "qml/components/InvoiceCard.qml",
+    "qml/components/LenoreColumn.qml",
     "qml/components/Stepper.qml",
     "qml/components/PopMenu.qml",
     "qml/components/PopItem.qml",

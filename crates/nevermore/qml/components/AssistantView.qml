@@ -17,6 +17,8 @@ Item {
         Component.onCompleted: { view.queue = view.initial.split("\n---\n").filter(q => q.length > 0); view.next() }
         onBusyChanged: if (!busy) view.next()
     }
+    /// Ask a question (after the one being answered, if any).
+    function ask(q) { if (q.length > 0) { queue = queue.concat([q]); next() } }
     function next() { if (queue.length > 0 && !assistant.busy) { const q = queue[0]; queue = queue.slice(1); assistant.ask(q) } }
     readonly property var chat: JSON.parse(assistant.chatJson || "[]")
     readonly property var proposals: JSON.parse(assistant.proposalsJson || "[]")

@@ -6,6 +6,8 @@ import app.nevermore
 Rectangle {
     id: rail
     property string current: "decks"
+    /// Lenore's column is showing (its button stays lit).
+    property bool lenoreShown: false
     /// Conversations with unread messages.
     property int unread: 0
     /// Notifications since you last looked.
@@ -59,7 +61,7 @@ Rectangle {
                 iconPath: modelData.icon
                 readonly property int count: modelData.key === "messages" ? rail.unread : modelData.key === "notifications" ? rail.unreadNotifications : 0
                 label: modelData.label + (count > 0 ? " (" + (count >= 100 ? "99+" : count) + (modelData.key === "messages" ? " unread)" : " new)") : "")
-                selected: rail.current === modelData.key
+                selected: rail.current === modelData.key || (modelData.key === "assistant" && rail.lenoreShown)
                 onClicked: rail.navigate(modelData.key)
                 Rectangle {
                     visible: railButton.count > 0

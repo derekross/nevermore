@@ -41,6 +41,8 @@ FocusScope {
     property Component titleActions: null
     // Optional content shown instead of the feed (e.g. a profile's About tab).
     property Component body: null
+    /// What `body` made, once it's loaded (null until then).
+    readonly property alias bodyItem: bodyLoader.item
 
     signal replyRequested(var note)
     signal linkActivated(string link)

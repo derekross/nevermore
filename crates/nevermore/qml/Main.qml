@@ -64,7 +64,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("dashboard").length > 0) dashboardHookTimer.start()
             // Test hook: open a custom column spec (JSON) in the detail column.
             if (Session.state === "signedIn" && root.arg("spec").length > 0) detail.stack = ["spec:" + root.arg("spec")]
-            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) detail.open(root.arg("open"))
+            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) root.openLink(root.arg("open"))
         }
     }
     // The active deck's columns, kept in step with Decks by id: a column
@@ -265,9 +265,10 @@ Window {
                 sendProgress: composer.sending ? Actions.progress : uploadingAway ? Actions.uploadStatus + " " + Actions.uploadName : ""
                 sendFraction: uploadingAway ? Actions.uploadFraction : -1
                 visible: Skin.chrome !== "workspaceBar"
+                lenoreShown: lenore.visible
                 onNavigate: (target) => {
                     if (target === "compose") composer.compose()
-                    else if (target === "assistant") detail.open("assistant")
+                    else if (target === "assistant") lenore.toggle()
                     else if (target === "settings") settingsPanel.open()
                     else if (target === "profile") detail.open("nostr:" + Session.npub)
                     else if (target === "search") searchBox.open()
@@ -426,6 +427,14 @@ Window {
                 onReplyRequested: (note) => composer.replyToNote(note)
                 onLinkActivated: (link) => root.openLink(link)
             }
+
+            LenoreColumn {
+                id: lenore
+                visible: shown && Session.state === "signedIn"
+                Layout.fillHeight: true
+                Layout.preferredWidth: visible ? implicitWidth : 0
+                onLinkActivated: (link) => root.openLink(link)
+            }
         }
 
         Rectangle {
@@ -448,6 +457,8 @@ Window {
 
     // Links from note content. nostr: and hashtag: stay in the app.
     function openLink(link) {
+        if (link === "assistant") { lenore.show(); return }
+        if (link.startsWith("assistant:")) { lenore.ask(link.slice(10)); return }
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
             || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant")
             || link === "bookmarks" || link === "messages") detail.open(link)
@@ -472,6 +483,7 @@ Window {
                 { label: "Start an audio room", key: "", run: () => startRoom.open() },
                 { label: "Import a column", key: "", run: () => columnBuilder.startImport("") },
                 { label: "Search", key: "/", run: () => searchBox.open() },
+                { label: lenore.shown ? "Hide Lenore" : "Show Lenore", key: "", run: () => lenore.toggle() },
                 { label: "Bookmarks", key: "", run: () => detail.open("bookmarks") },
                 { label: "My profile", key: "", run: () => detail.open("nostr:" + Session.npub) },
                 { label: "Settings", key: "Ctrl+,", run: () => settingsPanel.open() },
@@ -496,7 +508,7 @@ Window {
         if (/\bdashboard\b/i.test(q)) addDashboard(q)
         else if (Decks.assistant.length === 0) detail.open("search:" + q)
         else if (/\b(column|feed)\b/i.test(q)) columnBuilder.describe(q)
-        else detail.open("assistant:" + q)
+        else lenore.ask(q)
     }
     /// A deck of widgets: the ones a request mentions, or all of them,
     /// then your notifications.
