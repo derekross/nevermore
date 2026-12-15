@@ -296,7 +296,7 @@ Popup {
                 height: 64
                 color: dh.hovered ? Skin.surfaceRaised : "transparent"
                 HoverHandler { id: dh; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: writer.open(drow.modelData.d) }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: writer.open(drow.modelData.d) }
                 RowLayout {
                     anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 12
                     ColumnLayout {

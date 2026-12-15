@@ -269,7 +269,7 @@ Popup {
                     font.weight: tabItem.active ? Font.DemiBold : Font.Normal
                 }
                 HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: settings.tab = tabItem.modelData.key }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: settings.tab = tabItem.modelData.key }
                 Accessible.role: Accessible.PageTab
                 Accessible.name: modelData.label
             }
@@ -390,7 +390,7 @@ Popup {
                             color: Skin.text
                             font.family: Skin.bodyFont
                             font.pixelSize: Skin.bodySize
-                            TapHandler { onTapped: { clientTagBox.toggle(); Actions.setClientTag(clientTagBox.checked) } }
+                            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { clientTagBox.toggle(); Actions.setClientTag(clientTagBox.checked) } }
                         }
                     }
                     Quiet { text: "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages." }
@@ -750,7 +750,7 @@ Popup {
                             spacing: 10
                             Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
                                 color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
-                                TapHandler { onTapped: { settings.close(); settings.openProfile(modelData.pubkey) } }
+                                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { settings.close(); settings.openProfile(modelData.pubkey) } }
                                 HoverHandler { cursorShape: Qt.PointingHandCursor } }
                             SmallButton { text: "Remove"; onClicked: Actions.unsafelist(modelData.pubkey) }
                         }
@@ -770,7 +770,7 @@ Popup {
                                 spacing: 0
                                 Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
                                     color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
-                                    TapHandler { onTapped: { settings.close(); settings.openProfile(modelData.pubkey) } }
+                                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { settings.close(); settings.openProfile(modelData.pubkey) } }
                                     HoverHandler { cursorShape: Qt.PointingHandCursor } }
                                 Text { Layout.fillWidth: true; text: modelData.reason + " · " + modelData.count + (modelData.count === 1 ? " post" : " posts")
                                     textFormat: Text.PlainText; elide: Text.ElideRight; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
@@ -930,7 +930,7 @@ Popup {
                                 color: Skin.text
                                 font.family: Skin.bodyFont
                                 font.pixelSize: Skin.bodySize
-                                TapHandler { onTapped: { mediaBox.toggle(); MediaPrefs[modelData.key] = mediaBox.checked } }
+                                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { mediaBox.toggle(); MediaPrefs[modelData.key] = mediaBox.checked } }
                             }
                         }
                     }
@@ -1118,7 +1118,7 @@ Popup {
                                     border.width: 1; border.color: on ? Skin.accent : Skin.line
                                     Text { id: chipText; anchors.centerIn: parent; text: (asked ? "✓ " : "") + modelData.name + (modelData.verifies ? "  · verifies key moves" : ""); textFormat: Text.PlainText
                                         color: parent.on ? Skin.onAccent : Skin.text; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                                    TapHandler { enabled: !parent.asked; onTapped: { const p = Object.assign({}, friendFlow.picked); p[modelData.pubkey] = !p[modelData.pubkey]; friendFlow.picked = p } }
+                                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: !parent.asked; onTapped: { const p = Object.assign({}, friendFlow.picked); p[modelData.pubkey] = !p[modelData.pubkey]; friendFlow.picked = p } }
                                     HoverHandler { cursorShape: parent.asked ? Qt.ArrowCursor : Qt.PointingHandCursor }
                                     Accessible.role: Accessible.CheckBox
                                     Accessible.name: modelData.name
