@@ -80,7 +80,7 @@ Item {
                     shape: view.person ? view.person.shape : ""
                     name: view.person ? view.person.name : ""
                     // Requests come from outside your network: pictures wait.
-                    allowed: !messages.request || MediaPrefs.strangerMedia
+                    allowed: (!messages.request && !!view.person && !!view.person.followed) || MediaPrefs.strangerMedia
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

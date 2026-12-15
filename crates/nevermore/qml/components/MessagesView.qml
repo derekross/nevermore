@@ -130,8 +130,9 @@ Item {
                         url: p.picture || ""
                         shape: p.shape || ""
                         name: row.modelData.title
-                        // Requests never load pictures.
-                        allowed: !row.modelData.request
+                        // Requests never load pictures; other conversations
+                        // do for people you follow.
+                        allowed: !row.modelData.request && (!!p.followed || MediaPrefs.strangerMedia)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true

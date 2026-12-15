@@ -26,8 +26,9 @@ pub enum Secret {
     SignerConnection { account: String },
     /// The client transport key used to talk to that account's signer.
     SignerClientKey { account: String },
-    /// The NIP-47 wallet connection URI.
-    WalletConnection,
+    /// An account's NIP-47 wallet connection URI (each account has its
+    /// own wallet: another account on this computer can't spend from it).
+    WalletConnection { account: String },
 }
 
 impl Secret {
@@ -36,7 +37,7 @@ impl Secret {
             Secret::DatabaseKey => "database-key".into(),
             Secret::SignerConnection { account } => format!("signer-connection:{account}"),
             Secret::SignerClientKey { account } => format!("signer-client-key:{account}"),
-            Secret::WalletConnection => "wallet-connection".into(),
+            Secret::WalletConnection { account } => format!("wallet-connection:{account}"),
         }
     }
 }
@@ -220,7 +221,18 @@ mod tests {
     #[test]
     fn debug_output_never_shows_secrets() {
         let k = Keyring::in_memory();
-        k.put(&Secret::WalletConnection, "nostr+walletconnect://secret").unwrap();
+        k.put(&Secret::WalletConnection { account: "aa".into() }, "nostr+walletconnect://secret").unwrap();
         assert_eq!(format!("{k:?}"), "Keyring");
+    }
+
+    #[test]
+    fn each_account_has_its_own_wallet() {
+        let k = Keyring::in_memory();
+        let (mine, theirs) =
+            (Secret::WalletConnection { account: "aa".into() }, Secret::WalletConnection { account: "bb".into() });
+        k.put(&mine, "nostr+walletconnect://mine").unwrap();
+        assert!(k.get(&theirs).unwrap().is_none(), "another account finds no wallet");
+        k.delete(&theirs).unwrap();
+        assert_eq!(k.get(&mine).unwrap().as_deref().map(|s| s.as_str()), Some("nostr+walletconnect://mine"));
     }
 }

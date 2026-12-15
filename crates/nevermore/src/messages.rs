@@ -201,6 +201,9 @@ impl qobject::Messages {
             people.sort();
             people.dedup();
             let who = people_info(&core, &people).await;
+            // Pictures load by themselves only for you and people you
+            // follow (someone you once answered isn't someone you follow).
+            let near = crate::widget::trusted_set(&core).await;
             let list: Vec<serde_json::Value> = convs
                 .iter()
                 .map(|c| {
@@ -210,7 +213,8 @@ impl qobject::Messages {
                         "id": c.id,
                         "people": shown.iter().map(|p| {
                             let w = who.get(p).cloned().unwrap_or_default();
-                            serde_json::json!({ "pubkey": p.to_hex(), "name": name_of(&who, p), "picture": w.1, "shape": w.2 })
+                            serde_json::json!({ "pubkey": p.to_hex(), "name": name_of(&who, p), "picture": w.1, "shape": w.2,
+                                "followed": near.contains(p) })
                         }).collect::<Vec<_>>(),
                         "title": title_for(&who, &shown),
                         "last_text": c.last_text,
@@ -269,7 +273,8 @@ impl qobject::Messages {
                     .iter()
                     .map(|p| {
                         let w = who.get(p).cloned().unwrap_or_default();
-                        serde_json::json!({ "pubkey": p.to_hex(), "name": name_of(&who, p), "picture": w.1, "shape": w.2 })
+                        serde_json::json!({ "pubkey": p.to_hex(), "name": name_of(&who, p), "picture": w.1, "shape": w.2,
+                                "followed": near.contains(p) })
                     })
                     .collect();
                 (msgs, title_for(&who, &shown), request, members)

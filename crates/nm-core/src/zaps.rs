@@ -134,6 +134,17 @@ pub fn bolt11_msats(invoice: &str) -> Option<u64> {
     })
 }
 
+/// Whether an invoice was made for this zap request: its description hash,
+/// if it has one, is the request's. (Wallets that describe the invoice in
+/// words instead say nothing either way.)
+pub(crate) fn invoice_is_for(invoice: &crate::invoice::Invoice, request_json: &str) -> bool {
+    use sha2::Digest;
+    match &invoice.description_hash {
+        Some(hash) => hash.eq_ignore_ascii_case(&hex::encode(sha2::Sha256::digest(request_json.as_bytes()))),
+        None => true,
+    }
+}
+
 /// The LNURL-pay endpoint for a lightning address (name@domain) or lud06.
 pub fn lnurl_endpoint(lud16: Option<&str>, lud06: Option<&str>) -> Option<Url> {
     if let Some(addr) = lud16.map(str::trim).filter(|a| a.contains('@')) {
@@ -178,7 +189,7 @@ fn zap_err(msg: impl Into<String>) -> CoreError {
 
 impl Core {
     pub(crate) async fn wallet(&self) -> Result<Option<NostrWalletConnect>, CoreError> {
-        let Some(uri) = self.keyring.get(&Secret::WalletConnection)? else { return Ok(None) };
+        let Some(uri) = self.keyring.get(&self.wallet_secret().await?)? else { return Ok(None) };
         let uri = NostrWalletConnectUri::parse(uri.as_str())
             .map_err(|_| zap_err("the saved wallet connection is invalid"))?;
         Ok(Some(self.wallet_for(uri)))
@@ -206,7 +217,7 @@ impl Core {
         if !ok && info.is_none() {
             return Err(zap_err("the wallet didn't answer; check the connection string and that the wallet is online"));
         }
-        self.keyring.put(&Secret::WalletConnection, uri.trim())?;
+        self.keyring.put(&self.wallet_secret().await?, uri.trim())?;
         Ok(WalletInfo {
             connected: true,
             alias: info.and_then(|i| i.alias),
@@ -216,8 +227,14 @@ impl Core {
     }
 
     pub async fn disconnect_wallet(&self) -> Result<(), CoreError> {
-        self.keyring.delete(&Secret::WalletConnection)?;
+        self.keyring.delete(&self.wallet_secret().await?)?;
         Ok(())
+    }
+
+    /// Where the signed-in account's wallet connection is kept.
+    async fn wallet_secret(&self) -> Result<Secret, CoreError> {
+        let me = self.account().await.ok_or(CoreError::SignedOut)?;
+        Ok(Secret::WalletConnection { account: me.to_hex() })
     }
 
     pub async fn wallet_info(&self) -> WalletInfo {
@@ -477,6 +494,13 @@ impl Core {
         let pr = invoice.pr.ok_or_else(|| zap_err(invoice.reason.unwrap_or_else(|| "their wallet refused".into())))?;
         if bolt11_msats(&pr) != Some(msats) {
             return Err(zap_err("their invoice was for a different amount, so it wasn't paid"));
+        }
+        // A zap's invoice commits to the zap request (NIP-57: its
+        // description hash is the request's sha256). One that commits to
+        // something else is an invoice for something else.
+        let read = crate::invoice::decode(&pr).ok_or_else(|| zap_err("their wallet's invoice couldn't be read"))?;
+        if !invoice_is_for(&read, &request.as_json()) {
+            return Err(zap_err("their invoice wasn't made for this zap, so it wasn't paid"));
         }
 
         // Count it against today's budget before paying (a failed payment is

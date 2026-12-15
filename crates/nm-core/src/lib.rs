@@ -440,11 +440,8 @@ impl Core {
         let mut accounts = self.accounts.write().await;
         accounts.remove(&account);
         accounts.save(&self.data_dir)?;
-        // Nobody left signed in: the wallet goes too, or whoever signs in
-        // next on this computer could spend from it.
-        if accounts.all().is_empty() {
-            let _ = self.disconnect_wallet().await;
-        }
+        // Its wallet goes with it (each account has its own).
+        let _ = self.keyring.delete(&nm_keyring::Secret::WalletConnection { account: account.to_hex() });
         let _ = self.events.send(CoreEvent::SignedOut);
         Ok(())
     }
