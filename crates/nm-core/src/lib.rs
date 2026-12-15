@@ -31,6 +31,7 @@ mod lists;
 pub mod live;
 pub mod mcp;
 pub mod mentions;
+pub mod note_drafts;
 pub mod migration;
 pub mod nests;
 pub mod network;

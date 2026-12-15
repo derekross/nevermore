@@ -24,6 +24,8 @@ QtObject {
     readonly property string search: "M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35"
     readonly property string close: "M6 6l12 12M18 6L6 18"
     readonly property string bookmark: "M6 3h12v18l-6-4-6 4z"
+    // A page with a pencil: drafts.
+    readonly property string drafts: "M13 3H6v18h12V8zM13 3v5h5M9 13h4M9 17h2M20.5 12.5l-5.5 5.5-2.5.5.5-2.5 5.5-5.5z"
     readonly property string plus: "M12 5v14M5 12h14"
     readonly property string share: "M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M16 6l-4-4-4 4M12 2v13"
     readonly property string checkAll: "M18 6L7 17l-5-5M22 10l-7.5 7.5L13 16"

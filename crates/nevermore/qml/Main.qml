@@ -30,7 +30,7 @@ Window {
         target: Session
         function onChanged() {
             if (Session.state === "signedIn" && Session.npub !== root.lastNpub) root.addingAccount = false
-            if (Session.state === "signedIn") { root.lastNpub = Session.npub; Session.refreshSettings() }
+            if (Session.state === "signedIn") { root.lastNpub = Session.npub; Session.refreshSettings(); NoteDrafts.refresh() }
             if (Session.state === "signedIn" && root.arg("open") === "write" && !articleEditor.visible) { articleEditor.startNew(); articleEditor.open() }
             if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
             if (Session.state === "signedIn" && root.arg("open") === "settings") { if (root.arg("tab").length > 0) settingsPanel.tab = root.arg("tab"); settingsPanel.open(); if (root.arg("settingsend").length > 0) settingsEndTimer.start(); if (root.arg("old").length > 0) settingsPanel.startMigration(root.arg("old")) }
@@ -66,7 +66,10 @@ Window {
             if (Session.state === "signedIn" && root.arg("dashboard").length > 0) dashboardHookTimer.start()
             // Test hook: open a custom column spec (JSON) in the detail column.
             if (Session.state === "signedIn" && root.arg("spec").length > 0) detail.stack = ["spec:" + root.arg("spec")]
-            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$)/.test(root.arg("open"))) root.openLink(root.arg("open"))
+            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$|drafts$)/.test(root.arg("open"))) root.openLink(root.arg("open"))
+            // Test hook: --open=compose with --type=… then --closeafter=ms closes
+            // the composer (keeping a draft); --open=drafts lists them.
+            if (Session.state === "signedIn" && root.arg("closeafter").length > 0) { closeAfter.interval = parseInt(root.arg("closeafter")); closeAfter.start() }
         }
     }
     // The active deck's columns, kept in step with Decks by id: a column
@@ -275,6 +278,7 @@ Window {
                     else if (target === "profile") detail.open("nostr:" + Session.npub)
                     else if (target === "search") searchBox.open()
                     else if (target === "bookmarks") detail.open("bookmarks")
+                    else if (target === "drafts") detail.open("drafts")
                     else if (target === "messages") detail.open("messages")
                     else if (target === "notifications") root.showNotifications()
                     else if (target === "decks") deckMenu.popup()
@@ -466,7 +470,7 @@ Window {
         if (link.startsWith("assistant:")) { lenore.ask(link.slice(10)); return }
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
             || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant")
-            || link === "bookmarks" || link === "messages") detail.open(link)
+            || link === "bookmarks" || link === "messages" || link === "drafts") detail.open(link)
         else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
     }
 
@@ -481,6 +485,7 @@ Window {
             const list = [
                 { label: "Write a note", key: "n", run: () => composer.compose() },
                 { label: "Write an article", key: "", run: () => { articleEditor.startNew(); articleEditor.open() } },
+                { label: "Note drafts", key: "", run: () => detail.open("drafts") },
                 { label: "Article drafts", key: "", run: () => { articleEditor.showDrafts = true; articleEditor.open() } },
                 { label: "Add a column", key: "a", run: () => columnBuilder.create() },
                 { label: root.focusMode ? "Show all columns" : "Focus on this column", key: "Shift+F", run: () => root.focusMode = !root.focusMode },
@@ -552,6 +557,13 @@ Window {
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
     function openZap(pubkey, eventId, name) { zapDialog.openFor(pubkey, eventId, name) }
+    /// Open a note draft (from the Drafts list) in the composer.
+    function openNoteDraft(d) { composer.openDraft(d) }
+    Timer { id: closeAfter; onTriggered: { if (root.arg("postafter") === "1") { composer.send(); return } composer.close(); if (root.arg("composeagain").length > 0) composeAgain.start() } }
+    // Test hook: --composeagain=1 starts another note after closing one
+    // (--tap=drafts also opens the composer's drafts list).
+    Timer { id: composeAgain; interval: 1500
+        onTriggered: { composer.compose(); composer.testType("a second thought"); if (root.arg("tap") === "drafts") composer.testDrafts() } }
     /// Delete one of your own posts, after saying what deleting can and can't do.
     function confirmDelete(eventId, what) {
         deleteConfirm.ask("Delete this " + what + "?",

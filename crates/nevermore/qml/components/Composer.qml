@@ -62,23 +62,89 @@ Popup {
     property bool stopped: false
     /// Reopen the post that's sending or failed instead of starting another.
     function resume() { if (sending || failure.length > 0 || Actions.uploading) { open(); return true } return false }
-    function discardDraft() { failure = ""; editor.text = ""; mentions.reset(); replyTo = null; quoting = null; reset(); close() }
+    /// Throw away what's written, and its draft.
+    function discardDraft() { dropDraft(); failure = ""; editor.text = ""; mentions.reset(); replyTo = null; quoting = null; reset(); close() }
     onClosed: {
         if (sending) return  // keep the recording: it's being sent
         if (voiceRecorder.active) { voiceRecorder.discard = true; voiceRecorder.item.finish() }
         if (failure.length === 0) discardVoice()
+        // Kept as a draft (and one copy on your relays), or dropped if emptied.
+        if (failure.length === 0) keepDraft(true)
+    }
+
+    // Drafts (NIP-37): saved here as you type, on your relays when closed.
+    // Notes only (not polls, events or voice).
+    /// This draft's address ("" until there's something to keep).
+    property string draftId: ""
+    /// What was last saved to relays, so closing unchanged doesn't ask the
+    /// signer again.
+    property string syncedJson: ""
+    readonly property bool hasDraft: mode === "note" && (editor.text.trim().length > 0 || quoting !== null)
+    function draftJson() {
+        return JSON.stringify({
+            d: draftId, text: mentions.expand(editor.text), typed: editor.text, picked: mentions.picked,
+            reply_to: replyTo && replyTo.id ? replyTo : null, quoting: quoting,
+            warning: warn ? cwReason.text : null })
+    }
+    /// Save what's written: here only, or (`toRelays`) here and on relays.
+    /// Nothing written: the draft goes.
+    function keepDraft(toRelays) {
+        if (sending) return
+        if (!hasDraft) { if (toRelays) dropDraft(); return }
+        if (draftId.length === 0) draftId = NoteDrafts.newId()
+        const json = draftJson()
+        if (toRelays && json !== syncedJson) { syncedJson = json; NoteDrafts.sync(json) }
+        else NoteDrafts.save(json)
+    }
+    function dropDraft() { if (draftId.length > 0) NoteDrafts.remove(draftId); draftId = ""; syncedJson = "" }
+    /// Start afresh (the last one was kept or dropped on close).
+    function freshDraft() { draftId = ""; syncedJson = ""; editor.text = ""; mentions.reset() }
+    /// Open a draft (a NoteDraft object), keeping what's open now.
+    function openDraft(d) {
+        if (sending) { open(); return }
+        if (visible && d.d !== draftId) keepDraft(true)
+        failure = ""
+        replyTo = d.reply_to || null
+        quoting = d.quoting || null
+        reset()
+        draftId = d.d
+        editor.text = d.typed && d.typed.length > 0 ? d.typed : d.text
+        mentions.picked = d.typed && d.picked ? d.picked : ({})
+        if (d.warning !== null && d.warning !== undefined) { warn = true; cwReason.text = d.warning }
+        syncedJson = draftJson()
+        open()
+        editor.cursorPosition = editor.length
+    }
+    /// The draft for this reply or quote, if there is one.
+    function draftFor(test) { return JSON.parse(NoteDrafts.listJson || "[]").find(test) || null }
+    Timer { id: autosave; interval: 1200; onTriggered: composer.keepDraft(false) }
+    Connections {
+        target: editor
+        function onTextChanged() { if (composer.visible && !composer.sending) autosave.restart() }
+    }
+    Connections {
+        target: NoteDrafts
+        function onFailed(message) { Actions.notify(message) }
     }
     function reset() { discardVoice(); pow = -1; mode = "note"; customEmoji = ({}); warn = false; cwReason.text = ""
         pollOptions = ["", ""]; pollMultiple = false; pollHours = 24
         eventTitle.text = ""; eventAllDay = false; eventLocation.text = ""
         const t = new Date(Date.now() + 86400000); eventDate.text = isoDate(t); eventTime.text = "19:00"; eventEndDate.text = ""; eventEndTime.text = "" }
-    function compose() { if (resume()) return; replyTo = null; quoting = null; reset(); open() }
-    function replyToNote(note) { if (resume()) return; replyTo = note; quoting = null; reset(); open() }
+    function compose() { if (resume()) return; freshDraft(); replyTo = null; quoting = null; reset(); open() }
+    /// Replying to a note you have a draft for reopens that draft.
+    function replyToNote(note) {
+        if (resume()) return
+        const d = note && note.id ? draftFor(x => x.reply_to && x.reply_to.id === note.id && !x.quoting) : null
+        if (d) { openDraft(d); return }
+        freshDraft(); replyTo = note; quoting = null; reset(); open()
+    }
     /// Quote a note: the composer opens with its link below, to write above it.
     function quoteNote(eventId, authorHex, authorName, text) {
         if (resume()) return
-        compose()
         const link = Nav.quoteLink(eventId, authorHex)
+        const d = link.length > 0 ? draftFor(x => x.quoting && x.quoting.id === eventId && !x.reply_to) : null
+        if (d) { openDraft(d); return }
+        compose()
         if (link.length === 0) return
         quoting = { id: eventId, pubkey: authorHex, author: authorName || "", text: text || "", link: link }
     }
@@ -86,6 +152,8 @@ Popup {
     /// Quote a stream, room or other address: its link goes below, like a note.
     function quoteAddress(naddr, title, authorName) {
         if (resume()) return
+        const d = draftFor(x => x.quoting && x.quoting.link === "nostr:" + naddr && !x.reply_to)
+        if (d) { openDraft(d); return }
         compose()
         if (!/^naddr1[0-9a-z]+$/.test(naddr || "")) return
         quoting = { id: "", pubkey: "", author: authorName || "", text: title || "", link: "nostr:" + naddr }
@@ -147,7 +215,7 @@ Popup {
         function onFinished(ok) {
             if (!composer.sending) return
             composer.sending = false
-            if (ok) { composer.failure = ""; editor.text = ""; mentions.reset(); composer.replyTo = null; composer.quoting = null; composer.reset(); composer.close() }
+            if (ok) { composer.dropDraft(); composer.failure = ""; editor.text = ""; mentions.reset(); composer.replyTo = null; composer.quoting = null; composer.reset(); composer.close() }
             // Stopped while watching: back to the draft, nothing failed.
             else if (composer.stopped) composer.failure = ""
             else composer.failure = Actions.notice.length > 0 ? Actions.notice : "Couldn't post."
@@ -207,6 +275,31 @@ Popup {
                 }
             }
             Item { Layout.fillWidth: true }
+            // Your other drafts.
+            Chip {
+                id: draftsChip
+                readonly property int others: NoteDrafts.count - (composer.draftId.length > 0 && NoteDrafts.listJson.indexOf('"d":"' + composer.draftId + '"') >= 0 ? 1 : 0)
+                visible: !composer.sending && (others > 0 || draftsPop.opened)
+                text: "Drafts · " + others
+                checked: draftsPop.opened
+                onClicked: { if (draftsPop.opened) draftsPop.close(); else { NoteDrafts.fetchRemote(); draftsPop.open() } }
+                Accessible.name: others + " other drafts"
+                Popup {
+                    id: draftsPop
+                    y: draftsChip.height + 6
+                    x: draftsChip.width - width
+                    width: 380
+                    height: Math.min(420, draftsView.contentHeight + 2)
+                    padding: 1
+                    background: Rectangle { color: Skin.surfaceRaised; radius: Skin.radius / 2; border.width: 1; border.color: Skin.lineActive }
+                    DraftList {
+                        id: draftsView
+                        anchors.fill: parent
+                        except: composer.draftId
+                        onPicked: (d) => { draftsPop.close(); composer.openDraft(d) }
+                    }
+                }
+            }
         }
         Text {
             textFormat: Text.PlainText
@@ -833,9 +926,24 @@ Popup {
                 font.pixelSize: 13
                 elide: Text.ElideRight
             }
+            // Throw the draft away (Close keeps it).
+            Button {
+                id: discardButton
+                visible: !voiceRecorder.active && !composer.sending && composer.failure.length === 0 && (composer.hasDraft || composer.draftId.length > 0)
+                text: "Discard"
+                onClicked: composer.discardDraft()
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                ToolTip.text: "Throw this away. Close keeps it as a draft."
+                contentItem: Text {
+                    textFormat: Text.PlainText; text: discardButton.text; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 14
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { implicitWidth: 90; implicitHeight: 40; radius: Skin.pill > 0 ? 20 : 0; color: "transparent"
+                    border.width: discardButton.visualFocus ? 2 : 0; border.color: Skin.link }
+            }
             Button {
                 id: cancelButton
-                text: voiceRecorder.active ? "Discard" : composer.sending ? "Stop" : composer.failure.length > 0 ? "Discard" : "Cancel"
+                text: voiceRecorder.active ? "Discard" : composer.sending ? "Stop" : composer.failure.length > 0 ? "Discard" : composer.hasDraft ? "Close" : "Cancel"
                 onClicked: {
                     if (voiceRecorder.active) { voiceRecorder.discard = true; voiceRecorder.item.finish(); return }
                     if (composer.sending) { composer.stopped = true; Actions.cancel() }
@@ -879,6 +987,8 @@ Popup {
     // (fill in a sample and post it).
     // Test hook (--open=emoji): the emoji picker, for screenshots.
     function testEmoji() { emojiPicker.open() }
+    function testDrafts() { draftsShow.start() }
+    Timer { id: draftsShow; interval: 7500; onTriggered: draftsPop.open() }
     function testMode(m) {
         if (m === "emoji") { emojiPicker.open(); return }
         if (m === "voice") { mode = "voice"; return }

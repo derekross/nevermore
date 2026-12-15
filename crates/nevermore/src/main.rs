@@ -38,6 +38,7 @@ mod ui_scale;
 mod vault;
 mod widget;
 mod writer;
+mod note_drafts;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
