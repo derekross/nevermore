@@ -32,6 +32,10 @@ QtObject {
         property string accentGothic: ""
         property string accentNeon: ""
         property string accentOmarchy: ""
+        // Interface size (1 = normal). Read at startup, before Qt starts
+        // (ui_scale.rs), so a change applies after a restart. Never synced:
+        // each computer keeps its own.
+        property real uiScale: 1.0
     }
 
     /// This skin's accent override, or "".

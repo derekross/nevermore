@@ -152,6 +152,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "buildInfoJson"]
         fn build_info_json(self: &Actions) -> QString;
+        /// The interface size this run started with (1 = normal).
+        #[qinvokable]
+        #[cxx_name = "uiScaleAtLaunch"]
+        fn ui_scale_at_launch(self: &Actions) -> f64;
+        /// True when QT_SCALE_FACTOR was set outside Nevermore (it wins).
+        #[qinvokable]
+        #[cxx_name = "uiScaleFromEnv"]
+        fn ui_scale_from_env(self: &Actions) -> bool;
+        /// Start a new Nevermore that opens once this one has closed. On
+        /// success the caller quits; false if it couldn't be started.
+        #[qinvokable]
+        fn restart(self: &Actions) -> bool;
         /// The time zone this computer is set to (IANA name), for events.
         #[qinvokable]
         #[cxx_name = "localTimeZone"]
@@ -843,6 +855,24 @@ impl qobject::Actions {
                 this.changed();
             });
         });
+    }
+
+    pub fn ui_scale_at_launch(&self) -> f64 {
+        crate::ui_scale::launch_scale()
+    }
+
+    pub fn ui_scale_from_env(&self) -> bool {
+        crate::ui_scale::from_env()
+    }
+
+    pub fn restart(&self) -> bool {
+        match crate::ui_scale::spawn_replacement() {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("couldn't restart Nevermore: {e}");
+                false
+            }
+        }
     }
 
     pub fn build_info_json(&self) -> QString {

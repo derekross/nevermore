@@ -9,6 +9,7 @@ Popup {
     property string title: ""
     property string message: ""
     property string confirmText: "Delete"
+    property string cancelText: "Cancel"
     property bool danger: true
     /// Shown when not empty, e.g. "Also delete the shared copy".
     property string optionText: ""
@@ -69,7 +70,7 @@ Popup {
             Item { Layout.fillWidth: true }
             Button {
                 id: cancel
-                text: "Cancel"
+                text: dialog.cancelText
                 onClicked: dialog.close()
                 contentItem: Text {
                     textFormat: Text.PlainText; text: cancel.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13

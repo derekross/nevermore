@@ -34,6 +34,7 @@ mod rsvp;
 mod session;
 mod spell;
 mod timeline;
+mod ui_scale;
 mod vault;
 mod widget;
 mod writer;
@@ -58,6 +59,9 @@ fn main() {
         println!("{}", nm_core::client_tag::handler_event(pk).as_json());
         return;
     }
+    // First, while Nevermore is still one thread: the interface size, and
+    // after a restart, waiting for the old window to close.
+    ui_scale::before_qt(std::env::args().any(|a| a == "--ephemeral"));
     nm_core::install_tls_provider();
     // Logs go to stderr; set RUST_LOG=nm_core=debug for detail. Secrets are never logged.
     tracing_subscriber::fmt()
@@ -70,6 +74,7 @@ fn main() {
     app::init();
 
     let mut gui = QGuiApplication::new();
+    ui_scale::after_qt();
     if let Some(mut app) = gui.as_mut() {
         // Used by QSettings for the config path: ~/.config/nevermore/nevermore.conf.
         // Test runs (--ephemeral) keep their own file, so they never change

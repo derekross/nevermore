@@ -324,6 +324,54 @@ Popup {
                               : "The Omarchy skin appears when Nevermore runs on Omarchy."
                     }
 
+                    Text { textFormat: Text.PlainText; text: "Interface size"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
+                    Quiet { text: "Makes text, icons and spacing larger or smaller together. Each computer keeps its own size. Applies after Nevermore restarts." }
+                    Flow {
+                        id: sizes
+                        Layout.fillWidth: true
+                        spacing: 8
+                        enabled: !Actions.uiScaleFromEnv()
+                        readonly property real atLaunch: Actions.uiScaleAtLaunch()
+                        Repeater {
+                            model: [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
+                            SmallButton {
+                                required property real modelData
+                                readonly property bool chosen: Math.abs(Skin.prefs.uiScale - modelData) < 0.001
+                                text: Math.round(modelData * 100) + "%"
+                                checkable: true
+                                checked: chosen
+                                Accessible.name: "Interface size " + text
+                                onClicked: {
+                                    checked = Qt.binding(() => chosen)
+                                    if (chosen) return
+                                    Skin.prefs.uiScale = modelData
+                                    Skin.prefs.sync()
+                                    if (Math.abs(modelData - sizes.atLaunch) < 0.001) return
+                                    restartConfirm.ask("Restart Nevermore?",
+                                        "The new interface size (" + text + ") applies when Nevermore restarts. Your columns and drafts stay as they are.",
+                                        "Restart now", "", () => { if (Actions.restart()) Qt.quit() })
+                                }
+                                background: Rectangle { implicitHeight: 34; implicitWidth: 64; radius: Skin.pill > 0 ? 17 : 0
+                                    color: parent.checked ? Skin.accent : "transparent"
+                                    border.width: parent.visualFocus ? 2 : 1; border.color: parent.visualFocus ? Skin.link : Skin.line }
+                                contentItem: Text {
+                                    textFormat: Text.PlainText; text: parent.text; color: parent.checked ? Skin.onAccent : Skin.text
+                                    font.family: Skin.bodyFont; font.pixelSize: 13
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
+                        }
+                    }
+                    Quiet {
+                        visible: !sizes.enabled
+                        text: "QT_SCALE_FACTOR is set to " + sizes.atLaunch + " outside Nevermore, which takes the place of this setting."
+                    }
+                    Quiet {
+                        visible: sizes.enabled && Math.abs(Skin.prefs.uiScale - sizes.atLaunch) > 0.001
+                        text: "Now " + Math.round(sizes.atLaunch * 100) + "%. " + Math.round(Skin.prefs.uiScale * 100) + "% applies when Nevermore restarts."
+                        color: Skin.accent
+                    }
+                    ConfirmDialog { id: restartConfirm; danger: false; cancelText: "Later" }
+
                     Text { textFormat: Text.PlainText; text: "Accent colour"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 6 }
                     Quiet { text: Skin.active === "omarchy" ? "For the Omarchy skin; Default follows your desktop theme's accent." : "For the " + Skin.active.charAt(0).toUpperCase() + Skin.active.slice(1) + " skin. Each skin keeps its own." }
                     Flow {
