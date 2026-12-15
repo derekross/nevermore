@@ -88,6 +88,19 @@ portable to macOS and Windows.
 | `Ctrl+Tab` | next deck |
 | `Ctrl+,` | settings |
 
+## Installing
+
+Download from [Releases](https://github.com/derekross/nevermore/releases):
+
+- **Arch and Omarchy:** `sudo pacman -U nevermore-*.pkg.tar.zst`
+- **Other Linux:** the AppImage. `chmod +x Nevermore-*-x86_64.AppImage`, then
+  run it. Secrets go in your desktop's keyring (GNOME Keyring or KWallet);
+  without one, Nevermore asks for a passphrase instead.
+- **macOS (Apple silicon):** the `.dmg`. It isn't notarized yet: the first
+  time, right-click the app and choose Open.
+- **Windows:** unzip and run `nevermore.exe`. It isn't signed yet, so
+  SmartScreen asks first.
+
 ## Building
 
 Needs Rust (stable), Qt 6 (tested with 6.12: base, declarative, multimedia, svg,
@@ -107,7 +120,8 @@ After an update, the first launch may upgrade the local store once (new
 indexes, a counts table). On a large store that takes a little longer than a
 normal start; your data stays where it is.
 
-macOS and Windows builds run in CI on every push.
+macOS and Windows builds run in CI weekly and for every release tag; the AppImage is
+built by `packaging/appimage/build.sh` (see `.github/workflows/release.yml`).
 
 ## Testing
 
