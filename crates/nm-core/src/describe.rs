@@ -173,8 +173,13 @@ fn list(current: Option<&Event>, next: &UnsignedEvent, names: &dyn Fn(&str) -> S
 }
 
 fn deletion(next: &UnsignedEvent) -> Change {
-    let events =
-        next.tags.iter().filter(|t| matches!(t.as_slice().first().map(String::as_str), Some("e" | "a"))).count();
+    // An addressable event is named twice (its id and its address): count
+    // ids, or addresses when there are no ids.
+    let count = |k: &str| next.tags.iter().filter(|t| t.as_slice().first().map(String::as_str) == Some(k)).count();
+    let events = match count("e") {
+        0 => count("a"),
+        n => n,
+    };
     let line = format!("Ask relays to delete {events} of your events");
     Change { title: "Delete".into(), lines: vec![line], confirm: events > 1 }
 }

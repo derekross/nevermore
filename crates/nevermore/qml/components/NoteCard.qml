@@ -461,11 +461,29 @@ Item {
                 iconPath: "M5 12h.01M12 12h.01M19 12h.01"
                 label: "More"
                 onClicked: noteMenu.popup()
+                // Test hook (--ephemeral only), on your own note: --tap=delete-menu
+                // opens this menu, delete-ask asks to delete it, delete-now deletes it.
+                Timer {
+                    readonly property string tap: card.Window.window && card.Window.window.arg ? card.Window.window.arg("tap") : ""
+                    running: card.pubkey === Session.hex && tap.startsWith("delete-")
+                    interval: 3000
+                    onTriggered: {
+                        if (tap === "delete-menu") noteMenu.popup()
+                        else if (tap === "delete-ask") card.Window.window.confirmDelete(card.eventId, "note")
+                        else if (tap === "delete-now") Actions.deleteEvent(card.eventId)
+                    }
+                }
                 PopMenu {
                     id: noteMenu
-                    PopItem { danger: true; text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
+                    // Your own: delete it (NIP-09). Otherwise: mute and report.
+                    PopItem { danger: true; visible: card.pubkey === Session.hex; height: visible ? implicitHeight : 0
+                        text: "Delete…"
+                        onTriggered: card.Window.window.confirmDelete(card.eventId, card.kind === 30023 ? "article" : "note") }
+                    PopItem { danger: true; visible: card.pubkey !== Session.hex; height: visible ? implicitHeight : 0
+                        text: "Mute " + card.author; onTriggered: Actions.mute("person", card.pubkey, true) }
                     PopItem { danger: true; text: "Mute this thread"; onTriggered: Actions.mute("thread", card.eventId, true) }
-                    PopItem { danger: true; text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
+                    PopItem { danger: true; visible: card.pubkey !== Session.hex; height: visible ? implicitHeight : 0
+                        text: "Report…"; onTriggered: card.Window.window.openReport(card.pubkey, card.eventId, card.author) }
                     PopSeparator {}
                     PopItem { text: "Bookmark (private)"; onTriggered: Actions.bookmark(card.eventId, true) }
                     PopItem { text: "Remove bookmark"; onTriggered: Actions.bookmark(card.eventId, false) }

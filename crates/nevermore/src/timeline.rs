@@ -406,6 +406,35 @@ impl qobject::Timeline {
         }
     }
 
+    /// Notes their authors deleted: drop them, and rows about them (reposts,
+    /// likes, zaps). In a thread, ones up to `keep_through` (the opened note
+    /// and what it answers) stay as a placeholder so the replies make sense.
+    fn drop_deleted(mut self: Pin<&mut Self>, gone: &HashSet<EventId>, keep_through: Option<Timestamp>) {
+        if gone.is_empty() {
+            return;
+        }
+        let mut remove: HashSet<EventId> = HashSet::new();
+        let mut keep: Vec<usize> = Vec::new();
+        for (i, r) in self.rows.iter().enumerate() {
+            let about = r.subject.is_some_and(|s| gone.contains(&s))
+                || r.context.as_ref().is_some_and(|c| gone.contains(&c.id));
+            if gone.contains(&r.id) && keep_through.is_some_and(|t| r.created_at <= t) {
+                if r.action != crate::rows::DELETED {
+                    keep.push(i);
+                }
+            } else if gone.contains(&r.id) || about {
+                remove.insert(r.id);
+            }
+        }
+        for i in keep {
+            let (id, author, at) = (self.rows[i].id, self.rows[i].author, self.rows[i].created_at);
+            self.as_mut().rust_mut().rows[i] = crate::rows::deleted_placeholder(id, author, at);
+            let idx = self.index(i as i32, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&idx, &idx, &Default::default());
+        }
+        self.remove_rows(&remove);
+    }
+
     /// New author names: update affected rows in place.
     fn names(mut self: Pin<&mut Self>, who: HashMap<PublicKey, Who>) {
         // Only people whose name, picture or shape is new or different:
@@ -550,6 +579,14 @@ impl qobject::Timeline {
                 trusted.insert(me);
             }
             let first = judged_rows(&core, &kind, &page).await;
+            // What's shown (and what rows are about), to look up deletions
+            // of, and to drop when they're deleted.
+            let mut shown: HashSet<EventId> = HashSet::new();
+            let mut lookups: Vec<EventId> = Vec::new();
+            // The latest shown, re-checked now and then for deletions
+            // published since.
+            let mut recent: std::collections::VecDeque<EventId> = Default::default();
+            track(&first, &mut shown, &mut lookups);
             let empty = first.is_empty();
             let (first, names, wants) = paint_prep(&core, first).await;
             let _ = qt.queue(move |mut this| {
@@ -559,8 +596,38 @@ impl qobject::Timeline {
                 this.set_status(empty, if empty { "Looking on your relays…" } else { "" });
             });
             resolve_quotes(&core, &qt, wants);
+            // Threads: the note that was opened, and a placeholder for what it
+            // answers if its author deleted it.
+            let focus_at: Option<Timestamp> = match &kind {
+                FeedKind::Thread(focus) => core.event(focus).await.map(|e| e.created_at),
+                _ => None,
+            };
+            // The people a thread's notes name (p tags): a deletion of a
+            // missing note by one of them is its author's.
+            let mut thread_people: HashSet<PublicKey> = HashSet::new();
+            let mut thread_earliest = Timestamp::now();
+            if let FeedKind::Thread(_) = &kind {
+                for e in page.iter().chain(rest.iter()) {
+                    thread_people.insert(e.pubkey);
+                    thread_people.extend(e.tags.public_keys());
+                    thread_earliest = thread_earliest.min(e.created_at);
+                }
+                let placeholders = deleted_ancestors(&core, &feed, thread_earliest, &thread_people).await;
+                if !placeholders.is_empty() {
+                    let _ = qt.queue(move |mut this| {
+                        this.as_mut().merge(placeholders);
+                    });
+                }
+                // Notes up the thread that couldn't be found: were they deleted?
+                for id in thread_ids(&feed) {
+                    if core.event(&id).await.is_none() && shown.insert(id) {
+                        lookups.push(id);
+                    }
+                }
+            }
             if !rest.is_empty() {
                 let rows = judged_rows(&core, &kind, &rest).await;
+                track(&rows, &mut shown, &mut lookups);
                 let (rows, names, wants) = paint_prep(&core, rows).await;
                 let _ = qt.queue(move |mut this| {
                     this.as_mut().names(names);
@@ -568,6 +635,14 @@ impl qobject::Timeline {
                 });
                 resolve_quotes(&core, &qt, wants);
             }
+            // Ask relays whether any of these were deleted (like Amethyst:
+            // by the ids shown, not by every author's deletions).
+            let mut last_check = Timestamp::now();
+            remember(&mut recent, &lookups);
+            look_up(&core, std::mem::take(&mut lookups), None);
+            // Later rows are looked up a few seconds at a time.
+            let mut lookup_due: Option<tokio::time::Instant> = None;
+            let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK_EVERY, RECHECK_EVERY);
             // Trust changes come in bursts while the graph builds: re-judge
             // at most every couple of seconds.
             let mut trust_due: Option<tokio::time::Instant> = None;
@@ -583,6 +658,19 @@ impl qobject::Timeline {
                         rejudge_now = true;
                         Ok(Ok(CoreEvent::TrustUpdated))
                     }
+                    _ = async { tokio::time::sleep_until(lookup_due.expect("guarded")).await }, if lookup_due.is_some() => {
+                        lookup_due = None;
+                        remember(&mut recent, &lookups);
+                        look_up(&core, std::mem::take(&mut lookups), None);
+                        continue;
+                    }
+                    _ = recheck.tick() => {
+                        // Some slack for clocks and slow relays.
+                        let since = Timestamp::from_secs(last_check.as_secs().saturating_sub(120));
+                        last_check = Timestamp::now();
+                        look_up(&core, recent.iter().copied().filter(|id| shown.contains(id)).collect(), Some(since));
+                        continue;
+                    }
                 };
                 let ev = match next {
                     Ok(ev) => ev,
@@ -594,6 +682,8 @@ impl qobject::Timeline {
                             page = core.feed_page(&feed, Some(until), OLDER_PAGE).await;
                         }
                         let rows = judged_rows(&core, &kind, &page).await;
+                        track(&rows, &mut shown, &mut lookups);
+                        lookup_due.get_or_insert_with(|| tokio::time::Instant::now() + LOOKUP_EVERY);
                         let wants = quote_wants(&rows);
                         let authors: Vec<PublicKey> =
                             rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
@@ -675,9 +765,32 @@ impl qobject::Timeline {
                     }
                     Ok(_) => continue,
                 };
+                // Deletions: drop what their authors deleted.
+                let deletions: Vec<&Event> = batch.iter().filter(|e| e.kind == Kind::EventDeletion).collect();
+                if !deletions.is_empty() {
+                    if focus_at.is_some() {
+                        let placeholders = deleted_ancestors(&core, &feed, thread_earliest, &thread_people).await;
+                        if !placeholders.is_empty()
+                            && qt.queue(move |mut this| { this.as_mut().merge(placeholders); }).is_err()
+                        {
+                            break;
+                        }
+                    }
+                    let gone = deleted_among(&core, &deletions, &shown).await;
+                    if !gone.is_empty() {
+                        shown.retain(|id| !gone.contains(id));
+                        if qt.queue(move |mut this| this.as_mut().drop_deleted(&gone, focus_at)).is_err() {
+                            break;
+                        }
+                    }
+                }
                 let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
                 let matching: Vec<Event> = batch.iter().filter(|e| feed.matches(e)).cloned().collect();
                 let fresh: Vec<Row> = judged_rows(&core, &kind, &matching).await;
+                if !fresh.is_empty() {
+                    track(&fresh, &mut shown, &mut lookups);
+                    lookup_due.get_or_insert_with(|| tokio::time::Instant::now() + LOOKUP_EVERY);
+                }
                 let wants = quote_wants(&fresh);
                 let new_authors: Vec<PublicKey> = fresh
                     .iter()
@@ -723,7 +836,9 @@ impl qobject::Timeline {
         let Some(r) = self.rows.get(index.row() as usize) else { return QVariant::default() };
         let s = |v: &str| QVariant::from(&QString::from(v));
         match role {
-            // Actions apply to the original for reposts.
+            // Actions apply to the original for reposts. A deleted note's
+            // placeholder has nothing to open or act on.
+            ROLE_ID if r.action == crate::rows::DELETED => s(""),
             ROLE_ID => s(&r.target().to_hex()),
             ROLE_AUTHOR => s(&self.names.get(&r.author).cloned().unwrap_or_else(|| short_npub(&r.author))),
             ROLE_CONTENT => s(&r.text),
@@ -940,6 +1055,103 @@ fn quote_wants(rows: &[Row]) -> QuoteWants {
 
 /// Resolve what `quote_wants` found: from the store now, the rest fetched in
 /// the background (using nevent relay hints) and applied when they land.
+/// How long new rows wait before their deletions are looked up together.
+const LOOKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How often an open column asks again about its latest notes.
+const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// How many of the latest shown notes the re-check covers.
+const RECHECK_KEEP: usize = 600;
+
+fn remember(recent: &mut std::collections::VecDeque<EventId>, ids: &[EventId]) {
+    recent.extend(ids.iter().copied());
+    while recent.len() > RECHECK_KEEP {
+        recent.pop_front();
+    }
+}
+
+/// Note rows as shown: their ids and what they're about (a repost's
+/// original, what a like or zap was for). New ones are queued for a
+/// deletion lookup.
+fn track(rows: &[Row], shown: &mut HashSet<EventId>, lookups: &mut Vec<EventId>) {
+    for r in rows {
+        let about = r.subject.into_iter().chain(r.context.as_ref().map(|c| c.id));
+        for id in std::iter::once(r.id).chain(about) {
+            if shown.insert(id) {
+                lookups.push(id);
+            }
+        }
+    }
+}
+
+/// Ask relays for deletions of these ids (in the background). Found ones
+/// are stored and announced, and come back here as deletions.
+fn look_up(core: &std::sync::Arc<nm_core::Core>, ids: Vec<EventId>, since: Option<Timestamp>) {
+    if ids.is_empty() {
+        return;
+    }
+    let core = core.clone();
+    app::spawn(async move { core.look_up_deletions(ids, Vec::new(), since).await });
+}
+
+/// Which shown events these deletions removed: gone from the store, and
+/// deleted by their own author (the store checked).
+async fn deleted_among(
+    core: &std::sync::Arc<nm_core::Core>,
+    deletions: &[&Event],
+    shown: &HashSet<EventId>,
+) -> HashSet<EventId> {
+    // An address deletion names no ids: check everything shown.
+    let by_address = deletions.iter().any(|d| d.tags.coordinates().next().is_some());
+    let candidates: Vec<EventId> = if by_address {
+        shown.iter().copied().collect()
+    } else {
+        deletions.iter().flat_map(|d| d.tags.event_ids()).filter(|id| shown.contains(id)).collect()
+    };
+    let mut gone = HashSet::new();
+    for id in candidates {
+        if core.event(&id).await.is_none() && core.store().verified_deleter(&id).await.is_some() {
+            gone.insert(id);
+        }
+    }
+    gone
+}
+
+/// The notes a thread asked for by id: the opened note and what it answers.
+fn thread_ids(feed: &nm_core::Feed) -> Vec<EventId> {
+    feed.filters.first().and_then(|f| f.ids.as_ref()).map(|s| s.iter().copied().collect()).unwrap_or_default()
+}
+
+/// A thread whose walk up stopped at a note its author deleted: a
+/// placeholder for it at the top, so the replies under it make sense.
+/// A missing note counts as deleted by its author if that deletion was
+/// verified here, or (never seen here) the deleter is someone the thread's
+/// notes name: a stranger's claim doesn't label a note deleted.
+async fn deleted_ancestors(
+    core: &std::sync::Arc<nm_core::Core>,
+    feed: &nm_core::Feed,
+    earliest: Timestamp,
+    people: &HashSet<PublicKey>,
+) -> Vec<Row> {
+    let mut out = Vec::new();
+    for id in thread_ids(feed) {
+        if core.event(&id).await.is_some() {
+            continue;
+        }
+        let deleters = core.store().deleters(&id).await.unwrap_or_default();
+        let who = deleters
+            .iter()
+            .find(|(_, v)| *v)
+            .or_else(|| deleters.iter().find(|(pk, _)| people.contains(pk)))
+            .map(|(pk, _)| *pk);
+        if let Some(author) = who {
+            let at = Timestamp::from_secs(earliest.as_secs().saturating_sub(1));
+            out.push(crate::rows::deleted_placeholder(id, author, at));
+        }
+    }
+    out
+}
+
 fn resolve_quotes(
     core: &std::sync::Arc<nm_core::Core>,
     qt: &cxx_qt::CxxQtThread<qobject::Timeline>,

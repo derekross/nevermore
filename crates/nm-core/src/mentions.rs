@@ -79,7 +79,6 @@ fn mentions_in(text: &str) -> Vec<Mention> {
                 let author = c.public_key.to_hex();
                 vec![("q", c.coordinate.to_string(), first(&c.relays), None), ("p", author, None, None)]
             }
-            _ => continue,
         };
         for item in items.drain(..) {
             if !out.iter().any(|o: &Mention| o.0 == item.0 && o.1 == item.1) {

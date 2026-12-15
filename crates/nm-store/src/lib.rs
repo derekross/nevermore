@@ -222,6 +222,30 @@ impl Store {
         .await
     }
 
+    /// Who published a deletion (NIP-09) naming this event, and whether it
+    /// was verified: the event was here and that was its author. An
+    /// unverified one is only a claim (anyone can name any id); it counts if
+    /// the deleter turns out to be the event's author.
+    pub async fn deleters(&self, id: &EventId) -> Result<Vec<(nostr::prelude::PublicKey, bool)>, DatabaseError> {
+        let id = id.as_bytes().to_vec();
+        let rows: Vec<(Vec<u8>, bool)> = self
+            .reading(move |c| {
+                let mut st = c.prepare("SELECT pubkey, verified FROM deleted_ids WHERE id = ?1").map_err(storage)?;
+                st.query_map([&id], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)? != 0)))
+                    .map_err(storage)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(storage)
+            })
+            .await?;
+        Ok(rows.into_iter().filter_map(|(b, v)| nostr::prelude::PublicKey::from_slice(&b).ok().map(|pk| (pk, v))).collect())
+    }
+
+    /// The verified deleter of this event (its author), if it was deleted
+    /// while it was here.
+    pub async fn verified_deleter(&self, id: &EventId) -> Option<nostr::prelude::PublicKey> {
+        self.deleters(id).await.ok()?.into_iter().find(|(_, v)| *v).map(|(pk, _)| pk)
+    }
+
     /// Save a private value.
     pub async fn set_value(&self, scope: &str, key: &str, value: &str) -> Result<(), DatabaseError> {
         let (scope, key, value) = (scope.to_string(), key.to_string(), value.to_string());
@@ -456,8 +480,11 @@ fn save_in(outer: &mut rusqlite::Transaction<'_>, event: &Event) -> Result<SaveE
     if exists {
         return reject(Duplicate);
     }
+    // Only a deletion by the event's own author counts: anyone can publish a
+    // deletion naming an id we haven't seen yet, and that mustn't block the
+    // real author's event when it arrives.
     let deleted: bool = tx
-        .query_row("SELECT 1 FROM deleted_ids WHERE id = ?1", [&id], |_| Ok(()))
+        .query_row("SELECT 1 FROM deleted_ids WHERE id = ?1 AND pubkey = ?2", params![&id, &author], |_| Ok(()))
         .optional()
         .map_err(storage)?
         .is_some();
@@ -517,8 +544,12 @@ fn save_in(outer: &mut rusqlite::Transaction<'_>, event: &Event) -> Result<SaveE
                 Some((_, ts)) if ts > created => {} // newer than the deletion: keep
                 Some(_) => {
                     tx.execute("DELETE FROM events WHERE id = ?1", [&t]).map_err(storage)?;
-                    tx.execute("INSERT OR IGNORE INTO deleted_ids (id, pubkey) VALUES (?1, ?2)", params![t, author])
-                        .map_err(storage)?;
+                    tx.execute(
+                        "INSERT INTO deleted_ids (id, pubkey, verified) VALUES (?1, ?2, 1)
+                         ON CONFLICT (id, pubkey) DO UPDATE SET verified = 1",
+                        params![t, author],
+                    )
+                    .map_err(storage)?;
                 }
                 // Not seen yet: remember it, so it can't be stored later.
                 None => {
@@ -815,11 +846,11 @@ impl NostrDatabase for Store {
                 if saved.is_some() {
                     return Ok(DatabaseEventStatus::Saved);
                 }
-                let deleted = c
-                    .query_row("SELECT 1 FROM deleted_ids WHERE id = ?1", [&id], |_| Ok(()))
-                    .optional()
-                    .map_err(storage)?;
-                Ok(if deleted.is_some() { DatabaseEventStatus::Deleted } else { DatabaseEventStatus::NotExistent })
+                // A recorded deletion isn't reported here: without the event
+                // we can't tell whether its author made it (anyone can
+                // publish a deletion naming any id). Saving checks that, and
+                // refuses events their own author deleted.
+                Ok(DatabaseEventStatus::NotExistent)
             })
             .await
         })

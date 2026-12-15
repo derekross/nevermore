@@ -16,6 +16,7 @@ pub mod colform;
 pub mod compose;
 pub mod conversation;
 pub mod decks;
+mod deletions;
 pub mod describe;
 pub mod dms;
 pub mod dvm;
@@ -239,6 +240,9 @@ pub struct Core {
     /// Where sensitive changes go to be confirmed before signing (the
     /// app's dialog). None: nothing to ask (tests, headless).
     confirmer: std::sync::RwLock<Option<tokio::sync::mpsc::UnboundedSender<ConfirmRequest>>>,
+    /// Deletions: where your own events were seen, and deleted events to
+    /// tell relays about again.
+    deletions: deletions::DeletionState,
 }
 
 /// A sensitive change waiting for you to confirm it before it's signed.
@@ -340,6 +344,7 @@ impl Core {
             embedder_download: tokio::sync::Mutex::new(()),
             nspam_jobs,
             confirmer: std::sync::RwLock::new(None),
+            deletions: Default::default(),
         });
         tokio::spawn(trust::nspam_worker(Arc::downgrade(&core), nspam_queue));
         core.load_safelist().await;
@@ -520,6 +525,8 @@ impl Core {
             // Which relay delivered each note first (for the flood tally).
             let mut origins: Vec<(RelayUrl, Event)> = Vec::new();
             let mut tick = tokio::time::interval(Duration::from_millis(100));
+            // The signed-in account (refreshed each tick).
+            let mut me: Option<PublicKey> = None;
             loop {
                 tokio::select! {
                     n = notifications.next() => match n {
@@ -533,13 +540,26 @@ impl Core {
                         // Say why a relay stopped a subscription (columns
                         // catch up on their own; this is for diagnosis).
                         Some(ClientNotification::Message { relay_url, message }) => {
-                            if let RelayMessage::Closed { subscription_id, message } = message.as_ref() {
-                                tracing::info!("{relay_url} closed subscription {subscription_id}: {message}");
+                            match message.as_ref() {
+                                RelayMessage::Closed { subscription_id, message } => {
+                                    tracing::info!("{relay_url} closed subscription {subscription_id}: {message}");
+                                }
+                                // Every copy, from every relay (stored or not):
+                                // where your own events live, and relays still
+                                // serving something its author deleted.
+                                RelayMessage::Event { event, .. } => {
+                                    if me.is_some_and(|m| m == event.pubkey) {
+                                        self.seen_own(event.id, &relay_url);
+                                    }
+                                    self.resend_deletion_if_deleted(&relay_url, event.id);
+                                }
+                                _ => {}
                             }
                         }
 
                     },
                     _ = tick.tick() => {
+                        me = self.account().await;
                         if !origins.is_empty() {
                             let noisy: Vec<RelayUrl> = {
                                 let mut t = self.trust.write().await;
@@ -567,6 +587,12 @@ impl Core {
                             if !wraps.is_empty() {
                                 let core = self.clone();
                                 tokio::spawn(async move { core.open_wraps(wraps).await });
+                            }
+                            let deletions: Vec<Event> =
+                                batch.iter().filter(|e| e.kind == Kind::EventDeletion).cloned().collect();
+                            if !deletions.is_empty() {
+                                let core = self.clone();
+                                tokio::spawn(async move { core.note_deletions(&deletions).await });
                             }
                             if batch.iter().any(|e| e.kind == Kind::MuteList) {
                                 let core = self.clone();

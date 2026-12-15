@@ -552,6 +552,12 @@ Window {
     // Used by note and profile menus.
     function openReport(pubkey, eventId, name) { reportDialog.openFor(pubkey, eventId, name) }
     function openZap(pubkey, eventId, name) { zapDialog.openFor(pubkey, eventId, name) }
+    /// Delete one of your own posts, after saying what deleting can and can't do.
+    function confirmDelete(eventId, what) {
+        deleteConfirm.ask("Delete this " + what + "?",
+            "Nevermore removes it here and asks your relays, and the relays it was seen on, to delete it. There's no guarantee: some relays and apps may keep a copy.",
+            "Delete", "", () => Actions.deleteEvent(eventId))
+    }
     /// Write a note that quotes a stream, room or other address (naddr1…).
     function quoteAddress(naddr, title, author) { composer.quoteAddress(naddr, title, author) }
     function openQuote(eventId, pubkey, author, text) { composer.quoteNote(eventId, pubkey, author, text) }

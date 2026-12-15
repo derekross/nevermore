@@ -100,8 +100,38 @@ async fn deletion_only_by_author_and_is_permanent() {
     let delete = note(&alice, 5, "", T + 2, vec![Tag::event(post.id)]);
     assert!(s.save_event(&delete).await.unwrap().is_success());
     assert!(s.event_by_id(&post.id).await.unwrap().is_none());
-    assert_eq!(s.check_id(&post.id).await.unwrap(), DatabaseEventStatus::Deleted);
+    assert_eq!(s.verified_deleter(&post.id).await, Some(alice.public_key()));
     // A relay sending it again doesn't bring it back.
+    assert_eq!(s.save_event(&post).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Deleted));
+}
+
+#[tokio::test]
+async fn a_stranger_cant_delete_a_note_before_it_arrives() {
+    let s = store();
+    let (alice, mallory) = (Keys::generate(), Keys::generate());
+    let post = note(&alice, 1, "hello", T, vec![]);
+    // Mallory names Alice's note before we've seen it.
+    let forged = note(&mallory, 5, "", T + 1, vec![Tag::event(post.id)]);
+    assert!(s.save_event(&forged).await.unwrap().is_success());
+    // Alice's note still arrives and is kept, and the claim isn't verified.
+    assert!(s.save_event(&post).await.unwrap().is_success());
+    assert!(s.event_by_id(&post.id).await.unwrap().is_some());
+    assert_eq!(s.verified_deleter(&post.id).await, None);
+    // Alice's own deletion still works after Mallory's claim.
+    let delete = note(&alice, 5, "", T + 2, vec![Tag::event(post.id)]);
+    assert!(s.save_event(&delete).await.unwrap().is_success());
+    assert!(s.event_by_id(&post.id).await.unwrap().is_none());
+    assert_eq!(s.verified_deleter(&post.id).await, Some(alice.public_key()));
+    assert_eq!(s.save_event(&post).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Deleted));
+}
+
+#[tokio::test]
+async fn the_author_can_delete_a_note_before_it_arrives() {
+    let s = store();
+    let alice = Keys::generate();
+    let post = note(&alice, 1, "oops", T, vec![]);
+    let delete = note(&alice, 5, "", T + 1, vec![Tag::event(post.id)]);
+    assert!(s.save_event(&delete).await.unwrap().is_success());
     assert_eq!(s.save_event(&post).await.unwrap(), SaveEventStatus::Rejected(RejectedReason::Deleted));
 }
 

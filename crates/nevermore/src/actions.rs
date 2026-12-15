@@ -363,6 +363,11 @@ pub mod qobject {
         /// Take back your reaction (its event id): a NIP-09 deletion.
         #[qinvokable]
         fn unreact(self: Pin<&mut Actions>, reaction_id: &QString);
+        /// Ask relays to delete one of your own posts (NIP-09). It goes from
+        /// here and from open columns at once.
+        #[qinvokable]
+        #[cxx_name = "deleteEvent"]
+        fn delete_event(self: Pin<&mut Actions>, event_id: &QString);
         /// Save your reactions (a JSON array of up to six emoji).
         /// People to suggest while typing `@query`: local first, then (if
         /// allowed in Settings) search relays. Answers in mentionsJson.
@@ -926,6 +931,11 @@ impl qobject::Actions {
     pub fn unreact(self: Pin<&mut Self>, reaction_id: &QString) {
         let Ok(id) = EventId::from_hex(&reaction_id.to_string()) else { return };
         self.run("Took back your reaction", false, move |core, _| async move { core.unreact(&id).await });
+    }
+
+    pub fn delete_event(self: Pin<&mut Self>, event_id: &QString) {
+        let Ok(id) = EventId::from_hex(&event_id.to_string()) else { return };
+        self.run("Asked relays to delete it", false, move |core, _| async move { core.delete_own(&[id]).await });
     }
 
     pub fn suggest_mentions(self: Pin<&mut Self>, query: &QString) {

@@ -133,6 +133,18 @@ const MIGRATIONS: &[&str] = &[
                            WHERE json_extract(j.value, '$[0]') = 'e' ORDER BY j.key DESC LIMIT 1)) AS target
              FROM events e WHERE e.kind IN (6, 7, 16)
          ) WHERE target IS NOT NULL AND length(target) = 32;",
+    // A deletion record per (event, deleter): anyone can name an event we
+    // haven't seen, and only its author's deletion counts once it arrives.
+    // `verified`: the event was here and its author deleted it.
+    "CREATE TABLE deleted_ids_new (
+         id        BLOB NOT NULL,
+         pubkey    BLOB NOT NULL,
+         verified  INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (id, pubkey)
+     ) WITHOUT ROWID;
+     INSERT OR IGNORE INTO deleted_ids_new (id, pubkey) SELECT id, pubkey FROM deleted_ids;
+     DROP TABLE deleted_ids;
+     ALTER TABLE deleted_ids_new RENAME TO deleted_ids;",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

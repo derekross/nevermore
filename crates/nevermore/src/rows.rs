@@ -195,6 +195,35 @@ fn kind_label(kind: u16) -> Option<&'static str> {
     })
 }
 
+/// A note its author deleted, kept in a thread so the replies under it
+/// still make sense. No content, no actions, nothing to open.
+pub fn deleted_placeholder(id: EventId, author: PublicKey, created_at: Timestamp) -> Row {
+    Row {
+        id,
+        author,
+        created_at,
+        posted_at: created_at,
+        text: "This note was deleted by its author.".into(),
+        action: DELETED.into(),
+        content: None,
+        hidden: None,
+        reply_to: None,
+        quoted: Vec::new(),
+        reposted_by: None,
+        subject: None,
+        pow: 0,
+        context: None,
+        kind: 1,
+        card: String::new(),
+        media: Default::default(),
+        reaction_image: None,
+        rank: 0,
+    }
+}
+
+/// The action label of a deleted note's placeholder.
+pub const DELETED: &str = "deleted";
+
 pub fn row(event: &Event) -> Row {
     let (text, action) = match event.kind {
         Kind::LongFormTextNote => {
