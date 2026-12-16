@@ -1,7 +1,6 @@
 package app.nevermore
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,8 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -20,52 +17,48 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import uniffi.nm_mobile.Decks
 
 /**
  * A deck, one column at a time: swipe left and right between its columns,
- * or tap a name in the strip. The deck's name at the top switches decks.
+ * or tap a name in the strip. The menu switches decks.
  */
 @Composable
 fun DeckScreen() {
-    val core = LocalSession.current.core
-    var decks by remember { mutableStateOf<Decks?>(null) }
-    var active by remember { mutableIntStateOf(0) }
+    val session = LocalSession.current
+    val core = session.core
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        val loaded = core.decks()
-        active = loaded.active.toInt().coerceIn(0, (loaded.decks.size - 1).coerceAtLeast(0))
-        decks = loaded
+        if (session.decks == null) {
+            val loaded = core.decks()
+            session.active = loaded.active.toInt().coerceIn(0, (loaded.decks.size - 1).coerceAtLeast(0))
+            session.decks = loaded
+        }
     }
-    val all = decks?.decks ?: return
-    val deck = all.getOrNull(active) ?: return
+    val all = session.decks?.decks ?: return
+    val deck = all.getOrNull(session.active) ?: return
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        var choosing by remember { mutableStateOf(false) }
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Row(
-                Modifier.clickable(enabled = all.size > 1) { choosing = true },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(deck.name, style = MaterialTheme.typography.headlineSmall)
-                if (all.size > 1) Text("  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            DropdownMenu(choosing, { choosing = false }) {
-                all.forEachIndexed { i, d ->
-                    DropdownMenuItem(text = { Text(d.name) }, onClick = { active = i; choosing = false })
-                }
-            }
+        // The menu button and the deck's name both open the menu.
+        Row(
+            Modifier.fillMaxWidth().clickable { scope.launch { session.drawer.open() } }.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("☰", Modifier.padding(end = 14.dp), style = MaterialTheme.typography.titleLarge, color = Skin.muted)
+            Text(deck.name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // Each deck keeps its own place.
         if (deck.columns.isEmpty()) {
@@ -76,7 +69,32 @@ fun DeckScreen() {
             val open = remember { OpenColumns(core) }
             DisposableEffect(Unit) { onDispose { open.closeAll() } }
             val pager = rememberPagerState { deck.columns.size }
-            val scope = rememberCoroutineScope()
+            // Swiping right on the first column, where there's nothing
+            // further left, pulls the menu out.
+            val far = with(LocalDensity.current) { 24.dp.toPx() }
+            val pull = remember {
+                object : NestedScrollConnection {
+                    var pulled = 0f
+
+                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput && pager.currentPage == 0 && consumed.x == 0f && available.x > 0f) {
+                            pulled += available.x
+                            if (pulled > far) {
+                                pulled = 0f
+                                scope.launch { session.drawer.open() }
+                            }
+                        } else if (consumed.x != 0f) {
+                            pulled = 0f
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        pulled = 0f
+                        return Velocity.Zero
+                    }
+                }
+            }
             PrimaryScrollableTabRow(
                 selectedTabIndex = pager.currentPage,
                 edgePadding = 8.dp,
@@ -94,7 +112,7 @@ fun DeckScreen() {
                 }
             }
             HorizontalDivider()
-            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), key = { deck.columns[it].id }) { page ->
+            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f).nestedScroll(pull), key = { deck.columns[it].id }) { page ->
                 val column = deck.columns[page]
                 // Dashboard columns show a summary of something, not a feed.
                 if (column.feed.startsWith("widget:")) WidgetPage(column.feed.removePrefix("widget:")) else ColumnPage(open, column)

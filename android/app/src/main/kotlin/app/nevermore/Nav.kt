@@ -1,10 +1,17 @@
 package app.nevermore
 
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import uniffi.nm_mobile.Decks
 import uniffi.nm_mobile.Mobile
 import uniffi.nm_mobile.NoteRow
 
@@ -23,7 +30,14 @@ class Entry(val screen: Screen, core: Mobile) {
 }
 
 /** The signed-in app: the core, and the stack of screens over the deck. */
-class Session(val core: Mobile, val account: String) {
+class Session(val core: Mobile, val account: String, val signOut: () -> Unit) {
+    /** The slide-out menu. */
+    val drawer = DrawerState(DrawerValue.Closed)
+
+    /** Your decks, and the one on screen. */
+    var decks by mutableStateOf<Decks?>(null)
+    var active by mutableIntStateOf(0)
+
     /** Outlives any one screen: a post still goes out if you leave it. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val stack = mutableStateListOf<Entry>()

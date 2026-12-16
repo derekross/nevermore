@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,26 +52,37 @@ import uniffi.nm_mobile.Person
 @Composable
 fun Shell() {
     val session = LocalSession.current
-    Box(Modifier.fillMaxSize()) {
-        DeckScreen()
-        if (session.stack.isEmpty()) {
-            FloatingActionButton(
-                onClick = { session.open(Screen.Write(null)) },
-                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
-                containerColor = Skin.accent,
-                contentColor = Skin.bg,
-            ) { Text("✎", style = MaterialTheme.typography.titleLarge) }
-        }
-        val top = session.stack.lastOrNull()
-        if (top != null) {
-            BackHandler { session.back() }
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                key(top) {
-                    when (val screen = top.screen) {
-                        is Screen.Thread -> Titled("Thread") { ColumnPage(top.open.of("thread", "thread:${screen.id}")) }
-                        is Screen.Hashtag -> Titled("#${screen.tag}") { ColumnPage(top.open.of("hashtag", "hashtag:${screen.tag}")) }
-                        is Screen.Profile -> ProfileScreen(top, screen.pubkey)
-                        is Screen.Write -> WriteScreen(screen)
+    val scope = rememberCoroutineScope()
+    val onDeck = session.stack.isEmpty()
+    BackHandler(session.drawer.isOpen) { scope.launch { session.drawer.close() } }
+    ModalNavigationDrawer(
+        drawerState = session.drawer,
+        // Closed, it's pulled out from the first column (see DeckScreen),
+        // so swiping between columns stays the pager's.
+        gesturesEnabled = session.drawer.isOpen,
+        drawerContent = { Menu() },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            DeckScreen()
+            if (onDeck) {
+                FloatingActionButton(
+                    onClick = { session.open(Screen.Write(null)) },
+                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
+                    containerColor = Skin.accent,
+                    contentColor = Skin.bg,
+                ) { Text("✎", style = MaterialTheme.typography.titleLarge) }
+            }
+            val top = session.stack.lastOrNull()
+            if (top != null) {
+                BackHandler { session.back() }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    key(top) {
+                        when (val screen = top.screen) {
+                            is Screen.Thread -> Titled("Thread") { ColumnPage(top.open.of("thread", "thread:${screen.id}")) }
+                            is Screen.Hashtag -> Titled("#${screen.tag}") { ColumnPage(top.open.of("hashtag", "hashtag:${screen.tag}")) }
+                            is Screen.Profile -> ProfileScreen(top, screen.pubkey)
+                            is Screen.Write -> WriteScreen(screen)
+                        }
                     }
                 }
             }

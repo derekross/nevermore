@@ -94,6 +94,18 @@ private sealed interface Stage {
 private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
     val context = LocalContext.current
     var stage by remember { mutableStateOf<Stage>(Stage.Starting("Opening Nevermore…")) }
+    val scope = rememberCoroutineScope()
+    lateinit var signedIn: (Mobile, String) -> Stage
+    signedIn = { core, account ->
+        Stage.SignedIn(Session(core, account, signOut = {
+            scope.launch {
+                // The background check stops with the session.
+                NotifyWorker.cancel(context.applicationContext)
+                runCatching { core.signOut() }
+                stage = Stage.SignedOut(core)
+            }
+        }))
+    }
 
     LaunchedEffect(Unit) {
         stage = try {
@@ -101,7 +113,7 @@ private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
             stage = Stage.Starting("Reaching your signer…")
             val account = core.restoreSession()
                 ?: givenLink.takeIf { it.isNotEmpty() }?.let { core.signInWithBunker(it) }
-            if (account != null) Stage.SignedIn(Session(core, account)) else Stage.SignedOut(core)
+            if (account != null) signedIn(core, account) else Stage.SignedOut(core)
         } catch (e: Exception) {
             Stage.Failed(e.said("Nevermore couldn't start"))
         }
@@ -115,7 +127,7 @@ private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
             Text(s.what, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is Stage.Failed -> Centered { Text(s.why, color = MaterialTheme.colorScheme.error) }
-        is Stage.SignedOut -> SignIn(s.core, signer) { account -> stage = Stage.SignedIn(Session(s.core, account)) }
+        is Stage.SignedOut -> SignIn(s.core, signer) { account -> stage = signedIn(s.core, account) }
         is Stage.SignedIn -> CompositionLocalProvider(LocalSession provides s.session) { Shell() }
     }
 }
