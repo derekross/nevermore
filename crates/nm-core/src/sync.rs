@@ -92,19 +92,57 @@ impl Core {
     /// Fetch your synced decks and prefs; apply any that are newer than the
     /// local copy. Returns what was applied.
     pub async fn pull_synced(self: &Arc<Self>) -> Vec<&'static str> {
-        let mut applied = Vec::new();
-        let Some(me) = self.account().await else { return applied };
-        if !self.prefs().await.sync_settings {
-            return applied;
-        }
-        let filter = Filter::new().author(me).kind(Kind::ApplicationSpecificData).identifiers([D_DECKS, D_PREFS]);
-        if let Ok(events) = self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)).await {
-            for e in events.iter() {
-                let _ = self.store.save_event(e).await;
+        self.pull_synced_once().await.0
+    }
+
+    /// Pull at sign-in, and again a few times if it couldn't finish: on a
+    /// new device the relays may not have answered yet, or your signer may
+    /// still be waiting for you to allow decryption.
+    pub(crate) async fn pull_synced_until_done(self: &Arc<Self>) {
+        let account = self.account().await;
+        for wait in [0u64, 15, 45, 120] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            if account.is_none() || self.account().await != account {
+                return;
+            }
+            let (applied, done) = self.pull_synced_once().await;
+            if !applied.is_empty() {
+                tracing::info!("synced from another device: {applied:?}");
+            }
+            if done {
+                return;
             }
         }
-        let Ok(events) = self.store.query(filter).await else { return applied };
-        let Some(signer) = self.signer.read().await.clone() else { return applied };
+    }
+
+    /// One pull: what was applied, and whether it finished (the relays
+    /// answered and everything newer could be read).
+    async fn pull_synced_once(self: &Arc<Self>) -> (Vec<&'static str>, bool) {
+        let (applied, done) = self.pull_synced_inner().await;
+        if !applied.is_empty() {
+            let _ = self.events.send(CoreEvent::Synced);
+        }
+        (applied, done)
+    }
+
+    async fn pull_synced_inner(self: &Arc<Self>) -> (Vec<&'static str>, bool) {
+        let mut applied = Vec::new();
+        let mut done = true;
+        let Some(me) = self.account().await else { return (applied, true) };
+        if !self.prefs().await.sync_settings {
+            return (applied, true);
+        }
+        let filter = Filter::new().author(me).kind(Kind::ApplicationSpecificData).identifiers([D_DECKS, D_PREFS]);
+        match self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)).await {
+            Ok(events) => {
+                for e in events.iter() {
+                    let _ = self.store.save_event(e).await;
+                }
+            }
+            Err(_) => done = false,
+        }
+        let Ok(events) = self.store.query(filter).await else { return (applied, false) };
+        let Some(signer) = self.signer.read().await.clone() else { return (applied, true) };
         for d in [D_DECKS, D_PREFS] {
             let Some(event) = events
                 .iter()
@@ -118,6 +156,7 @@ impl Core {
             }
             let Ok(plain) = signer.nip44_decrypt(&me, &event.content).await else {
                 tracing::warn!("couldn't decrypt synced {d} (does your signer allow decryption?)");
+                done = false;
                 continue;
             };
             let Ok(env) = serde_json::from_str::<Envelope>(&plain) else { continue };
@@ -140,10 +179,7 @@ impl Core {
                 applied.push(d);
             }
         }
-        if !applied.is_empty() {
-            let _ = self.events.send(CoreEvent::Synced);
-        }
-        applied
+        (applied, done)
     }
 }
 

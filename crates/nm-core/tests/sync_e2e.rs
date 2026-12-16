@@ -71,3 +71,62 @@ async fn decks_and_prefs_follow_you_to_another_device() {
     laptop.shutdown().await;
     desktop.shutdown().await;
 }
+
+/// A new device, signed in the way the app signs in (nothing pulls by
+/// hand): the decks arrive on their own and the app is told.
+async fn decks_arrive_after_sign_in(own_relay: bool) {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let mine = common::start_relay();
+    let me = Keys::generate();
+    if own_relay {
+        // Your relay list, on the relays every device starts with, points at
+        // a relay of your own.
+        let c = common::client(&url).await;
+        let list = EventBuilder::new(Kind::RelayList, "")
+            .tag(Tag::parse(["r", mine.url.as_str()]).unwrap())
+            .finalize(&me)
+            .unwrap();
+        c.send_event(&list).await.unwrap();
+    }
+    let (_bunker, link) = common::start_signer(&me, &url);
+    let laptop = device(&format!("laptop-{own_relay}"), &url, &link).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let mut decks = laptop.decks().await;
+    decks.decks.push(nm_core::decks::Deck { id: "x".into(), name: "Build".into(), columns: vec![] });
+    laptop.save_decks(decks).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(8)).await;
+
+    let signer_relay = common::start_relay();
+    let (_bunker2, link2) = common::start_signer(&me, &signer_relay.url);
+    let dir = std::env::temp_dir().join(format!("nm-sync-e2e-phone-{own_relay}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config { paths: Paths { data: dir }, relays: vec![url.to_string()], discovery_relays: vec![] };
+    let phone = Core::start(config, Keyring::in_memory()).await.unwrap();
+    let mut events = phone.subscribe();
+    common::sign_in(&phone, &link2).await;
+    let told = tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            if let Ok(nm_core::CoreEvent::Synced) = events.recv().await {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(told.is_ok(), "the app is told when synced decks arrive");
+    assert_eq!(phone.decks().await.decks.len(), 2);
+    laptop.shutdown().await;
+    phone.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_new_device_gets_your_decks_without_a_restart() {
+    decks_arrive_after_sign_in(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_new_device_gets_decks_kept_on_your_own_relay() {
+    decks_arrive_after_sign_in(true).await;
+}

@@ -17,7 +17,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -48,6 +51,19 @@ fun DeckScreen() {
             val loaded = core.decks()
             session.active = loaded.active.toInt().coerceIn(0, (loaded.decks.size - 1).coerceAtLeast(0))
             session.decks = loaded
+        }
+    }
+    // Decks from your other devices arrive a little after signing in (and
+    // whenever they change there): show them without a restart.
+    LaunchedEffect(Unit) {
+        var seen = 0uL
+        while (true) {
+            seen = core.decksSynced(seen)
+            val synced = runCatching { core.decks() }.getOrNull() ?: continue
+            if (synced != session.decks) {
+                session.active = synced.active.toInt().coerceIn(0, (synced.decks.size - 1).coerceAtLeast(0))
+                session.decks = synced
+            }
         }
     }
     val all = session.decks?.decks ?: return
@@ -97,6 +113,8 @@ fun DeckScreen() {
                     }
                 }
             }
+            // Which column name was tapped last, and when.
+            var tapped by remember { mutableStateOf(-1 to 0L) }
             PrimaryScrollableTabRow(
                 selectedTabIndex = pager.currentPage,
                 edgePadding = 8.dp,
@@ -106,7 +124,16 @@ fun DeckScreen() {
                 deck.columns.forEachIndexed { i, column ->
                     Tab(
                         selected = pager.currentPage == i,
-                        onClick = { scope.launch { pager.animateScrollToPage(i) } },
+                        onClick = {
+                            // A second tap straight after the first: back to the top.
+                            val now = System.currentTimeMillis()
+                            val twice = tapped.first == i && now - tapped.second < 400
+                            tapped = i to now
+                            scope.launch {
+                                if (twice && !column.feed.startsWith("widget:")) open.of(column).list.animateScrollToItem(0)
+                                else pager.animateScrollToPage(i)
+                            }
+                        },
                         selectedContentColor = MaterialTheme.colorScheme.onSurface,
                         unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         text = { Text(column.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },

@@ -22,6 +22,11 @@ say -k 10063 -t server=http://$FROM_PHONE --sec $ME
 say -k 1 -c "Once upon a midnight dreary, from the Rust core on Android" --sec $F
 say -k 1 -c "a note of my own, read from the encrypted store" --sec $ME
 say -k 1 -c "Quoth the raven: it compiles" --sec $F
+# NM_SYNCED=1: decks saved from "another device", waiting to be synced in.
+if [ -n "$NM_SYNCED" ]; then
+    decks='{"v":1,"data":{"active":0,"decks":[{"id":"s1","name":"From my desk","columns":[{"id":"c1","title":"Synced notes","feed":"notes"},{"id":"c2","title":"Notifications","feed":"notifications"}]},{"id":"s2","name":"Second deck","columns":[]}]}}'
+    say -k 30078 -d nevermore/decks -c "$(nak encrypt --sec $ME -p $(nak key public $ME </dev/null) "$decks" </dev/null)" --sec $ME
+fi
 (NOSTR_SECRET_KEY="$ME" setsid nohup nak bunker $RELAY </dev/null > bunker.log 2>&1 & echo $! > bunker.pid)
 for i in $(seq 1 20); do link=$(grep -oE 'bunker://[^ ]+' bunker.log | head -1); [ -n "$link" ] && break; sleep 0.5; done
 link=${link//127.0.0.1/10.0.2.2}

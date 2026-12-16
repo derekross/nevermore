@@ -105,6 +105,8 @@ pub struct Mobile {
     /// The starting deck of an account that hasn't saved any yet (see
     /// `decks::current`), with the account it's for.
     pub(crate) starting_decks: tokio::sync::Mutex<Option<(String, nm_core::decks::Decks)>>,
+    /// Counts the times decks arrived from another device.
+    pub(crate) synced: tokio::sync::watch::Sender<u64>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -125,7 +127,18 @@ impl Mobile {
         }
         let keyring = Keyring::platform(Arc::new(Secrets(secrets)));
         let core = Core::start(config, keyring).await.map_err(failed)?;
-        Ok(Arc::new(Self { core, starting_decks: Default::default() }))
+        let (synced, _) = tokio::sync::watch::channel(0u64);
+        let (count, mut events) = (synced.clone(), core.subscribe());
+        tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(nm_core::CoreEvent::Synced) => count.send_modify(|n| *n += 1),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    _ => {}
+                }
+            }
+        });
+        Ok(Arc::new(Self { core, starting_decks: Default::default(), synced }))
     }
 
     /// The account from last time, if its signer still answers.

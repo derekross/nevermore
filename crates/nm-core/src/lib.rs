@@ -565,12 +565,7 @@ impl Core {
         tokio::spawn(async move { core.refresh_trust().await });
         // Decks and settings from your other devices.
         let core = self.clone();
-        tokio::spawn(async move {
-            let applied = core.pull_synced().await;
-            if !applied.is_empty() {
-                tracing::info!("synced from another device: {applied:?}");
-            }
-        });
+        tokio::spawn(async move { core.pull_synced_until_done().await });
     }
 
     /// Forward newly stored events to the UI in small batches.

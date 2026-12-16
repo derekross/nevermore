@@ -381,6 +381,22 @@ fn apply(decks: &mut SavedDecks, edit: DeckEdit) -> Result<(), MobileError> {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl Mobile {
+    /// Waits until decks or settings have arrived from another device since
+    /// `seen` (0 the first time), and returns the new count to pass next
+    /// time. Read `decks()` again after it returns.
+    pub async fn decks_synced(&self, seen: u64) -> u64 {
+        let mut watch = self.synced.subscribe();
+        loop {
+            let now = *watch.borrow_and_update();
+            if now != seen || watch.changed().await.is_err() {
+                return now;
+            }
+        }
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Mobile {
     /// Change your decks, save them, and sync them to your other devices.
     pub async fn edit_decks(&self, edit: DeckEdit) -> Result<Decks, MobileError> {
         let mut decks = self.current_decks().await;
