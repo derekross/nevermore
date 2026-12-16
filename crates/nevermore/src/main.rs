@@ -6,7 +6,7 @@
 
 // Rows, note text and cards are worked out in nm-view, shared with the
 // Android app.
-use nm_view::{content, kinds, rows};
+use nm_view::{content, kinds, markdown, rows};
 
 mod actions;
 mod app;
@@ -21,7 +21,6 @@ mod emoji;
 mod fuzz;
 mod links;
 mod live;
-mod markdown;
 mod media_cache;
 mod messages;
 mod migration;

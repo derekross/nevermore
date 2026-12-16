@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import uniffi.nm_mobile.Inner
@@ -69,7 +70,9 @@ private fun noteText(pieces: List<Piece>, session: Session): AnnotatedString {
             is Piece.Mention -> withLink(
                 LinkAnnotation.Clickable("mention", TextLinkStyles(mention)) { session.open(Screen.Profile(piece.pubkey)) },
             ) { append("@${piece.name}") }
-            is Piece.Reference -> withStyle(link) { append("↗ ${piece.label}") }
+            is Piece.Reference -> withLink(
+                LinkAnnotation.Clickable("reference", TextLinkStyles(link)) { session.openLink(piece.bech32) },
+            ) { append("↗ ${piece.label}") }
             is Piece.Link -> withLink(LinkAnnotation.Url(piece.url, TextLinkStyles(link))) { append(piece.label) }
             is Piece.Hashtag -> withLink(
                 LinkAnnotation.Clickable("hashtag", TextLinkStyles(link)) { session.open(Screen.Hashtag(piece.tag)) },
@@ -118,12 +121,12 @@ private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" el
 @Composable
 private fun Act(glyph: String, count: String, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.width(76.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
+        Modifier.width(84.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(glyph, color = if (on) Skin.accent else Skin.muted, style = MaterialTheme.typography.titleMedium)
+        Text(glyph, color = if (on) Skin.accent else Skin.muted, fontSize = 23.sp)
         if (count.isNotEmpty()) {
-            Text(" $count", color = if (on) Skin.accent else Skin.muted, style = MaterialTheme.typography.labelMedium)
+            Text(" $count", color = if (on) Skin.accent else Skin.muted, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -144,7 +147,8 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
     var zapping by remember(row.key) { mutableStateOf(false) }
     var failed by remember(row.key) { mutableStateOf("") }
     val live = row.id.isNotEmpty()
-    val openThread = { if (live) session.open(Screen.Thread(row.id)) }
+    // An article opens for reading; its replies are a tap away from there.
+    val openThread = { if (live) session.open(if (row.kind.toInt() == 30023) Screen.Article(row.id) else Screen.Thread(row.id)) }
     val openAuthor = { session.open(Screen.Profile(row.pubkey)) }
 
     Column(

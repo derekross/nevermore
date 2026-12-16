@@ -26,6 +26,8 @@ sealed interface Screen {
     data object Search : Screen
     data object Messages : Screen
     data object EditDecks : Screen
+    /** An article: its id, address (30023:key:d) or link. */
+    data class Article(val at: String) : Screen
     /** Settings, or one of its pages (relays, muted, media, wallet). */
     data class Settings(val page: String = "") : Screen
     data class Chat(val id: String, val name: String) : Screen

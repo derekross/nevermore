@@ -176,14 +176,13 @@ fun WidgetPage(kind: String) {
             }
             "readlater" -> {
                 for (a in list) {
-                    Column(Modifier.fillMaxWidth().border(1.dp, Skin.line).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.fillMaxWidth().border(1.dp, Skin.line).clickable { session.open(Screen.Article(a.optString("id"))) }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(a.optString("title"), style = MaterialTheme.typography.titleMedium)
                         if (a.optString("summary").isNotEmpty()) Text(a.optString("summary"), style = MaterialTheme.typography.bodyMedium, color = Skin.muted)
                         Note("${a.optJSONObject("by")?.optString("name") ?: ""} · ${a.optInt("minutes")} min read")
                     }
                 }
                 if (!busy && list.isEmpty()) Note("Bookmark an article and it shows up here.")
-                // The article reader isn't on the phone yet.
             }
             "searches" -> {
                 for (s in list) {

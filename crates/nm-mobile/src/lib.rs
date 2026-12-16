@@ -55,6 +55,7 @@ impl nm_keyring::SecretStore for Secrets {
 }
 
 mod actions;
+mod article;
 mod column;
 mod compose;
 mod decks;
@@ -66,6 +67,7 @@ mod signer;
 mod wallet;
 
 pub use actions::*;
+pub use article::*;
 pub use column::*;
 pub use compose::*;
 pub use decks::*;

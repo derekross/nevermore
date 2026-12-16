@@ -3392,7 +3392,6 @@ dependencies = [
  "nm-nests",
  "nm-view",
  "notify",
- "pulldown-cmark",
  "qrcode",
  "qt-build-utils",
  "serde",
@@ -3534,6 +3533,8 @@ name = "nm-view"
 version = "0.1.6"
 dependencies = [
  "nm-core",
+ "pulldown-cmark",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

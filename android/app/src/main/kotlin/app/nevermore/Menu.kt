@@ -74,8 +74,21 @@ fun Menu() {
             }
             HorizontalDivider(color = Skin.line)
 
-            Text("Decks", Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp), color = Skin.muted, style = MaterialTheme.typography.labelLarge)
-            session.decks?.decks?.forEachIndexed { i, deck ->
+            // Folded to the deck you're on; tap to see the rest.
+            var unfolded by remember { mutableStateOf(false) }
+            LaunchedEffect(session.drawer.isOpen) { if (!session.drawer.isOpen) unfolded = false }
+            val current = session.decks?.decks?.getOrNull(session.active)
+            Row(
+                Modifier.fillMaxWidth().clickable { unfolded = !unfolded }.padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Decks", color = Skin.muted, style = MaterialTheme.typography.labelLarge)
+                    if (!unfolded) Text(current?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(if (unfolded) "▾" else "▸", color = Skin.muted, style = MaterialTheme.typography.titleMedium)
+            }
+            if (unfolded) session.decks?.decks?.forEachIndexed { i, deck ->
                 val on = i == session.active
                 Row(
                     Modifier.fillMaxWidth()
@@ -89,7 +102,7 @@ fun Menu() {
                 }
             }
 
-            Text(
+            if (unfolded) Text(
                 "Edit decks and columns",
                 Modifier.fillMaxWidth().clickable { close(); session.open(Screen.EditDecks) }.padding(horizontal = 20.dp, vertical = 12.dp),
                 color = Skin.link, style = MaterialTheme.typography.labelLarge,

@@ -6,6 +6,7 @@
 pub mod column;
 pub mod content;
 pub mod kinds;
+pub mod markdown;
 pub mod rows;
 pub mod state;
 pub mod widgets;

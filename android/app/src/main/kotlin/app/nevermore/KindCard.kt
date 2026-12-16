@@ -93,7 +93,8 @@ fun KindCard(json: String, autoload: Boolean) {
                 url.startsWith("thread:") -> ({ session.open(Screen.Thread(url.removePrefix("thread:"))) })
                 url.startsWith("profile:") -> ({ session.open(Screen.Profile(url.removePrefix("profile:"))) })
                 url.startsWith("https://") -> ({ browser.openUri(url) })
-                // Articles, streams and rooms don't have their screens here yet.
+                url.startsWith("article:") -> ({ session.open(Screen.Article(url.removePrefix("article:"))) })
+                // Streams and rooms don't have their screens here yet.
                 else -> null
             }
             if (open != null) {
