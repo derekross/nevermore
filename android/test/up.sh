@@ -14,6 +14,9 @@ say -k 0 -c '{"name":"Edgar"}' --sec $F
 say -k 3 -p $FP --sec $ME
 say -k 10002 -t r=ws://$FROM_PHONE --sec $ME
 say -k 10002 -t r=ws://$FROM_PHONE --sec $F
+# Both take private messages on the local relay.
+say -k 10050 -t relay=ws://$FROM_PHONE --sec $ME
+say -k 10050 -t relay=ws://$FROM_PHONE --sec $F
 # The test account's media server is the local one: uploads stay here.
 say -k 10063 -t server=http://$FROM_PHONE --sec $ME
 say -k 1 -c "Once upon a midnight dreary, from the Rust core on Android" --sec $F

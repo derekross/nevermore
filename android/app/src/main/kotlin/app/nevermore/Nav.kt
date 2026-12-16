@@ -24,6 +24,8 @@ sealed interface Screen {
     data class Profile(val pubkey: String) : Screen
     data class Hashtag(val tag: String) : Screen
     data object Search : Screen
+    data object Messages : Screen
+    data class Chat(val id: String, val name: String) : Screen
     /** A built-in column on its own (notifications, bookmarks). */
     data class Feed(val title: String, val feed: String) : Screen
     /** A new post, a reply to `to`, or a post quoting `quote`. */

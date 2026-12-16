@@ -92,6 +92,7 @@ fun Menu() {
             HorizontalDivider(Modifier.padding(top = 10.dp), color = Skin.line)
             for ((label, screen) in listOf(
                 "Search" to Screen.Search,
+                "Messages" to Screen.Messages,
                 "Notifications" to Screen.Feed("Notifications", "notifications"),
                 "Bookmarks" to Screen.Feed("Bookmarks", "bookmarks"),
             )) {

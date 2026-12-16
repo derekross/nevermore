@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontStyle
@@ -88,6 +89,8 @@ fun Shell() {
                             is Screen.Profile -> ProfileScreen(top, screen.pubkey)
                             is Screen.Write -> Composer(screen)
                             is Screen.Search -> SearchScreen(top)
+                            is Screen.Messages -> MessagesScreen()
+                            is Screen.Chat -> ChatScreen(screen.id, screen.name)
                             is Screen.Feed -> Titled(screen.title) { ColumnPage(top.open.of(screen.feed, screen.feed)) }
                         }
                     }
@@ -116,6 +119,8 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
     var person by remember { mutableStateOf<Person?>(null) }
     var busy by remember { mutableStateOf(false) }
     var unfollowing by remember { mutableStateOf(false) }
+    var zapping by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     LaunchedEffect(pubkey) { person = runCatching { session.core.person(pubkey) }.getOrNull() }
     Titled(person?.name ?: "Profile") {
         ColumnPage(entry.open.of("profile", "profile:$pubkey")) {
@@ -165,6 +170,16 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
                     }
                 }
                 if (who.about.isNotEmpty()) Text(who.about, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!who.me) {
+                        TextButton(onClick = {
+                            runCatching { session.core.conversationWith(pubkey) }.onSuccess { session.open(Screen.Chat(it, who.name)) }
+                        }) { Text("Message") }
+                        TextButton(onClick = { zapping = true }) { Text("⚡ Zap") }
+                    }
+                    TextButton(onClick = { context.copy(who.npub, "Copied their npub") }) { Text("Copy npub") }
+                }
+                if (zapping) ZapDialog(pubkey, who.name, null, { zapping = false })
             }
             HorizontalDivider()
         }
