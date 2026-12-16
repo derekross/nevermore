@@ -156,6 +156,11 @@ pub fn render(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> Vec<Bloc
             Md::Text(t) => {
                 let c = crate::content::parse_with_emoji(&t, &Default::default());
                 html.push_str(&crate::content::to_styled(&c.segs, &name, false));
+                // A note's text ends where it ends; here more of the
+                // sentence follows (bold, a link), so its last space stays.
+                if t.ends_with([' ', '\t']) && !html.ends_with(' ') {
+                    html.push(' ');
+                }
             }
             Md::Code(t) => html.push_str(&format!("<code>{}</code>", escape(&t))),
             // Never render HTML from an article; show it as written.
@@ -284,5 +289,15 @@ mod tests {
     fn reading_time() {
         assert_eq!(reading_minutes("word "), 1);
         assert_eq!(reading_minutes(&"word ".repeat(500)), 3);
+    }
+
+    #[test]
+    fn keeps_the_space_before_bold_and_links() {
+        let html = match &render("Once upon a **midnight** dreary, see [the poem](https://example.com/p).", |_| None)[0]
+        {
+            Block::Html { html } => html.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(html.contains("upon a <b>midnight</b> dreary, see <a "), "{html}");
     }
 }

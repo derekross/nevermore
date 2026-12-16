@@ -1,0 +1,134 @@
+package app.nevermore
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import uniffi.nm_mobile.Column
+import uniffi.nm_mobile.ColumnListener
+import uniffi.nm_mobile.Mobile
+import uniffi.nm_mobile.OpenColumn
+import uniffi.nm_mobile.Snapshot
+
+/** One open column: the core's rows, read whenever they change. */
+class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) {
+    private val _snapshot = MutableStateFlow<Snapshot?>(null)
+    val snapshot: StateFlow<Snapshot?> = _snapshot
+    private val changed = Channel<Unit>(Channel.CONFLATED)
+    private var column: OpenColumn? = null
+
+    /** Where the reader is, kept while the column is open. */
+    val list = LazyListState()
+
+    init {
+        scope.launch {
+            try {
+                val opened = core.openColumn(feed, object : ColumnListener {
+                    override fun changed() {
+                        changed.trySend(Unit)
+                    }
+                })
+                column = opened
+                _snapshot.value = opened.snapshot()
+                // The core reports changes in bursts (a page of notes, then
+                // their names, then their quotes): read once per burst.
+                for (tick in changed) {
+                    delay(60)
+                    _snapshot.value = opened.snapshot()
+                }
+            } catch (e: Exception) {
+                _snapshot.value = Snapshot(false, e.said("Couldn't open this column"), emptyList(), true)
+            }
+        }
+    }
+
+    fun loadOlder() = column?.loadOlder()
+    fun wantCounts(id: String, fresh: Boolean = false) = column?.wantCounts(id, fresh)
+    fun close() {
+        column?.stop()
+        changed.close()
+    }
+}
+
+/** The columns of the deck on screen, opened as they are first shown. */
+class OpenColumns(private val core: Mobile) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val live = HashMap<String, LiveColumn>()
+
+    fun of(column: Column): LiveColumn = of(column.id, column.feed)
+
+    fun of(id: String, feed: String): LiveColumn = live.getOrPut(id) { LiveColumn(scope, core, feed) }
+
+    fun closeAll() {
+        live.values.forEach { it.close() }
+        live.clear()
+        scope.cancel()
+    }
+}
+
+@Composable
+fun ColumnPage(open: OpenColumns, column: Column) = ColumnPage(open.of(column))
+
+/** A column's rows. `header` scrolls away with them (a profile's top). */
+@Composable
+fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null) {
+    val snapshot by live.snapshot.collectAsState()
+    val rows = snapshot?.rows ?: emptyList()
+    val list = live.list
+
+    // Near the end: bring the page before.
+    val nearEnd by remember {
+        derivedStateOf {
+            val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            list.layoutInfo.totalItemsCount > 0 && last >= list.layoutInfo.totalItemsCount - 8
+        }
+    }
+    LaunchedEffect(nearEnd, rows.size) { if (nearEnd && rows.isNotEmpty()) live.loadOlder() }
+
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
+        if (header != null) item(key = "header") { header() }
+        items(rows, key = { it.key }) { row ->
+            LaunchedEffect(row.id) { if (row.id.isNotEmpty()) live.wantCounts(row.id) }
+            NoteCard(row, refresh = { live.wantCounts(row.id, fresh = true) })
+            HorizontalDivider()
+        }
+        val status = snapshot?.status ?: "Loading"
+        if (rows.isEmpty() && status.isNotEmpty()) {
+            item(key = "status") {
+                Text(
+                    status,
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        item(key = "end") { Box(Modifier.navigationBarsPadding().padding(bottom = 80.dp)) }
+    }
+}

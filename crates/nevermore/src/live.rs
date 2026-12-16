@@ -89,21 +89,7 @@ pub struct LiveRust {
     stream: Option<Event>,
 }
 
-fn coordinate(e: &Event) -> Coordinate {
-    Coordinate::new(e.kind, e.pubkey).identifier(e.tags.identifier().unwrap_or_default())
-}
-
-/// The stream or room's `naddr`, with up to two relays from its `relays` tag
-/// so other apps can find it.
-pub(crate) fn share_address(e: &Event) -> String {
-    let relays: Vec<RelayUrl> = e
-        .tags
-        .iter()
-        .find(|t| t.kind() == "relays")
-        .map(|t| t.as_slice().iter().skip(1).filter_map(|u| RelayUrl::parse(u).ok()).take(2).collect())
-        .unwrap_or_default();
-    Nip19Coordinate::new(coordinate(e), relays).to_bech32().unwrap_or_default()
-}
+use crate::kinds::{coordinate, share_address};
 
 fn tag(e: &Event, n: &str) -> String {
     e.tags.iter().find(|t| t.kind() == n).and_then(|t| t.content()).unwrap_or("").to_string()

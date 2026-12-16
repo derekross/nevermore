@@ -1,0 +1,19 @@
+# How Nevermore for Android is listed on Zapstore. Published with zsp
+# (https://github.com/zapstore/zsp), by hand, after a signed release build:
+#   ./build-core.sh && ./gradlew assembleRelease && zsp publish
+repository: https://github.com/derekross/nevermore
+release_source: ./app/build/outputs/apk/release/app-release.apk
+
+name: Nevermore
+summary: A Nostr client built around decks of columns
+description: |
+  Nevermore is a Nostr client built around decks of columns: your feeds,
+  notifications, hashtags, searches, articles, live streams and audio
+  rooms, one swipe apart. Decks and columns sync with Nevermore on the
+  desktop, so the phone picks up where your desk left off.
+
+  Your key stays in your signer (Amber or any NIP-55 signer app, or a
+  remote signer). Private messages are NIP-17. Zaps are paid by a wallet
+  you connect.
+license: MIT
+tags: [nostr, social]

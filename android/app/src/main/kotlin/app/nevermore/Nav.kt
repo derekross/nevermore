@@ -1,0 +1,94 @@
+package app.nevermore
+
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import uniffi.nm_mobile.Decks
+import uniffi.nm_mobile.Draft
+import uniffi.nm_mobile.Mobile
+import uniffi.nm_mobile.NoteRef
+import uniffi.nm_mobile.NoteRow
+import uniffi.nm_mobile.Preview
+
+/** What can be opened over the deck. */
+sealed interface Screen {
+    data class Thread(val id: String) : Screen
+    data class Profile(val pubkey: String) : Screen
+    data class Hashtag(val tag: String) : Screen
+    data object Search : Screen
+    data object Messages : Screen
+    data object EditDecks : Screen
+    /** Start an audio room. */
+    data object NewRoom : Screen
+    data object EditProfile : Screen
+    /** Write an article; `edit`: the address of one of yours to edit. */
+    data class WriteArticle(val edit: String = "", val body: String = "") : Screen
+    data class People(val pubkey: String, val followers: Boolean) : Screen
+    /** A live stream or audio room: its address (30311:key:d) or link. */
+    data class Stream(val address: String) : Screen
+    /** An article: its id, address (30023:key:d) or link. */
+    data class Article(val at: String) : Screen
+    /** Settings, or one of its pages (relays, muted, media, wallet). */
+    data class Settings(val page: String = "") : Screen
+    data class Chat(val id: String, val name: String) : Screen
+    /** A built-in column on its own (notifications, bookmarks). */
+    data class Feed(val title: String, val feed: String) : Screen
+    /** A new post, a reply to `to`, or a post quoting `quote`. */
+    data class Write(val to: NoteRef?, val quote: NoteRef? = null, val draft: Draft? = null) : Screen
+}
+
+/** A note as the composer refers to it (answering or quoting it). */
+fun NoteRow.ref() = NoteRef(id, pubkey, author, text, "")
+
+/** A screen on the stack, with the column it shows kept while it's there. */
+class Entry(val screen: Screen, core: Mobile) {
+    val open = OpenColumns(core)
+}
+
+/** The signed-in app: the core, and the stack of screens over the deck. */
+class Session(
+    val core: Mobile,
+    val account: String,
+    val signOut: () -> Unit,
+    /** Switch to another account on this phone. */
+    val switchTo: (String) -> Unit = {},
+    /** Sign another account in, keeping this one. */
+    val addAccount: () -> Unit = {},
+) {
+    /** The slide-out menu. */
+    val drawer = DrawerState(DrawerValue.Closed)
+
+    /** Your decks, and the one on screen. */
+    var decks by mutableStateOf<Decks?>(null)
+    var active by mutableIntStateOf(0)
+
+    /** The notes you've bookmarked; null until first asked for. */
+    var bookmarks by mutableStateOf<Set<String>?>(null)
+
+    /** Link previews already asked for (null: that page had nothing to show). */
+    val previews = HashMap<String, Preview?>()
+
+    /** Outlives any one screen: a post still goes out if you leave it. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val stack = mutableStateListOf<Entry>()
+
+    fun open(screen: Screen) {
+        // Opening what's already on top (a double tap) does nothing.
+        if (stack.lastOrNull()?.screen == screen) return
+        stack.add(Entry(screen, core))
+    }
+
+    fun back() {
+        stack.removeLastOrNull()?.open?.closeAll()
+    }
+}
+
+val LocalSession = compositionLocalOf<Session> { error("not signed in") }

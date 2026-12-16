@@ -1,5 +1,7 @@
 //! Nevermore never holds a user's secret key. Every signature and every
-//! encryption goes to a NIP-46 remote signer (Opal, nsec.app, Amber, …).
+//! encryption goes to a signer: a NIP-46 remote signer (Opal, nsec.app,
+//! Amber, …) or, on Android, a signer app on the same phone (NIP-55, see
+//! [`DeviceSigner`]).
 //!
 //! Two ways to connect:
 //! - **bunker://** — the signer gives you a link (e.g. `opal bunker`), you paste it.
@@ -55,11 +57,57 @@ fn from_connect(e: ConnectError) -> SignerError {
     }
 }
 
-/// A connected remote signer for one account.
+/// A signer app on the same device (NIP-55 on Android), reached through
+/// the app's platform side. Events and pubkeys cross as JSON and hex.
+/// An `Err` carries what to tell the user ("declined", "not installed").
+pub trait DeviceSigner: Send + Sync + std::fmt::Debug {
+    /// Sign the unsigned event (JSON) as `account`. Returns the signed
+    /// event's JSON, or just its signature (hex).
+    fn sign_event(&self, account: String, unsigned: String) -> DeviceAnswer<'_>;
+    fn nip44_encrypt(&self, account: String, to: String, plaintext: String) -> DeviceAnswer<'_>;
+    fn nip44_decrypt(&self, account: String, from: String, payload: String) -> DeviceAnswer<'_>;
+    fn nip04_decrypt(&self, account: String, from: String, payload: String) -> DeviceAnswer<'_>;
+}
+
+pub type DeviceAnswer<'a> = std::pin::Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
+
+/// What's saved as the connection of an account signed in on the device.
+const DEVICE_LINK: &str = "device:";
+
+#[derive(Debug, Clone)]
+enum Via {
+    Connect(Box<NostrConnect>),
+    Device(std::sync::Arc<dyn DeviceSigner>),
+}
+
+/// A connected signer for one account.
 #[derive(Debug, Clone)]
 pub struct RemoteSigner {
-    connect: NostrConnect,
+    via: Via,
     account: PublicKey,
+}
+
+fn from_device(text: String) -> SignerError {
+    let lower = text.to_lowercase();
+    if lower.contains("reject") || lower.contains("declin") {
+        SignerError::Declined(text)
+    } else {
+        SignerError::Connection(text)
+    }
+}
+
+/// Sign in with the signer app on this device as `account` (what its
+/// `get_public_key` answered). It has to prove it holds that key before
+/// anything is saved.
+pub async fn connect_device(
+    device: std::sync::Arc<dyn DeviceSigner>,
+    account: PublicKey,
+    keyring: &Keyring,
+) -> Result<RemoteSigner, SignerError> {
+    let signer = RemoteSigner { via: Via::Device(device), account };
+    signer.prove().await?;
+    keyring.put(&Secret::SignerConnection { account: account.to_hex() }, DEVICE_LINK)?;
+    Ok(signer)
 }
 
 static PROXY: std::sync::OnceLock<Option<nostr_sdk::proxy::Proxy>> = std::sync::OnceLock::new();
@@ -132,8 +180,13 @@ pub async fn restore(
     account: &PublicKey,
     keyring: &Keyring,
     timeout: Duration,
+    device: Option<std::sync::Arc<dyn DeviceSigner>>,
 ) -> Result<Option<RemoteSigner>, SignerError> {
     let hex = account.to_hex();
+    // Signed in with the signer app on this device.
+    if keyring.get(&Secret::SignerConnection { account: hex.clone() })?.is_some_and(|l| l.as_str() == DEVICE_LINK) {
+        return Ok(device.map(|d| RemoteSigner { via: Via::Device(d), account: *account }));
+    }
     let (Some(link), Some(client_key)) = (
         keyring.get(&Secret::SignerConnection { account: hex.clone() })?,
         keyring.get(&Secret::SignerClientKey { account: hex })?,
@@ -145,7 +198,7 @@ pub async fn restore(
     let connect = NostrConnect::new(uri, client_keys, timeout, relay_options()).map_err(from_connect)?;
     // We already know who this account is; don't trust a different answer.
     connect.non_secure_set_user_public_key(*account).map_err(from_connect)?;
-    Ok(Some(RemoteSigner { connect, account: *account }))
+    Ok(Some(RemoteSigner { via: Via::Connect(Box::new(connect)), account: *account }))
 }
 
 /// Forget an account's signer connection.
@@ -159,29 +212,15 @@ pub fn forget(account: &PublicKey, keyring: &Keyring) -> Result<(), SignerError>
 async fn finish(connect: NostrConnect, client_keys: Keys, keyring: &Keyring) -> Result<RemoteSigner, SignerError> {
     let account = connect.get_public_key_async().await.map_err(from_connect)?;
     tracing::debug!("signer returned the account key");
-    // Which account this is, is only the signer's word so far: a signer
-    // that names someone else's key would be saved as that account's signer
-    // and handed everything encrypted for it. Have it sign something only
-    // that key can: a login event no relay would accept (a random
-    // challenge, for a relay that can't exist).
-    let challenge = hex_secret();
-    let tags = [["relay", "wss://sign-in.nevermore.invalid"], ["challenge", challenge.as_str()]]
-        .into_iter()
-        .filter_map(|t| Tag::parse(t).ok());
-    let proof = EventBuilder::new(Kind::Authentication, "").tags(tags).finalize_unsigned(account);
-    let signed = connect.sign_event_async(proof.clone()).await.map_err(|e| match from_connect(e) {
-        // Not answering, or you saying no at the signer, are what they are.
-        e @ (SignerError::Timeout | SignerError::Declined(_)) => e,
-        _ => SignerError::Unproven,
-    })?;
-    check_signed(&proof, &signed).map_err(|_| SignerError::Unproven)?;
+    let signer = RemoteSigner { via: Via::Connect(Box::new(connect.clone())), account };
+    signer.prove().await?;
     // The bunker form needs no one-time secret, so it can reconnect later.
     let saved = connect.bunker_uri().await.map_err(from_connect)?;
     tracing::debug!("saving signer connection");
     let hex = account.to_hex();
     keyring.put(&Secret::SignerConnection { account: hex.clone() }, &saved.to_string())?;
     keyring.put(&Secret::SignerClientKey { account: hex }, &client_keys.secret_key().to_secret_hex())?;
-    Ok(RemoteSigner { connect, account })
+    Ok(signer)
 }
 
 fn hex_secret() -> String {
@@ -195,28 +234,86 @@ impl RemoteSigner {
         self.account
     }
 
+    /// Which account this is, is only the signer's word so far: a signer
+    /// that names someone else's key would be saved as that account's signer
+    /// and handed everything encrypted for it. Have it sign something only
+    /// that key can: a login event no relay would accept (a random
+    /// challenge, for a relay that can't exist).
+    async fn prove(&self) -> Result<(), SignerError> {
+        let challenge = hex_secret();
+        let tags = [["relay", "wss://sign-in.nevermore.invalid"], ["challenge", challenge.as_str()]]
+            .into_iter()
+            .filter_map(|t| Tag::parse(t).ok());
+        let proof = EventBuilder::new(Kind::Authentication, "").tags(tags).finalize_unsigned(self.account);
+        let signed = self.ask_to_sign(proof.clone()).await.map_err(|e| match e {
+            // Not answering, or you saying no at the signer, are what they are.
+            e @ (SignerError::Timeout | SignerError::Declined(_)) => e,
+            _ => SignerError::Unproven,
+        })?;
+        check_signed(&proof, &signed).map_err(|_| SignerError::Unproven)
+    }
+
+    /// The signer's answer, not yet checked.
+    async fn ask_to_sign(&self, unsigned: UnsignedEvent) -> Result<Event, SignerError> {
+        match &self.via {
+            Via::Connect(connect) => connect.sign_event_async(unsigned).await.map_err(from_connect),
+            Via::Device(device) => {
+                let answer = device.sign_event(self.account.to_hex(), unsigned.as_json()).await.map_err(from_device)?;
+                // Either the whole signed event, or its signature alone.
+                match Event::from_json(answer.trim()) {
+                    Ok(event) => Ok(event),
+                    Err(_) => {
+                        let signature = answer
+                            .trim()
+                            .parse()
+                            .map_err(|_| SignerError::Tampered("the answer is neither an event nor a signature"))?;
+                        unsigned.add_signature(signature).map_err(|_| SignerError::Tampered("invalid id or signature"))
+                    }
+                }
+            }
+        }
+    }
+
     /// Sign an event and check the signer returned exactly that event.
     pub async fn sign(&self, unsigned: UnsignedEvent) -> Result<Event, SignerError> {
         if unsigned.pubkey != self.account {
             return Err(SignerError::Tampered("event is for a different account"));
         }
         check_time(&unsigned, Timestamp::now())?;
-        let signed = self.connect.sign_event_async(unsigned.clone()).await.map_err(from_connect)?;
+        let signed = self.ask_to_sign(unsigned.clone()).await?;
         check_signed(&unsigned, &signed)?;
         Ok(signed)
     }
 
     pub async fn nip44_encrypt(&self, to: &PublicKey, plaintext: &str) -> Result<String, SignerError> {
-        self.connect.nip44_encrypt_async(to, plaintext).await.map_err(from_connect)
+        match &self.via {
+            Via::Connect(connect) => connect.nip44_encrypt_async(to, plaintext).await.map_err(from_connect),
+            Via::Device(device) => device
+                .nip44_encrypt(self.account.to_hex(), to.to_hex(), plaintext.to_owned())
+                .await
+                .map_err(from_device),
+        }
     }
 
     /// Legacy NIP-04 decryption, only for reading old private lists.
     pub async fn nip04_decrypt(&self, from: &PublicKey, payload: &str) -> Result<String, SignerError> {
-        self.connect.nip04_decrypt_async(from, payload).await.map_err(from_connect)
+        match &self.via {
+            Via::Connect(connect) => connect.nip04_decrypt_async(from, payload).await.map_err(from_connect),
+            Via::Device(device) => device
+                .nip04_decrypt(self.account.to_hex(), from.to_hex(), payload.to_owned())
+                .await
+                .map_err(from_device),
+        }
     }
 
     pub async fn nip44_decrypt(&self, from: &PublicKey, payload: &str) -> Result<String, SignerError> {
-        self.connect.nip44_decrypt_async(from, payload).await.map_err(from_connect)
+        match &self.via {
+            Via::Connect(connect) => connect.nip44_decrypt_async(from, payload).await.map_err(from_connect),
+            Via::Device(device) => device
+                .nip44_decrypt(self.account.to_hex(), from.to_hex(), payload.to_owned())
+                .await
+                .map_err(from_device),
+        }
     }
 }
 

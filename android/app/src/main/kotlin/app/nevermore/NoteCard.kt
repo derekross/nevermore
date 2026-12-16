@@ -1,0 +1,291 @@
+package app.nevermore
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import uniffi.nm_mobile.Inner
+import uniffi.nm_mobile.NoteRow
+import uniffi.nm_mobile.Piece
+
+/** "now", "5m", "3h", "2d", "6w": how long ago, as the desktop shows it. */
+fun age(postedAt: ULong): String {
+    val secs = (System.currentTimeMillis() / 1000 - postedAt.toLong()).coerceAtLeast(0)
+    return when {
+        secs < 60 -> "now"
+        secs < 3_600 -> "${secs / 60}m"
+        secs < 86_400 -> "${secs / 3_600}h"
+        secs < 604_800 -> "${secs / 86_400}d"
+        else -> "${secs / 604_800}w"
+    }
+}
+
+@Composable
+private fun noteText(pieces: List<Piece>, session: Session): AnnotatedString {
+    val link = SpanStyle(color = Skin.link)
+    val mention = SpanStyle(color = Skin.link, fontWeight = FontWeight.SemiBold)
+    return buildAnnotatedString {
+        for (piece in pieces) when (piece) {
+            is Piece.Text -> append(piece.text)
+            is Piece.Break -> append('\n')
+            is Piece.Mention -> withLink(
+                LinkAnnotation.Clickable("mention", TextLinkStyles(mention)) { session.open(Screen.Profile(piece.pubkey)) },
+            ) { append("@${piece.name}") }
+            is Piece.Reference -> withLink(
+                LinkAnnotation.Clickable("reference", TextLinkStyles(link)) { session.openLink(piece.bech32) },
+            ) { append("↗ ${piece.label}") }
+            is Piece.Link -> withLink(LinkAnnotation.Url(piece.url, TextLinkStyles(link))) { append(piece.label) }
+            is Piece.Hashtag -> withLink(
+                LinkAnnotation.Clickable("hashtag", TextLinkStyles(link)) { session.open(Screen.Hashtag(piece.tag)) },
+            ) { append("#${piece.tag}") }
+            is Piece.Emoji -> append(":${piece.code}:")
+        }
+    }
+}
+
+@Composable
+private fun Avatar(row: NoteRow, onClick: () -> Unit) {
+    val shape = CircleShape
+    Box(
+        Modifier.size(40.dp).clip(shape).clickable(onClick = onClick).background(Skin.raised).border(1.dp, Skin.line, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Pictures load only for you and people you follow, as on the desktop.
+        if (row.autoload && row.avatar.isNotEmpty()) {
+            AsyncImage(row.avatar, null, Modifier.size(40.dp), contentScale = ContentScale.Crop)
+        } else {
+            Text(row.author.take(1).uppercase(), color = Skin.muted, fontFamily = Skin.display)
+        }
+    }
+}
+
+@Composable
+private fun InnerCard(inner: Inner) {
+    val session = LocalSession.current
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, Skin.line)
+            .clickable(enabled = inner.pubkey.isNotEmpty()) { session.open(Screen.Thread(inner.id)) }
+            .padding(10.dp),
+    ) {
+        if (inner.pubkey.isEmpty()) {
+            Text("Loading the note…", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(inner.author, style = MaterialTheme.typography.labelMedium, color = Skin.muted)
+            Text(inner.text, style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" else "${n / 1000u}.${(n % 1000u) / 100u}k"
+
+/** One of the buttons under a note. */
+@Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.width(84.dp).clip(CircleShape).combinedClickable(enabled = enabled, onLongClick = onLong, onClick = onClick).semantics { contentDescription = label }.padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, if (on) Skin.accent else Skin.muted, 23.dp, filled = on && icon == Glyph.heart)
+        if (count.isNotEmpty()) {
+            Text(" $count", color = if (on) Skin.accent else Skin.muted, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/**
+ * A row of a column. `refresh` re-reads the note's counts after you act on
+ * it. Until they arrive, what you just did shows at once.
+ */
+@Composable
+fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
+    val session = LocalSession.current
+    var shown by rememberSaveable(row.key) { mutableStateOf(false) }
+    var loadMedia by rememberSaveable(row.key) { mutableStateOf(false) }
+    // What you did here before the counts caught up: null = as counts say.
+    var liked by remember(row.key) { mutableStateOf<Boolean?>(null) }
+    var reposted by remember(row.key) { mutableStateOf(false) }
+    var asking by remember(row.key) { mutableStateOf(false) }
+    var zapping by remember(row.key) { mutableStateOf(false) }
+    var reacting by remember(row.key) { mutableStateOf(false) }
+    var failed by remember(row.key) { mutableStateOf("") }
+    val live = row.id.isNotEmpty()
+    // An article opens for reading; its replies are a tap away from there.
+    val openThread = { if (live) session.open(if (row.kind.toInt() == 30023) Screen.Article(row.id) else Screen.Thread(row.id)) }
+    val openAuthor = { session.open(Screen.Profile(row.pubkey)) }
+
+    Column(
+        Modifier.fillMaxWidth().clickable(enabled = live, onClick = openThread).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (row.repostedBy.isNotEmpty()) {
+            Text("${row.repostedBy} reposted", color = Skin.muted, style = MaterialTheme.typography.labelSmall, fontStyle = FontStyle.Italic)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Avatar(row, openAuthor)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        row.author, Modifier.weight(1f, fill = false).clickable(onClick = openAuthor),
+                        style = MaterialTheme.typography.labelLarge, color = Skin.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    val what = if (row.action.isNotEmpty()) " ${row.action}" else ""
+                    Text("$what · ${age(row.postedAt)}", style = MaterialTheme.typography.labelMedium, color = Skin.muted, maxLines = 1)
+                  }
+                    if (live) NoteMenu(row, refresh)
+                }
+                if (row.replyTo.isNotEmpty()) {
+                    Text("replying to ${row.replyTo}", color = Skin.muted, style = MaterialTheme.typography.labelSmall, fontStyle = FontStyle.Italic)
+                }
+                // Collapsed by a trust or spam filter: say why, show on tap.
+                if (row.hidden.isNotEmpty() && !shown) {
+                    Text(
+                        "${row.hidden}. Tap to show.",
+                        Modifier.clickable { shown = true }.padding(bottom = 8.dp),
+                        color = Skin.muted, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodyMedium,
+                    )
+                    return@Column
+                }
+                if (row.pieces.isNotEmpty()) {
+                    Text(noteText(row.pieces, session), style = MaterialTheme.typography.bodyLarge)
+                } else if (row.card.isEmpty() && row.text.isNotEmpty()) {
+                    Text(row.text, style = MaterialTheme.typography.bodyLarge)
+                }
+                // Kinds beyond notes are drawn as a card.
+                if (row.card.isNotEmpty()) KindCard(row.card, row.autoload, if (live) row.id else "")
+                if (row.autoload || loadMedia || Skin.strangerMedia) {
+                    Pictures(row.images)
+                    // The first link's card, when there's no picture or video saying it already.
+                    if (row.link.isNotEmpty() && row.images.isEmpty() && row.videos.isEmpty() && row.card.isEmpty()) LinkCard(row.link)
+                } else if (row.images.isNotEmpty()) {
+                    val n = row.images.size
+                    // Loading a stranger's picture tells their server you're here: it's your call.
+                    Text(
+                        (if (n == 1) "1 picture" else "$n pictures") + " from someone you don't follow. Tap to load.",
+                        Modifier.clickable { loadMedia = true }, color = Skin.link, style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                for (url in row.videos.take(2)) Video(url)
+                for (invoice in row.invoices.take(2)) InvoiceCard(invoice)
+                row.context?.let { InnerCard(it) }
+                for (quote in row.quotes) InnerCard(quote)
+                if (failed.isNotEmpty()) Text(failed, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                // Notes and comments can be answered, reposted and liked.
+                if (live && row.action.isEmpty()) {
+                    val c = row.counts
+                    val mine = c?.mine?.isNotEmpty() == true
+                    val isLiked = liked ?: mine
+                    val likes = (c?.reactions ?: 0u).toInt() + (if (isLiked) 1 else 0) - (if (mine) 1 else 0)
+                    val isReposted = reposted || c?.reposted == true
+                    val reposts = (c?.reposts ?: 0u).toInt() + (if (reposted && c?.reposted != true) 1 else 0)
+                    // The counts caught up with what you did.
+                    LaunchedEffect(mine) { if (liked == mine) liked = null }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Act(Glyph.reply, "Reply", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
+                        Act(Glyph.repost, "Repost", short(reposts.toUInt()), isReposted, !isReposted) { asking = true }
+                        // Hold for other reactions.
+                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }) {
+                            val like = !isLiked
+                            liked = like
+                            failed = ""
+                            session.scope.launch {
+                                try {
+                                    if (like) session.core.react(row.id, "+") else c?.mineId?.takeIf { it.isNotEmpty() }?.let { session.core.unreact(it) }
+                                    refresh()
+                                } catch (e: Exception) {
+                                    liked = null
+                                    failed = e.said("That didn't go through")
+                                }
+                            }
+                        }
+                        Act(Glyph.zap, "Zap", if ((c?.zapSats ?: 0u) > 0u) "${c?.zapSats}" else "", false, true) { zapping = true }
+                        if (reacting) ReactionPicker({ reacting = false }) { emoji ->
+                            reacting = false
+                            liked = true
+                            session.scope.launch {
+                                runCatching { session.core.react(row.id, emoji) }.onFailure { liked = null; failed = it.said("That didn't go through") }
+                                refresh()
+                            }
+                        }
+                    }
+                } else {
+                    Box(Modifier.padding(bottom = 4.dp))
+                }
+            }
+        }
+    }
+    if (zapping) ZapDialog(row.pubkey, row.author, row.id, { zapping = false }, refresh)
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text("Repost this note?") },
+            text = { Text("Your followers will see it from ${row.author}.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    asking = false
+                    reposted = true
+                    failed = ""
+                    session.scope.launch {
+                        try {
+                            session.core.repost(row.id)
+                            refresh()
+                        } catch (e: Exception) {
+                            reposted = false
+                            failed = e.said("The repost didn't go through")
+                        }
+                    }
+                }) { Text("Repost") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { asking = false }) { Text("Cancel") }
+                    // Say something about it instead: your post, with theirs under it.
+                    TextButton(onClick = { asking = false; session.open(Screen.Write(null, quote = row.ref())) }) { Text("Quote") }
+                }
+            },
+        )
+    }
+}

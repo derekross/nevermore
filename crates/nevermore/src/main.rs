@@ -4,22 +4,23 @@
 // stdio, like an assistant using --mcp-bridge, still gets it).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// Rows, note text and cards are worked out in nm-view, shared with the
+// Android app.
+use nm_view::{content, kinds, markdown, rows};
+
 mod actions;
 mod app;
 mod article;
 mod assistant;
 mod clipboard;
 mod confirm;
-mod content;
 mod decks;
 mod editor;
 mod emoji;
 #[cfg(test)]
 mod fuzz;
-mod kinds;
 mod links;
 mod live;
-mod markdown;
 mod media_cache;
 mod messages;
 mod migration;
@@ -30,7 +31,6 @@ mod omarchy_theme;
 mod poll;
 mod profile;
 mod qr;
-mod rows;
 mod rsvp;
 mod session;
 mod spell;

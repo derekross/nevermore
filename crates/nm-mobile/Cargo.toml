@@ -1,0 +1,39 @@
+[package]
+name = "nm-mobile"
+description = "Nevermore's core as a library for the Android app (UniFFI bindings for Kotlin)."
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Only for generating the Kotlin sources on the build machine.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+nm-core = { path = "../nm-core" }
+nm-keyring = { path = "../nm-keyring" }
+nm-view = { path = "../nm-view" }
+nm-signer = { path = "../nm-signer" }
+serde_json = "1"
+# Audio rooms: joining, Opus in and out. The phone plays and records the
+# sound itself (no "device" feature).
+nm-nests = { path = "../nm-nests", default-features = false }
+nostr = { workspace = true }
+tokio.workspace = true
+thiserror.workspace = true
+uniffi = { version = "0.33", features = ["tokio"] }
+
+# Android checks certificates through the system's trust manager, which is
+# reached through the JVM and has to be handed the app's context once.
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-platform-verifier = "0.7"
+jni = { version = "0.22", default-features = false }

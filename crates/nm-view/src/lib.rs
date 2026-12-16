@@ -1,0 +1,12 @@
+//! What Nevermore shows for an event, worked out once for every app:
+//! column rows ([`rows`]), parsed note text ([`content`]) and typed cards
+//! for kinds beyond notes ([`kinds`]). Pure functions over events; the
+//! desktop (Qt) and Android (Compose) apps only draw the results.
+
+pub mod column;
+pub mod content;
+pub mod kinds;
+pub mod markdown;
+pub mod rows;
+pub mod state;
+pub mod widgets;

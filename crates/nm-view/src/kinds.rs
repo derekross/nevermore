@@ -48,6 +48,22 @@ fn cap(s: &str, n: usize) -> String {
 }
 
 /// Media in `imeta` tags (NIP-92 / NIP-68 / NIP-71): (images, videos).
+pub fn coordinate(e: &Event) -> Coordinate {
+    Coordinate::new(e.kind, e.pubkey).identifier(e.tags.identifier().unwrap_or_default())
+}
+
+/// The stream or room's `naddr`, with up to two relays from its `relays` tag
+/// so other apps can find it.
+pub fn share_address(e: &Event) -> String {
+    let relays: Vec<RelayUrl> = e
+        .tags
+        .iter()
+        .find(|t| t.kind() == "relays")
+        .map(|t| t.as_slice().iter().skip(1).filter_map(|u| RelayUrl::parse(u).ok()).take(2).collect())
+        .unwrap_or_default();
+    Nip19Coordinate::new(coordinate(e), relays).to_bech32().unwrap_or_default()
+}
+
 pub fn imeta_media(e: &Event) -> (Vec<String>, Vec<String>) {
     let (mut images, mut videos) = (Vec::new(), Vec::new());
     for t in tags(e, "imeta") {
@@ -301,7 +317,7 @@ pub fn card(e: &Event) -> Option<Value> {
             "emoji"
         }
         30311 | 30312 => {
-            put("naddr", json!(crate::live::share_address(e)));
+            put("naddr", json!(share_address(e)));
             put("title", json!(title));
             put("summary", json!(summary));
             put("image", json!(image));

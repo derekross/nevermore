@@ -223,7 +223,7 @@ pub fn escape(s: &str) -> String {
 }
 
 /// Link text for a URL: its real host and a short path.
-fn link_label(url: &Url) -> String {
+pub fn link_label(url: &Url) -> String {
     let host = url.host_str().unwrap_or("link").trim_start_matches("www.");
     let path = url.path().trim_end_matches('/');
     // The host is what says where a link goes, and its end is what counts
@@ -247,10 +247,10 @@ fn link_label(url: &Url) -> String {
 /// display name for a mention.
 /// `show_images`: load custom emoji images (only for trusted authors).
 // "#010203" is a placeholder the note card replaces with the skin's link color.
-pub(crate) const LINK_STYLE: &str = "color:#010203;text-decoration:none";
+pub const LINK_STYLE: &str = "color:#010203;text-decoration:none";
 const MENTION_STYLE: &str = "color:#010203;text-decoration:none;font-weight:600";
 
-pub(crate) fn anchor(href: &str, label: &str, style: &str) -> String {
+pub fn anchor(href: &str, label: &str, style: &str) -> String {
     format!("<a href=\"{}\" style=\"{style}\">{}</a>", escape(href), escape(label))
 }
 
