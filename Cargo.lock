@@ -3459,6 +3459,7 @@ dependencies = [
  "jni 0.22.4",
  "nm-core",
  "nm-keyring",
+ "nm-signer",
  "nm-view",
  "nostr",
  "rustls-platform-verifier",

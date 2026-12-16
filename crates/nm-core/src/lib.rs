@@ -221,6 +221,8 @@ pub struct Core {
     keyring: Arc<Keyring>,
     accounts: RwLock<Accounts>,
     signer: RwLock<Option<RemoteSigner>>,
+    /// The signer app on this device (Android), when the app has one.
+    device_signer: std::sync::RwLock<Option<Arc<dyn nm_signer::DeviceSigner>>>,
     /// NIP-42 sign-in, for relays you've allowed.
     auth: relay_auth::AuthGate,
     /// The proxy settings this session started with.
@@ -356,6 +358,7 @@ impl Core {
             keyring: Arc::new(keyring),
             accounts: RwLock::new(accounts),
             signer: RwLock::new(None),
+            device_signer: std::sync::RwLock::new(None),
             auth,
             network_saved: std::sync::RwLock::new(network.clone()),
             network,
@@ -411,10 +414,27 @@ impl Core {
     /// Reconnect the last active account's signer, if one was saved.
     pub async fn restore_session(self: &Arc<Self>) -> Result<Option<PublicKey>, CoreError> {
         let Some(active) = self.accounts.read().await.active() else { return Ok(None) };
-        match nm_signer::restore(&active, &self.keyring, nm_signer::DEFAULT_TIMEOUT).await? {
+        match nm_signer::restore(&active, &self.keyring, nm_signer::DEFAULT_TIMEOUT, self.device_signer()).await? {
             Some(signer) => Ok(Some(self.signed_in(signer).await)),
             None => Ok(None),
         }
+    }
+
+    /// The signer app on this device (NIP-55), set once by the Android app.
+    pub fn set_device_signer(&self, device: Arc<dyn nm_signer::DeviceSigner>) {
+        *self.device_signer.write().unwrap() = Some(device);
+    }
+
+    pub(crate) fn device_signer(&self) -> Option<Arc<dyn nm_signer::DeviceSigner>> {
+        self.device_signer.read().unwrap().clone()
+    }
+
+    /// Sign in as `account` with the signer app on this device. It has to
+    /// sign a challenge as that account first.
+    pub async fn sign_in_with_device(self: &Arc<Self>, account: PublicKey) -> Result<PublicKey, CoreError> {
+        let device = self.device_signer().ok_or(CoreError::SignedOut)?;
+        let signer = nm_signer::connect_device(device, account, &self.keyring).await?;
+        Ok(self.signed_in(signer).await)
     }
 
     pub async fn sign_in_with_bunker(self: &Arc<Self>, link: &str) -> Result<PublicKey, CoreError> {

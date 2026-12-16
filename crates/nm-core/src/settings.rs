@@ -132,7 +132,7 @@ impl Core {
 
     /// Switch to another saved account using its saved signer connection.
     pub async fn switch_account(self: &Arc<Self>, account: &PublicKey) -> Result<(), CoreError> {
-        match nm_signer::restore(account, &self.keyring, nm_signer::DEFAULT_TIMEOUT).await? {
+        match nm_signer::restore(account, &self.keyring, nm_signer::DEFAULT_TIMEOUT, self.device_signer()).await? {
             Some(signer) => {
                 self.signed_in(signer).await;
                 Ok(())

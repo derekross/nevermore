@@ -47,9 +47,11 @@ impl nm_keyring::SecretStore for Secrets {
 
 mod actions;
 mod column;
+mod signer;
 
 pub use actions::*;
 pub use column::*;
+pub use signer::*;
 
 #[derive(uniffi::Object)]
 pub struct Mobile {

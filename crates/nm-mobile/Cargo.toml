@@ -22,6 +22,7 @@ bindgen = ["uniffi/cli"]
 nm-core = { path = "../nm-core" }
 nm-keyring = { path = "../nm-keyring" }
 nm-view = { path = "../nm-view" }
+nm-signer = { path = "../nm-signer" }
 nostr = { workspace = true }
 tokio.workspace = true
 thiserror.workspace = true

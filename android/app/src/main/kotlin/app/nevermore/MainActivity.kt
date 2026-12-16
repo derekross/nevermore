@@ -28,7 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.nm_mobile.Mobile
 import java.io.File
 
@@ -39,6 +41,7 @@ class MainActivity : ComponentActivity() {
         Native.init(applicationContext)
         val data = File(filesDir, "nevermore").apply { mkdirs() }
         val secrets = KeystoreSecrets(applicationContext)
+        val signer = SignerApp(applicationContext).also { it.attach(this) }
         // Debug builds only: point at a test relay and sign in from the
         // command line (am start … -e relay <url> -e bunker <link>).
         val debug = BuildConfig.DEBUG
@@ -47,7 +50,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             NevermoreTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    App(data.absolutePath, relays, secrets, link)
+                    App(data.absolutePath, relays, secrets, signer, link)
                 }
             }
         }
@@ -62,12 +65,13 @@ private sealed interface Stage {
 }
 
 @Composable
-private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets, givenLink: String) {
+private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets, signer: SignerApp, givenLink: String) {
     var stage by remember { mutableStateOf<Stage>(Stage.Starting("Opening Nevermore…")) }
 
     LaunchedEffect(Unit) {
         stage = try {
             val core = Mobile.start(dataDir, relays, secrets)
+            core.setPhoneSigner(signer)
             stage = Stage.Starting("Reaching your signer…")
             val account = core.restoreSession()
                 ?: givenLink.takeIf { it.isNotEmpty() }?.let { core.signInWithBunker(it) }
@@ -83,7 +87,7 @@ private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets,
             Text(s.what, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is Stage.Failed -> Centered { Text(s.why, color = MaterialTheme.colorScheme.error) }
-        is Stage.SignedOut -> SignIn(s.core) { account -> stage = Stage.SignedIn(Session(s.core, account)) }
+        is Stage.SignedOut -> SignIn(s.core, signer) { account -> stage = Stage.SignedIn(Session(s.core, account)) }
         is Stage.SignedIn -> CompositionLocalProvider(LocalSession provides s.session) { Shell() }
     }
 }
@@ -96,7 +100,7 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SignIn(core: Mobile, done: (String) -> Unit) {
+private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -107,9 +111,30 @@ private fun SignIn(core: Mobile, done: (String) -> Unit) {
     ) {
         Text("Nevermore", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Sign in with a remote signer. Your key stays in the signer; Nevermore never sees it.",
+            "Sign in with a signer. Your key stays in the signer; Nevermore never sees it.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (signer.installed()) {
+            Button(
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    busy = true
+                    error = ""
+                    scope.launch {
+                        try {
+                            // The signer app opens; this waits off the main thread.
+                            val account = withContext(Dispatchers.IO) { signer.askForAccount() }
+                            done(core.signInWithPhoneSigner(account))
+                        } catch (e: Exception) {
+                            error = e.said("Sign-in failed")
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text("Sign in with your signer app") }
+            Text("Or with a remote signer:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         OutlinedTextField(
             link, { link = it; error = "" }, Modifier.fillMaxWidth(),
             label = { Text("bunker:// link") }, singleLine = true, enabled = !busy,

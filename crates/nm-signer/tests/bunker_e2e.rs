@@ -104,7 +104,7 @@ async fn bunker_login_sign_encrypt_and_restore() {
     assert!(matches!(signer.sign(wrong).await, Err(SignerError::Tampered(_))));
 
     // The saved connection reconnects after a "restart" without the one-time secret.
-    let again = restore(&user.public_key(), &keyring, Duration::from_secs(20)).await.unwrap().unwrap();
+    let again = restore(&user.public_key(), &keyring, Duration::from_secs(20), None).await.unwrap().unwrap();
     let e2 = again
         .sign(EventBuilder::new(Kind::TextNote, "after restart").finalize_unsigned(user.public_key()))
         .await
@@ -168,6 +168,6 @@ async fn a_signer_claiming_someone_elses_key_is_refused() {
     let link = format!("bunker://{}?relay={url}", liar.public_key().to_hex());
     let refused = connect_bunker(&link, &keyring, Duration::from_secs(20)).await;
     assert!(matches!(refused, Err(SignerError::Unproven)), "{:?}", refused.map(|s| s.account()));
-    let saved = restore(&victim.public_key(), &keyring, Duration::from_secs(5)).await.unwrap();
+    let saved = restore(&victim.public_key(), &keyring, Duration::from_secs(5), None).await.unwrap();
     assert!(saved.is_none(), "nothing was saved for the account it claimed");
 }
