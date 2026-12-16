@@ -141,6 +141,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
     var liked by remember(row.key) { mutableStateOf<Boolean?>(null) }
     var reposted by remember(row.key) { mutableStateOf(false) }
     var asking by remember(row.key) { mutableStateOf(false) }
+    var zapping by remember(row.key) { mutableStateOf(false) }
     var failed by remember(row.key) { mutableStateOf("") }
     val live = row.id.isNotEmpty()
     val openThread = { if (live) session.open(Screen.Thread(row.id)) }
@@ -230,7 +231,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                                 }
                             }
                         }
-                        if ((c?.zapSats ?: 0u) > 0u) Text("⚡ ${c?.zapSats}", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                        Act("⚡", if ((c?.zapSats ?: 0u) > 0u) "${c?.zapSats}" else "", false, true) { zapping = true }
                     }
                 } else {
                     Box(Modifier.padding(bottom = 4.dp))
@@ -238,6 +239,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
             }
         }
     }
+    if (zapping) ZapDialog(row.pubkey, row.author, row.id, { zapping = false }, refresh)
     if (asking) {
         AlertDialog(
             onDismissRequest = { asking = false },

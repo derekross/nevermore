@@ -60,6 +60,7 @@ mod compose;
 mod drafts;
 mod notify;
 mod signer;
+mod wallet;
 
 pub use actions::*;
 pub use column::*;
@@ -67,6 +68,7 @@ pub use compose::*;
 pub use drafts::*;
 pub use notify::*;
 pub use signer::*;
+pub use wallet::*;
 
 /// Run `work` on the core's own threads and wait for it.
 ///
