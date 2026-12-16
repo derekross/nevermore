@@ -130,9 +130,10 @@ fun Viewer(urls: List<String>, start: Int, close: () -> Unit) {
 /** A video: nothing is fetched until you tap play. */
 @OptIn(UnstableApi::class)
 @Composable
-fun Video(url: String, start: Boolean = false, label: String = "▶  Play video") {
+fun Video(url: String, start: Boolean = false, label: String = "▶  Play video", stream: Playing? = null) {
     val context = LocalContext.current
     var playing by remember(url) { mutableStateOf(start) }
+    val fill = stream?.fills == true
     if (!playing) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Skin.raised).border(1.dp, Skin.line).clickable { playing = true },
@@ -148,11 +149,41 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
         }
     }
     // Scrolled away or closed: the player lets go of the network and the decoder.
-    DisposableEffect(url) { onDispose { player.release() } }
+    DisposableEffect(url) {
+        stream?.playing = true
+        onDispose { stream?.playing = false; player.release() }
+    }
     AndroidView(
-        factory = { PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false) } },
-        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black),
+        factory = {
+            PlayerView(it).apply {
+                this.player = player
+                setShowNextButton(false)
+                setShowPreviousButton(false)
+                if (stream != null) setFullscreenButtonClickListener { full -> stream.full = full }
+            }
+        },
+        // In the small window there's no room for buttons.
+        update = { it.useController = stream?.small != true },
+        modifier = (if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)).background(Color.Black),
     )
+}
+
+/**
+ * How a live stream's player is being shown: full screen, or in the small
+ * window that stays when you leave the app (picture-in-picture).
+ */
+class Playing {
+    /** Asked for with the player's full-screen button. */
+    var full by mutableStateOf(false)
+    /** The app is in its small window. */
+    var small by mutableStateOf(false)
+    var playing by mutableStateOf(false)
+    val fills get() = full || small
+
+    companion object {
+        /** The stream on screen, if one is: the activity asks it when you leave the app. */
+        var current: Playing? = null
+    }
 }
 
 /** What a link points at: its title, site and picture. Tap to open it. */

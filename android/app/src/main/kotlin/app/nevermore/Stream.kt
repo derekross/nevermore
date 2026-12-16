@@ -25,6 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +81,45 @@ fun StreamScreen(address: String) {
         }
     }
     val s = stream
+    // The player moves between the page, full screen and the small window without starting again.
+    val stage = remember(address) { Playing() }
+    val activity = context as? android.app.Activity
+    DisposableEffect(stage) {
+        Playing.current = stage
+        onDispose { if (Playing.current === stage) Playing.current = null }
+    }
+    // Leaving the app while it plays keeps it in a small window (Android 12+ does this by itself once told).
+    LaunchedEffect(stage.playing) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) runCatching {
+            activity?.setPictureInPictureParams(
+                android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).setAutoEnterEnabled(stage.playing).build(),
+            )
+        }
+    }
+    // Full screen: sideways, without the status and navigation bars.
+    DisposableEffect(stage.full) {
+        val window = activity?.window
+        if (stage.full && window != null) {
+            activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (window != null) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = stage.full) { stage.full = false }
+    val video = remember(address) { movableContentOf { url: String, start: Boolean -> Video(url, start = start, label = "▶  Watch", stream = stage) } }
+    val watchable = s != null && !s.room && s.status != "ended" && s.video.isNotEmpty()
+    if (stage.fills && s != null && watchable) {
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black), contentAlignment = Alignment.Center) { video(s.video, true) }
+        return
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onClick = { session.back() })
@@ -106,7 +147,7 @@ fun StreamScreen(address: String) {
                 Modifier.fillMaxWidth().background(Skin.raised).padding(16.dp), color = Skin.muted,
             )
             // A stranger's stream plays when you ask: playing it tells its server you're here.
-            else -> Video(s.video, start = s.trusted, label = "▶  Watch")
+            else -> video(s.video, s.trusted)
         }
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

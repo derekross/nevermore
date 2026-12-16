@@ -42,8 +42,17 @@ import uniffi.nm_mobile.Mobile
 class MainActivity : ComponentActivity() {
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    /** Leaving the app while a stream plays: keep it in a small window (Android 11 and older; newer ones do it themselves). */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (android.os.Build.VERSION.SDK_INT < 31 && Playing.current?.playing == true) runCatching {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        addOnPictureInPictureModeChangedListener { Playing.current?.small = it.isInPictureInPictureMode }
         enableEdgeToEdge()
         Skin.load(this)
         val signer = Engine.signer(this).also { it.attach(this) }
