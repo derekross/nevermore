@@ -106,6 +106,11 @@ fun Menu() {
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = Skin.line)
             Text(
+                "Settings",
+                Modifier.fillMaxWidth().clickable { close(); session.open(Screen.Settings()) }.padding(horizontal = 20.dp, vertical = 14.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
                 "Sign out",
                 Modifier.fillMaxWidth().clickable { leaving = true }.padding(20.dp),
                 color = Skin.danger,

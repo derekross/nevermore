@@ -75,7 +75,7 @@ fun Shell() {
                     onClick = { session.open(Screen.Write(null)) },
                     Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
                     containerColor = Skin.accent,
-                    contentColor = Skin.bg,
+                    contentColor = Skin.onAccent,
                 ) { Text("✎", style = MaterialTheme.typography.titleLarge) }
             }
             val top = session.stack.lastOrNull()
@@ -90,6 +90,7 @@ fun Shell() {
                             is Screen.Write -> Composer(screen)
                             is Screen.Search -> SearchScreen(top)
                             is Screen.Messages -> MessagesScreen()
+                            is Screen.Settings -> SettingsScreen(screen.page)
                             is Screen.Chat -> ChatScreen(screen.id, screen.name)
                             is Screen.Feed -> Titled(screen.title) { ColumnPage(top.open.of(screen.feed, screen.feed)) }
                         }

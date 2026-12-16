@@ -82,8 +82,14 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             NotificationManagerCompat.from(context).notify(1, note)
         }
 
-        /** Keep checking in the background (call when signed in). */
+        /** Stop checking, keeping where it had got to (turned off in settings). */
+        fun pause(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork("notify")
+        }
+
+        /** Keep checking in the background (call when signed in), unless it's turned off. */
         fun schedule(context: Context) {
+            if (!context.getSharedPreferences("notify", Context.MODE_PRIVATE).getBoolean("on", true)) return
             val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             val every = PeriodicWorkRequestBuilder<NotifyWorker>(15, TimeUnit.MINUTES).setConstraints(online).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork("notify", ExistingPeriodicWorkPolicy.KEEP, every)

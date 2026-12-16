@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Skin.load(this)
         val signer = Engine.signer(this).also { it.attach(this) }
         // Debug builds only: point at a test relay and sign in from the
         // command line (am start … -e relay <url> -e bunker <link>).

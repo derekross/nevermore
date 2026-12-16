@@ -187,7 +187,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                 }
                 // Kinds beyond notes are drawn as a card.
                 if (row.card.isNotEmpty()) KindCard(row.card, row.autoload)
-                if (row.autoload || loadMedia) {
+                if (row.autoload || loadMedia || Skin.strangerMedia) {
                     Pictures(row.images)
                     // The first link's card, when there's no picture or video saying it already.
                     if (row.link.isNotEmpty() && row.images.isEmpty() && row.videos.isEmpty() && row.card.isEmpty()) LinkCard(row.link)

@@ -60,6 +60,7 @@ mod compose;
 mod drafts;
 mod messages;
 mod notify;
+mod settings;
 mod signer;
 mod wallet;
 
@@ -69,6 +70,7 @@ pub use compose::*;
 pub use drafts::*;
 pub use messages::*;
 pub use notify::*;
+pub use settings::*;
 pub use signer::*;
 pub use wallet::*;
 

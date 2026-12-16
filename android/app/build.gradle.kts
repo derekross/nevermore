@@ -44,7 +44,7 @@ android {
 // there is one copy in the repository. Android wants lower-case names.
 val copyFonts = tasks.register<Copy>("copyFonts") {
     from("../../crates/nevermore/assets/fonts") {
-        include("IMFellDWPica-Regular.ttf", "IMFellDWPica-Italic.ttf", "Spectral-*.ttf")
+        include("IMFellDWPica-Regular.ttf", "IMFellDWPica-Italic.ttf", "Spectral-*.ttf", "Unbounded-Variable.ttf", "Manrope-Variable.ttf")
     }
     into(layout.buildDirectory.dir("generated/fonts/font"))
     rename { it.lowercase().replace('-', '_') }
