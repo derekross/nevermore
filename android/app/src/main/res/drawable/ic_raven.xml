@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The raven from dist/nevermore.svg, inset for an adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="100" android:viewportHeight="100">
+    <group android:scaleX="0.62" android:scaleY="0.62" android:translateX="17" android:translateY="17">
+        <path android:fillColor="#08070b" android:pathData="M18,84C16,52 34,26 60,24L92,44L62,50C52,53 46,62 46,84Z" />
+        <path android:fillColor="#1a1226" android:pathData="M60,24L92,44L62,50Z" />
+        <path android:fillColor="#ece6f3" android:pathData="M56,37m-4.5,0a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0" />
+        <path android:fillColor="#08070b" android:pathData="M57,37m-2,0a2,2 0,1 1,4 0a2,2 0,1 1,-4 0" />
+    </group>
+</vector>

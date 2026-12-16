@@ -1,6 +1,9 @@
 package app.nevermore
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,33 +30,56 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nm_mobile.Mobile
-import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Native.init(applicationContext)
-        val data = File(filesDir, "nevermore").apply { mkdirs() }
-        val secrets = KeystoreSecrets(applicationContext)
-        val signer = SignerApp(applicationContext).also { it.attach(this) }
+        val signer = Engine.signer(this).also { it.attach(this) }
         // Debug builds only: point at a test relay and sign in from the
         // command line (am start … -e relay <url> -e bunker <link>).
         val debug = BuildConfig.DEBUG
-        val relays = listOfNotNull(intent.getStringExtra("relay").takeIf { debug })
+        if (debug) {
+            intent.getStringExtra("relay")?.let {
+                getSharedPreferences("debug", MODE_PRIVATE).edit().putString("relay", it).commit()
+            }
+        }
         val link = intent.getStringExtra("bunker").takeIf { debug } ?: ""
+        // Debug: am start … --ez check true runs the background check now.
+        if (debug && intent.getBooleanExtra("check", false)) NotifyWorker.checkNow(applicationContext)
         setContent {
             NevermoreTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    App(data.absolutePath, relays, secrets, signer, link)
+                    App(signer, link, onSignedIn = {
+                        NotifyWorker.schedule(applicationContext)
+                        if (Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    })
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Engine.onScreen = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Engine.onScreen = false
+    }
+
+    override fun onDestroy() {
+        Engine.signer(this).detach()
+        super.onDestroy()
     }
 }
 
@@ -65,13 +91,13 @@ private sealed interface Stage {
 }
 
 @Composable
-private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets, signer: SignerApp, givenLink: String) {
+private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
+    val context = LocalContext.current
     var stage by remember { mutableStateOf<Stage>(Stage.Starting("Opening Nevermore…")) }
 
     LaunchedEffect(Unit) {
         stage = try {
-            val core = Mobile.start(dataDir, relays, secrets)
-            core.setPhoneSigner(signer)
+            val core = Engine.core(context)
             stage = Stage.Starting("Reaching your signer…")
             val account = core.restoreSession()
                 ?: givenLink.takeIf { it.isNotEmpty() }?.let { core.signInWithBunker(it) }
@@ -80,6 +106,8 @@ private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets,
             Stage.Failed(e.said("Nevermore couldn't start"))
         }
     }
+
+    LaunchedEffect(stage is Stage.SignedIn) { if (stage is Stage.SignedIn) onSignedIn() }
 
     when (val s = stage) {
         is Stage.Starting -> Centered {

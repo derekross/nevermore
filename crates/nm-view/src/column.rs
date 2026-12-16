@@ -309,7 +309,7 @@ pub async fn feed<S: Sink>(
 
 /// Rows for events, judged by the trust layer for this column. Muted authors
 /// are dropped; collapsed ones carry their reason.
-async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, events: &[Event]) -> Vec<Row> {
+pub async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, events: &[Event]) -> Vec<Row> {
     let policy = kind.policy();
     // Filters that need counts or trust, and the rank for sorted columns.
     let ranks = match kind {

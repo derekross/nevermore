@@ -47,10 +47,12 @@ impl nm_keyring::SecretStore for Secrets {
 
 mod actions;
 mod column;
+mod notify;
 mod signer;
 
 pub use actions::*;
 pub use column::*;
+pub use notify::*;
 pub use signer::*;
 
 #[derive(uniffi::Object)]
