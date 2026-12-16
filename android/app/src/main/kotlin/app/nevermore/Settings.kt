@@ -91,52 +91,55 @@ private fun Go(label: String, hint: String, page: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(page: String) {
-    when (page) {
-        "relays" -> return RelaysPage()
-        "muted" -> return MutedPage()
-        "media" -> return MediaPage()
-        "wallet" -> return WalletPage()
-        "accounts" -> return AccountsPage()
-    }
     val session = LocalSession.current
     val context = LocalContext.current
-    Page("Settings") {
-        Heading("Appearance")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((key, label) in Skin.names) Choice(label, Skin.name == key) { Skin.pick(context, key) }
+    when (page) {
+        "relays" -> RelaysPage()
+        "muted" -> MutedPage()
+        "media" -> MediaPage()
+        "wallet" -> WalletPage()
+        "accounts" -> AccountsPage()
+        "look" -> Page("Appearance") {
+            Heading("Skin")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((key, label) in Skin.names) Choice(label, Skin.name == key) { Skin.pick(context, key) }
+            }
+            Hint(if (Skin.name == "system") "System follows your phone: its wallpaper colours, and light or dark." else "Each device keeps its own skin; this doesn't change the desktop.")
+            Heading("Text size")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((factor, label) in Skin.sizes) Choice(label, Skin.scale == factor) { Skin.size(context, factor) }
+            }
+            Heading("Pictures")
+            Toggle("Load pictures from people I don't follow", "Loading a picture tells its server you're here. Off, they load when you tap.", Skin.strangerMedia) { Skin.loadStrangers(context, it) }
         }
-        Hint(if (Skin.name == "system") "System follows your phone: its wallpaper colours, and light or dark." else "Each device keeps its own skin; this doesn't change the desktop.")
-        Text("Text size", style = MaterialTheme.typography.bodyLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((factor, label) in Skin.sizes) Choice(label, Skin.scale == factor) { Skin.size(context, factor) }
+        "notify" -> Page("Notifications") {
+            val prefs = remember { context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE) }
+            var notify by remember { mutableStateOf(prefs.getBoolean("on", true)) }
+            Toggle("Check for replies, mentions and zaps", "About every 15 minutes while the app is closed. Nothing stays connected in between.", notify) {
+                notify = it
+                prefs.edit().putBoolean("on", it).apply()
+                if (it) NotifyWorker.schedule(context.applicationContext) else NotifyWorker.pause(context.applicationContext)
+            }
+            if (notify && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                Hint("Android isn't letting Nevermore show notifications. Allow them in the phone's settings for this app.")
+            }
         }
-
-        Heading("Notifications")
-        val prefs = remember { context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE) }
-        var notify by remember { mutableStateOf(prefs.getBoolean("on", true)) }
-        Toggle("Check for replies, mentions and zaps", "About every 15 minutes while the app is closed. Nothing stays connected in between.", notify) {
-            notify = it
-            prefs.edit().putBoolean("on", it).apply()
-            if (it) NotifyWorker.schedule(context.applicationContext) else NotifyWorker.pause(context.applicationContext)
+        "about" -> Page("About") {
+            Text("Nevermore ${BuildConfig.VERSION_NAME} for Android", style = MaterialTheme.typography.bodyLarge)
+            Hint("Lenore, the assistant, and the summary column are on the desktop app only.")
         }
-        if (notify && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            Hint("Android isn't letting Nevermore show notifications. Allow them in the phone's settings for this app.")
+        // The front page: every section, one tap away.
+        else -> Page("Settings") {
+            Go("Appearance", "Skin, text size, and whose pictures load.", "look")
+            Go("Notifications", "Checking for replies, mentions and zaps.", "notify")
+            Go("Accounts", "Switch accounts, or add another.", "accounts")
+            Go("Relays", "Where you post, where you're reached, and the rest.", "relays")
+            Go("Media servers", "Where your photos and videos are uploaded.", "media")
+            Go("Muted", "People, words, hashtags and threads you've muted.", "muted")
+            Go("Wallet", "The wallet that pays your zaps.", "wallet")
+            Go("About", "Nevermore ${BuildConfig.VERSION_NAME}", "about")
+            Text("Sign out", Modifier.clickable { session.signOut() }.padding(vertical = 10.dp), color = Skin.danger, style = MaterialTheme.typography.titleMedium)
         }
-
-        Heading("Media")
-        Toggle("Load pictures from people I don't follow", "Loading a picture tells its server you're here. Off, they load when you tap.", Skin.strangerMedia) { Skin.loadStrangers(context, it) }
-        Go("Media servers", "Where your photos and videos are uploaded.", "media")
-
-        Heading("Your account")
-        Go("Accounts", "Switch accounts, or add another.", "accounts")
-        Go("Relays", "Where you post, where you're reached, and the rest.", "relays")
-        Go("Muted", "People, words, hashtags and threads you've muted.", "muted")
-        Go("Wallet", "The wallet that pays your zaps.", "wallet")
-
-        Heading("About")
-        Text("Nevermore ${BuildConfig.VERSION_NAME} for Android", style = MaterialTheme.typography.bodyLarge)
-        Hint("Lenore, the assistant, and the summary column are on the desktop app only.")
-        Text("Sign out", Modifier.clickable { session.signOut() }.padding(vertical = 10.dp), color = Skin.danger, style = MaterialTheme.typography.titleMedium)
     }
 }
 

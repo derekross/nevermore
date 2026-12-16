@@ -33,7 +33,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -97,7 +97,7 @@ fun Composer(screen: Screen.Write) {
     val tabs = when {
         screen.quote != null -> emptyList()
         screen.to != null -> listOf(0 to "Text", 3 to "Voice")
-        else -> listOf(0 to "Note", 1 to "Poll", 2 to "Event", 3 to "Voice", 4 to "Article")
+        else -> listOf(0 to "Note", 1 to "Poll", 2 to "Event", 3 to "Voice", 4 to "Article", 5 to "Room")
     }
     var tab by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -298,12 +298,17 @@ fun Composer(screen: Screen.Write) {
             }
         }
         if (tabs.isNotEmpty()) {
-            PrimaryTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0), containerColor = Skin.bg, divider = {}) {
+            PrimaryScrollableTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0), containerColor = Skin.bg, divider = {}, edgePadding = 0.dp, minTabWidth = 64.dp) {
                 for ((key, name) in tabs) {
                     Tab(tab == key, {
                         if (busy) return@Tab
                         // An article is written in its own editor, starting from what's typed here.
-                        if (key == 4) { session.back(); session.open(Screen.WriteArticle(body = text.text)) } else tab = key
+                        when (key) {
+                            4 -> { session.back(); session.open(Screen.WriteArticle(body = text.text)) }
+                            // A room is started from its own form.
+                            5 -> { session.back(); session.open(Screen.NewRoom) }
+                            else -> tab = key
+                        }
                     }, selectedContentColor = Skin.text, unselectedContentColor = Skin.muted, text = { Text(name) })
                 }
             }

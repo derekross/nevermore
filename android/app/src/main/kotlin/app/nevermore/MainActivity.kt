@@ -114,7 +114,8 @@ private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
             core, account,
             signOut = {
                 scope.launch {
-                    // The background check stops with the session.
+                    // The background check stops with the session, and you leave any room.
+                    Rooms.leave()
                     NotifyWorker.cancel(context.applicationContext)
                     runCatching { core.signOut() }
                     stage = Stage.SignedOut(core)
@@ -122,6 +123,7 @@ private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
             },
             switchTo = { other ->
                 scope.launch {
+                    Rooms.leave()
                     stage = Stage.Starting("Reaching that account's signer…")
                     stage = try {
                         signedIn(core, core.switchAccount(other))

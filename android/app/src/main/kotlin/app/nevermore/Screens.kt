@@ -99,6 +99,7 @@ fun Shell() {
                             is Screen.Search -> SearchScreen(top)
                             is Screen.Messages -> MessagesScreen()
                             is Screen.EditDecks -> DeckEditor()
+                            is Screen.NewRoom -> NewRoomScreen()
                             is Screen.EditProfile -> EditProfileScreen()
                             is Screen.WriteArticle -> ArticleWriter(screen.edit, screen.body)
                             is Screen.People -> PeopleScreen(screen.pubkey, screen.followers)
@@ -111,6 +112,8 @@ fun Shell() {
                     }
                 }
             }
+            // In a room, looking at something else: a way back, and out.
+            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { RoomStrip() }
         }
     }
 }

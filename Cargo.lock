@@ -3458,6 +3458,7 @@ dependencies = [
  "jni 0.22.4",
  "nm-core",
  "nm-keyring",
+ "nm-nests",
  "nm-signer",
  "nm-view",
  "nostr",

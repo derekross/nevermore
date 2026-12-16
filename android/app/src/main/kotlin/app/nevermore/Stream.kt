@@ -137,10 +137,7 @@ fun StreamScreen(address: String) {
             return@Column
         }
         when {
-            s.room -> Column(Modifier.fillMaxWidth().background(Skin.raised).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Listening to rooms isn't on the phone yet.", color = Skin.muted)
-                Text("Listen on the web", Modifier.clickable { runCatching { browser.openUri(s.web) } }, color = Skin.link, style = MaterialTheme.typography.titleMedium)
-            }
+            s.room -> RoomPanel(address)
             s.status == "ended" -> Text("This stream has ended.", Modifier.fillMaxWidth().background(Skin.raised).padding(16.dp), color = Skin.muted)
             s.video.isEmpty() -> Text(
                 if (s.status == "planned") "This stream hasn't started yet." else "This stream doesn't say where its video is.",

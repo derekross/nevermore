@@ -24,6 +24,9 @@ nm-keyring = { path = "../nm-keyring" }
 nm-view = { path = "../nm-view" }
 nm-signer = { path = "../nm-signer" }
 serde_json = "1"
+# Audio rooms: joining, Opus in and out. The phone plays and records the
+# sound itself (no "device" feature).
+nm-nests = { path = "../nm-nests", default-features = false }
 nostr = { workspace = true }
 tokio.workspace = true
 thiserror.workspace = true
