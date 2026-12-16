@@ -40,7 +40,7 @@ private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList
  * the card says (`nm-view`'s `kinds::card`); this draws it.
  */
 @Composable
-fun KindCard(json: String, autoload: Boolean) {
+fun KindCard(json: String, autoload: Boolean, id: String = "") {
     val card = remember(json) { runCatching { JSONObject(json) }.getOrNull() } ?: return
     val session = LocalSession.current
     val browser = LocalUriHandler.current
@@ -62,10 +62,8 @@ fun KindCard(json: String, autoload: Boolean) {
         if (image.isNotEmpty() && autoload) {
             AsyncImage(image, null, Modifier.fillMaxWidth().heightIn(max = 260.dp), contentScale = ContentScale.Crop)
         }
-        // A poll's choices (voting comes later).
-        for (option in card.optJSONArray("options").objects()) {
-            Text(option.optString("label"), Modifier.fillMaxWidth().border(1.dp, Skin.line).padding(10.dp), style = MaterialTheme.typography.bodyMedium)
-        }
+        val options = card.optJSONArray("options").objects()
+        if (options.isNotEmpty() && id.isNotEmpty()) PollBox(id, options, card.optBoolean("multi"))
         val start = card.optLong("start")
         if (start > 0) {
             Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(start * 1000)), color = Skin.link, style = MaterialTheme.typography.labelLarge)
@@ -83,6 +81,7 @@ fun KindCard(json: String, autoload: Boolean) {
             val secs = card.optLong("duration")
             Text(if (secs > 0) "Voice note · ${secs / 60}:${"%02d".format(secs % 60)}" else "Voice note", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
         }
+        if (type == "calendar" && id.isNotEmpty()) AnswerBox(id)
         val meta = card.optJSONArray("meta").strings().filter { it.isNotEmpty() }
         if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
         val source = card.optString("source")

@@ -124,6 +124,11 @@ fun Menu() {
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = Skin.line)
             Text(
+                "Write an article",
+                Modifier.fillMaxWidth().clickable { close(); session.open(Screen.WriteArticle) }.padding(horizontal = 20.dp, vertical = 14.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
                 "Settings",
                 Modifier.fillMaxWidth().clickable { close(); session.open(Screen.Settings()) }.padding(horizontal = 20.dp, vertical = 14.dp),
                 style = MaterialTheme.typography.titleMedium,

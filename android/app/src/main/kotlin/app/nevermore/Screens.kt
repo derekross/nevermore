@@ -91,6 +91,9 @@ fun Shell() {
                             is Screen.Search -> SearchScreen(top)
                             is Screen.Messages -> MessagesScreen()
                             is Screen.EditDecks -> DeckEditor()
+                            is Screen.EditProfile -> EditProfileScreen()
+                            is Screen.WriteArticle -> ArticleWriter()
+                            is Screen.People -> PeopleScreen(screen.pubkey, screen.followers)
                             is Screen.Stream -> StreamScreen(screen.address)
                             is Screen.Article -> ArticleScreen(screen.at)
                             is Screen.Settings -> SettingsScreen(screen.page)
@@ -181,7 +184,12 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
                         }) { Text("Message") }
                         TextButton(onClick = { zapping = true }) { Text("⚡ Zap") }
                     }
+                    if (who.me) TextButton(onClick = { session.open(Screen.EditProfile) }) { Text("Edit profile") }
                     TextButton(onClick = { context.copy(who.npub, "Copied their npub") }) { Text("Copy npub") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { session.open(Screen.People(pubkey, false)) }) { Text("Following") }
+                    TextButton(onClick = { session.open(Screen.People(pubkey, true)) }) { Text("Followers") }
                 }
                 if (zapping) ZapDialog(pubkey, who.name, null, { zapping = false })
             }

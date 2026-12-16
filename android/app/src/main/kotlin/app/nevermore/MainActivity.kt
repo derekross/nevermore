@@ -22,6 +22,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import android.widget.Toast
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,7 +89,8 @@ class MainActivity : ComponentActivity() {
 private sealed interface Stage {
     data class Starting(val what: String) : Stage
     data class Failed(val why: String) : Stage
-    data class SignedOut(val core: Mobile) : Stage
+    /** `back`: the account to return to if you change your mind (adding another). */
+    data class SignedOut(val core: Mobile, val back: String? = null) : Stage
     data class SignedIn(val session: Session) : Stage
 }
 
@@ -98,14 +101,31 @@ private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     lateinit var signedIn: (Mobile, String) -> Stage
     signedIn = { core, account ->
-        Stage.SignedIn(Session(core, account, signOut = {
-            scope.launch {
-                // The background check stops with the session.
-                NotifyWorker.cancel(context.applicationContext)
-                runCatching { core.signOut() }
-                stage = Stage.SignedOut(core)
-            }
-        }))
+        Stage.SignedIn(Session(
+            core, account,
+            signOut = {
+                scope.launch {
+                    // The background check stops with the session.
+                    NotifyWorker.cancel(context.applicationContext)
+                    runCatching { core.signOut() }
+                    stage = Stage.SignedOut(core)
+                }
+            },
+            switchTo = { other ->
+                scope.launch {
+                    stage = Stage.Starting("Reaching that account's signer…")
+                    stage = try {
+                        signedIn(core, core.switchAccount(other))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, e.said("Couldn't switch accounts"), Toast.LENGTH_LONG).show()
+                        // Still on the account you were using.
+                        signedIn(core, account)
+                    }
+                }
+            },
+            // The sign-in screen, with this account still signed in behind it.
+            addAccount = { stage = Stage.SignedOut(core, account) },
+        ))
     }
 
     LaunchedEffect(Unit) {
@@ -128,8 +148,12 @@ private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
             Text(s.what, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is Stage.Failed -> Centered { Text(s.why, color = MaterialTheme.colorScheme.error) }
-        is Stage.SignedOut -> SignIn(s.core, signer) { account -> stage = signedIn(s.core, account) }
-        is Stage.SignedIn -> CompositionLocalProvider(LocalSession provides s.session) { Shell() }
+        is Stage.SignedOut -> {
+            androidx.activity.compose.BackHandler(enabled = s.back != null) { s.back?.let { stage = signedIn(s.core, it) } }
+            SignIn(s.core, signer) { account -> stage = signedIn(s.core, account) }
+        }
+        // A new session (another account) starts its screens afresh.
+        is Stage.SignedIn -> key(s.session) { CompositionLocalProvider(LocalSession provides s.session) { Shell() } }
     }
 }
 

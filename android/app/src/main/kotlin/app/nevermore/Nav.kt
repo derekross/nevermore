@@ -26,6 +26,9 @@ sealed interface Screen {
     data object Search : Screen
     data object Messages : Screen
     data object EditDecks : Screen
+    data object EditProfile : Screen
+    data object WriteArticle : Screen
+    data class People(val pubkey: String, val followers: Boolean) : Screen
     /** A live stream or audio room: its address (30311:key:d) or link. */
     data class Stream(val address: String) : Screen
     /** An article: its id, address (30023:key:d) or link. */
@@ -48,7 +51,15 @@ class Entry(val screen: Screen, core: Mobile) {
 }
 
 /** The signed-in app: the core, and the stack of screens over the deck. */
-class Session(val core: Mobile, val account: String, val signOut: () -> Unit) {
+class Session(
+    val core: Mobile,
+    val account: String,
+    val signOut: () -> Unit,
+    /** Switch to another account on this phone. */
+    val switchTo: (String) -> Unit = {},
+    /** Sign another account in, keeping this one. */
+    val addAccount: () -> Unit = {},
+) {
     /** The slide-out menu. */
     val drawer = DrawerState(DrawerValue.Closed)
 

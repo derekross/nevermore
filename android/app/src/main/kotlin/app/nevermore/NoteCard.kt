@@ -3,6 +3,7 @@ package app.nevermore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -119,9 +120,10 @@ private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" el
 
 /** One of the buttons under a note. */
 @Composable
-private fun Act(glyph: String, count: String, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Act(glyph: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.width(84.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick).padding(vertical = 10.dp),
+        Modifier.width(84.dp).clip(CircleShape).combinedClickable(enabled = enabled, onLongClick = onLong, onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(glyph, color = if (on) Skin.accent else Skin.muted, fontSize = 23.sp)
@@ -145,6 +147,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
     var reposted by remember(row.key) { mutableStateOf(false) }
     var asking by remember(row.key) { mutableStateOf(false) }
     var zapping by remember(row.key) { mutableStateOf(false) }
+    var reacting by remember(row.key) { mutableStateOf(false) }
     var failed by remember(row.key) { mutableStateOf("") }
     val live = row.id.isNotEmpty()
     // An article opens for reading; its replies are a tap away from there.
@@ -190,7 +193,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                     Text(row.text, style = MaterialTheme.typography.bodyLarge)
                 }
                 // Kinds beyond notes are drawn as a card.
-                if (row.card.isNotEmpty()) KindCard(row.card, row.autoload)
+                if (row.card.isNotEmpty()) KindCard(row.card, row.autoload, if (live) row.id else "")
                 if (row.autoload || loadMedia || Skin.strangerMedia) {
                     Pictures(row.images)
                     // The first link's card, when there's no picture or video saying it already.
@@ -221,7 +224,8 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Act("↩", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
                         Act("⟳", short(reposts.toUInt()), isReposted, !isReposted) { asking = true }
-                        Act(if (isLiked) "♥" else "♡", short(likes.coerceAtLeast(0).toUInt()), isLiked, true) {
+                        // Hold for other reactions.
+                        Act(if (isLiked) "♥" else "♡", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }) {
                             val like = !isLiked
                             liked = like
                             failed = ""
@@ -236,6 +240,14 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                             }
                         }
                         Act("⚡", if ((c?.zapSats ?: 0u) > 0u) "${c?.zapSats}" else "", false, true) { zapping = true }
+                        if (reacting) ReactionPicker({ reacting = false }) { emoji ->
+                            reacting = false
+                            liked = true
+                            session.scope.launch {
+                                runCatching { session.core.react(row.id, emoji) }.onFailure { liked = null; failed = it.said("That didn't go through") }
+                                refresh()
+                            }
+                        }
                     }
                 } else {
                     Box(Modifier.padding(bottom = 4.dp))

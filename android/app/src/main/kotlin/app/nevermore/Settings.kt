@@ -96,6 +96,7 @@ fun SettingsScreen(page: String) {
         "muted" -> return MutedPage()
         "media" -> return MediaPage()
         "wallet" -> return WalletPage()
+        "accounts" -> return AccountsPage()
     }
     val session = LocalSession.current
     val context = LocalContext.current
@@ -127,6 +128,7 @@ fun SettingsScreen(page: String) {
         Go("Media servers", "Where your photos and videos are uploaded.", "media")
 
         Heading("Your account")
+        Go("Accounts", "Switch accounts, or add another.", "accounts")
         Go("Relays", "Where you post, where you're reached, and the rest.", "relays")
         Go("Muted", "People, words, hashtags and threads you've muted.", "muted")
         Go("Wallet", "The wallet that pays your zaps.", "wallet")
