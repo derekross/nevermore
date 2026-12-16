@@ -7,9 +7,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nm_core::{Config, Core, FeedKind, Paths};
+use nm_core::{Config, Core, Paths};
 use nm_keyring::Keyring;
-use nostr::prelude::*;
 
 uniffi::setup_scaffolding!();
 
@@ -23,15 +22,32 @@ fn failed(e: impl std::fmt::Display) -> MobileError {
     MobileError::Failed(e.to_string())
 }
 
-/// One row of a column.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct Note {
-    pub id: String,
-    pub author: String,
-    pub name: String,
-    pub content: String,
-    pub created_at: u64,
+/// Where the app keeps secrets: the Android Keystore, implemented in Kotlin.
+/// A failure is reported as `MobileError` with no secret in its text.
+#[uniffi::export(with_foreign)]
+pub trait SecretStore: Send + Sync {
+    fn get(&self, name: String) -> Result<Option<Vec<u8>>, MobileError>;
+    fn set(&self, name: String, value: Vec<u8>) -> Result<(), MobileError>;
+    fn delete(&self, name: String) -> Result<(), MobileError>;
 }
+
+struct Secrets(Arc<dyn SecretStore>);
+
+impl nm_keyring::SecretStore for Secrets {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, nm_keyring::KeyringError> {
+        self.0.get(name.to_owned()).map_err(|_| nm_keyring::KeyringError::Unavailable)
+    }
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), nm_keyring::KeyringError> {
+        self.0.set(name.to_owned(), value.to_vec()).map_err(|_| nm_keyring::KeyringError::Unavailable)
+    }
+    fn delete(&self, name: &str) -> Result<(), nm_keyring::KeyringError> {
+        self.0.delete(name.to_owned()).map_err(|_| nm_keyring::KeyringError::Unavailable)
+    }
+}
+
+mod column;
+
+pub use column::*;
 
 #[derive(uniffi::Object)]
 pub struct Mobile {
@@ -43,17 +59,33 @@ impl Mobile {
     /// Open the store in `data_dir` and connect. An empty `relays` means the
     /// usual ones.
     #[uniffi::constructor]
-    pub async fn start(data_dir: String, relays: Vec<String>) -> Result<Arc<Self>, MobileError> {
+    pub async fn start(
+        data_dir: String,
+        relays: Vec<String>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Result<Arc<Self>, MobileError> {
         nm_core::install_tls_provider();
         let mut config = Config::new(Paths { data: PathBuf::from(data_dir) });
         if !relays.is_empty() {
             config.relays = relays;
             config.discovery_relays.clear();
         }
-        // TRIAL: secrets live in memory only. The real app keeps them in the
-        // Android Keystore.
-        let core = Core::start(config, Keyring::in_memory()).await.map_err(failed)?;
+        let keyring = Keyring::platform(Arc::new(Secrets(secrets)));
+        let core = Core::start(config, keyring).await.map_err(failed)?;
         Ok(Arc::new(Self { core }))
+    }
+
+    /// The account from last time, if its signer still answers.
+    pub async fn restore_session(&self) -> Result<Option<String>, MobileError> {
+        Ok(self.core.restore_session().await.map_err(failed)?.map(|pk| pk.to_hex()))
+    }
+
+    /// Fetch a web page's size in bytes. TRIAL: proves HTTPS (and Android's
+    /// certificate checking) works from the core.
+    pub async fn https_probe(&self, url: String) -> Result<u64, MobileError> {
+        let http = nm_core::network::http().build().map_err(failed)?;
+        let body = http.get(url).send().await.map_err(failed)?.bytes().await.map_err(failed)?;
+        Ok(body.len() as u64)
     }
 
     /// Sign in with a `bunker://` link. Returns the account's public key (hex).
@@ -62,29 +94,68 @@ impl Mobile {
         Ok(pk.to_hex())
     }
 
-    /// The newest notes from the people the account follows.
-    pub async fn following(&self, limit: u32) -> Result<Vec<Note>, MobileError> {
-        let feed = self.core.open_feed(FeedKind::Following).await.map_err(failed)?;
-        // TRIAL: give the relays a moment, then read what arrived.
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        let events = self.core.feed_page(&feed, None, limit as usize).await;
-        let authors: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
-        let profiles = self.core.ensure_profiles(&authors).await;
-        let notes = events
-            .iter()
-            .map(|e| Note {
-                id: e.id.to_hex(),
-                author: e.pubkey.to_hex(),
-                name: profiles
-                    .iter()
-                    .find(|p| p.pubkey == e.pubkey)
-                    .and_then(nm_core::display_name)
-                    .unwrap_or_else(|| e.pubkey.to_hex()[..8].to_string()),
-                content: e.content.clone(),
-                created_at: e.created_at.as_secs(),
-            })
-            .collect();
-        self.core.close_feed(&feed).await;
-        Ok(notes)
+    /// The signed-in account (hex), if any.
+    pub async fn account(&self) -> Option<String> {
+        self.core.account().await.map(|pk| pk.to_hex())
     }
+
+    pub async fn sign_out(&self) -> Result<(), MobileError> {
+        self.core.sign_out().await.map_err(failed)
+    }
+
+    /// The account's decks, as synced from its other devices.
+    pub async fn decks(&self) -> Decks {
+        let saved = self.core.decks().await;
+        Decks {
+            active: saved.active as u32,
+            decks: saved
+                .decks
+                .iter()
+                .map(|d| Deck {
+                    id: d.id.clone(),
+                    name: d.name.clone(),
+                    columns: d
+                        .columns
+                        .iter()
+                        .map(|c| Column {
+                            id: c.id.clone(),
+                            title: c.title.clone(),
+                            subtitle: c.subtitle.clone(),
+                            feed: c.feed_key(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Open a column (a `Column.feed`). `listener.changed()` is called
+    /// whenever its rows change; read them with `OpenColumn.snapshot()`.
+    /// (Async so it runs on the core's runtime, where the column's tasks live.)
+    pub async fn open_column(
+        &self,
+        feed: String,
+        listener: Arc<dyn ColumnListener>,
+    ) -> Result<Arc<OpenColumn>, MobileError> {
+        OpenColumn::open(self.core.clone(), &feed, listener)
+    }
+}
+
+/// Called once from `Native.init(context)` before anything else: hands the
+/// app's context to the code that needs the JVM (certificate checking).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_app_nevermore_Native_init(
+    raw_env: *mut jni::sys::JNIEnv,
+    _class: jni::sys::jclass,
+    context: jni::sys::jobject,
+) -> jni::sys::jboolean {
+    let mut env = unsafe { jni::EnvUnowned::from_raw(raw_env) };
+    let done = env
+        .with_env(|env| {
+            let context = unsafe { jni::objects::JObject::from_raw(env, context) };
+            rustls_platform_verifier::android::init_with_env(env, context)
+        })
+        .into_outcome();
+    matches!(done, jni::Outcome::Ok(())) as jni::sys::jboolean
 }

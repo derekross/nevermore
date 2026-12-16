@@ -3390,6 +3390,7 @@ dependencies = [
  "nm-core",
  "nm-keyring",
  "nm-nests",
+ "nm-view",
  "notify",
  "pulldown-cmark",
  "qrcode",
@@ -3455,9 +3456,12 @@ dependencies = [
 name = "nm-mobile"
 version = "0.1.6"
 dependencies = [
+ "jni 0.22.4",
  "nm-core",
  "nm-keyring",
+ "nm-view",
  "nostr",
+ "rustls-platform-verifier",
  "thiserror 2.0.21",
  "tokio",
  "uniffi",
@@ -3521,6 +3525,16 @@ dependencies = [
  "regex",
  "serde_json",
  "unicode-normalization",
+]
+
+[[package]]
+name = "nm-view"
+version = "0.1.6"
+dependencies = [
+ "nm-core",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

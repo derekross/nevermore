@@ -3,20 +3,20 @@ package app.nevermore
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,73 +24,109 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uniffi.nm_mobile.Mobile
-import uniffi.nm_mobile.Note
 import java.io.File
 
-/**
- * TRIAL: proves the Rust core runs on Android. Sign in with a bunker link,
- * then show the Following column. Test runs can pass the link and a relay:
- *   am start -n app.nevermore/.MainActivity -e bunker <link> -e relay <url>
- */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bunker = intent.getStringExtra("bunker") ?: ""
-        val relay = intent.getStringExtra("relay")
-        // TRIAL: the database key is in memory only, so start clean each time.
-        val data = File(filesDir, "nevermore").apply { deleteRecursively(); mkdirs() }
+        enableEdgeToEdge()
+        Native.init(applicationContext)
+        val data = File(filesDir, "nevermore").apply { mkdirs() }
+        val secrets = KeystoreSecrets(applicationContext)
+        // Debug builds only: point at a test relay and sign in from the
+        // command line (am start … -e relay <url> -e bunker <link>).
+        val debug = BuildConfig.DEBUG
+        val relays = listOfNotNull(intent.getStringExtra("relay").takeIf { debug })
+        val link = intent.getStringExtra("bunker").takeIf { debug } ?: ""
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(Modifier.fillMaxSize()) {
-                    Trial(data.absolutePath, listOfNotNull(relay), bunker)
+            NevermoreTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    App(data.absolutePath, relays, secrets, link)
                 }
             }
         }
     }
 }
 
-@Composable
-fun Trial(dataDir: String, relays: List<String>, givenLink: String) {
-    val scope = rememberCoroutineScope()
-    var link by remember { mutableStateOf(givenLink) }
-    var status by remember { mutableStateOf("Not signed in") }
-    var notes by remember { mutableStateOf(listOf<Note>()) }
+private sealed interface Stage {
+    data class Starting(val what: String) : Stage
+    data class Failed(val why: String) : Stage
+    data class SignedOut(val core: Mobile) : Stage
+    data class SignedIn(val core: Mobile, val account: String) : Stage
+}
 
-    suspend fun signIn() {
-        try {
-            status = "Starting the core…"
-            val core = Mobile.start(dataDir, relays)
-            status = "Signing in…"
-            val account = core.signInWithBunker(link.trim())
-            status = "Signed in as ${account.take(8)}… loading"
-            notes = core.following(50u)
-            status = "Following: ${notes.size} notes, as ${account.take(8)}…"
+@Composable
+private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets, givenLink: String) {
+    var stage by remember { mutableStateOf<Stage>(Stage.Starting("Opening Nevermore…")) }
+
+    LaunchedEffect(Unit) {
+        stage = try {
+            val core = Mobile.start(dataDir, relays, secrets)
+            stage = Stage.Starting("Reaching your signer…")
+            val account = core.restoreSession()
+                ?: givenLink.takeIf { it.isNotEmpty() }?.let { core.signInWithBunker(it) }
+            if (account != null) Stage.SignedIn(core, account) else Stage.SignedOut(core)
         } catch (e: Exception) {
-            status = "Failed: ${e.message}"
+            Stage.Failed(e.said("Nevermore couldn't start"))
         }
     }
 
-    LaunchedEffect(Unit) { if (givenLink.isNotEmpty()) signIn() }
+    when (val s = stage) {
+        is Stage.Starting -> Centered {
+            CircularProgressIndicator()
+            Text(s.what, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        is Stage.Failed -> Centered { Text(s.why, color = MaterialTheme.colorScheme.error) }
+        is Stage.SignedOut -> SignIn(s.core) { account -> stage = Stage.SignedIn(s.core, account) }
+        is Stage.SignedIn -> DeckScreen(s.core)
+    }
+}
 
-    Column(Modifier.safeDrawingPadding().padding(12.dp)) {
+@Composable
+private fun Centered(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) { content() }
+    }
+}
+
+@Composable
+private fun SignIn(core: Mobile, done: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var link by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    ) {
         Text("Nevermore", style = MaterialTheme.typography.headlineSmall)
-        Text(status, style = MaterialTheme.typography.bodySmall)
-        if (notes.isEmpty()) {
-            OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { Text("bunker:// link") })
-            Button(onClick = { scope.launch { signIn() } }) { Text("Sign in") }
-        }
-        LazyColumn {
-            items(notes, key = { it.id }) { note ->
-                Column(Modifier.padding(vertical = 8.dp)) {
-                    Text(note.name, style = MaterialTheme.typography.labelLarge)
-                    Text(note.content)
+        Text(
+            "Sign in with a remote signer. Your key stays in the signer; Nevermore never sees it.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            link, { link = it; error = "" }, Modifier.fillMaxWidth(),
+            label = { Text("bunker:// link") }, singleLine = true, enabled = !busy,
+        )
+        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+        Button(
+            enabled = !busy && link.isNotBlank(),
+            onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        done(core.signInWithBunker(link.trim()))
+                    } catch (e: Exception) {
+                        error = e.said("Sign-in failed")
+                        busy = false
+                    }
                 }
-                HorizontalDivider()
-            }
-        }
+            },
+        ) { Text(if (busy) "Signing in…" else "Sign in") }
     }
 }

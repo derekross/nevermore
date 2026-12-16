@@ -116,6 +116,29 @@ impl Backend for MemoryBackend {
     }
 }
 
+/// A place the platform keeps secrets, for systems the `keyring` crate
+/// doesn't reach (the Android Keystore, through the app's Kotlin side).
+/// Errors must not carry secret bytes.
+pub trait SecretStore: Send + Sync {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, KeyringError>;
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), KeyringError>;
+    fn delete(&self, name: &str) -> Result<(), KeyringError>;
+}
+
+struct PlatformBackend(std::sync::Arc<dyn SecretStore>);
+
+impl Backend for PlatformBackend {
+    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeyringError> {
+        Ok(self.0.get(name)?.map(Zeroizing::new))
+    }
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), KeyringError> {
+        self.0.set(name, value)
+    }
+    fn delete(&self, name: &str) -> Result<(), KeyringError> {
+        self.0.delete(name)
+    }
+}
+
 /// Access to Nevermore's secrets.
 #[derive(Clone)]
 pub struct Keyring {
@@ -150,6 +173,11 @@ impl Keyring {
     /// the first time. Only for computers without a system keyring.
     pub fn vault(data_dir: &std::path::Path, passphrase: &str) -> Result<Self, KeyringError> {
         Ok(Self { backend: std::sync::Arc::new(vault::Vault::open(data_dir, passphrase)?) })
+    }
+
+    /// Secrets kept by the platform the app runs on (see [`SecretStore`]).
+    pub fn platform(store: std::sync::Arc<dyn SecretStore>) -> Self {
+        Self { backend: std::sync::Arc::new(PlatformBackend(store)) }
     }
 
     /// A keyring that lives only in memory. For tests. Clones share it.

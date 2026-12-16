@@ -1,0 +1,13 @@
+[package]
+name = "nm-view"
+description = "What Nevermore shows for an event: column rows, parsed note text and typed cards. Pure functions shared by the desktop and Android apps; no UI toolkit."
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nm-core = { path = "../nm-core" }
+serde_json = "1"
+tokio.workspace = true
+tracing = "0.1"
