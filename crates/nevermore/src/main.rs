@@ -61,6 +61,24 @@ fn no_core_dumps() {
 #[cfg(not(unix))]
 fn no_core_dumps() {}
 
+/// Tell Qt's media library which video hardware to try, in place of letting
+/// it find out. Left to itself it tests every kind the first time anything
+/// plays or records (creating a Vulkan device among them), on the interface
+/// thread: about 0.7 s on an NVIDIA card, and the composer's voice player
+/// made that part of every launch. Named, each is tried when a video first
+/// needs it. Yours, if you've set them, are kept.
+#[cfg(target_os = "linux")]
+fn name_video_hardware() {
+    for name in ["QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "QT_FFMPEG_ENCODING_HW_DEVICE_TYPES"] {
+        if std::env::var_os(name).is_none() {
+            // SAFETY: called at the top of main, before any other thread exists.
+            unsafe { std::env::set_var(name, "cuda,vaapi") };
+        }
+    }
+}
+#[cfg(not(target_os = "linux"))]
+fn name_video_hardware() {}
+
 fn main() {
     no_core_dumps();
     // Started by the assistant (Claude Code / OpenCode) as its MCP server:
@@ -83,6 +101,7 @@ fn main() {
     // First, while Nevermore is still one thread: the interface size, and
     // after a restart, waiting for the old window to close.
     ui_scale::before_qt(std::env::args().any(|a| a == "--ephemeral"));
+    name_video_hardware();
     nm_core::install_tls_provider();
     // Logs go to stderr; set RUST_LOG=nm_core=debug for detail. Secrets are never logged.
     tracing_subscriber::fmt()
@@ -92,7 +111,10 @@ fn main() {
         )
         .with_writer(std::io::stderr)
         .init();
+    // How long each part of starting up takes: RUST_LOG=startup=info.
+    let began = std::time::Instant::now();
     app::init();
+    tracing::info!(target: "startup", "core ready after {} ms", began.elapsed().as_millis());
 
     let mut gui = QGuiApplication::new();
     ui_scale::after_qt();
@@ -133,7 +155,14 @@ fn main() {
         // Without a system keyring, the vault is unlocked first; its window
         // opens the main one.
         let first = if app::get().vault.is_some() { "Unlock.qml" } else { "Main.qml" };
+        let loading = std::time::Instant::now();
         engine.load(&QUrl::from(format!("qrc:/qt/qml/app/nevermore/qml/{first}").as_str()));
+        tracing::info!(
+            target: "startup",
+            "window built in {} ms ({} ms since launch)",
+            loading.elapsed().as_millis(),
+            began.elapsed().as_millis()
+        );
     }
 
     if let Some(app) = gui.as_mut() {
