@@ -64,6 +64,7 @@ mod messages;
 mod notify;
 mod settings;
 mod signer;
+mod stream;
 mod wallet;
 
 pub use actions::*;
@@ -76,6 +77,7 @@ pub use messages::*;
 pub use notify::*;
 pub use settings::*;
 pub use signer::*;
+pub use stream::*;
 pub use wallet::*;
 
 /// Run `work` on the core's own threads and wait for it.

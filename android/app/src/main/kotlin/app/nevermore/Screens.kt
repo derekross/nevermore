@@ -91,6 +91,7 @@ fun Shell() {
                             is Screen.Search -> SearchScreen(top)
                             is Screen.Messages -> MessagesScreen()
                             is Screen.EditDecks -> DeckEditor()
+                            is Screen.Stream -> StreamScreen(screen.address)
                             is Screen.Article -> ArticleScreen(screen.at)
                             is Screen.Settings -> SettingsScreen(screen.page)
                             is Screen.Chat -> ChatScreen(screen.id, screen.name)

@@ -56,6 +56,7 @@ fun Session.openLink(link: String): Boolean {
         is Target.Profile -> open(Screen.Profile(to.pubkey))
         is Target.Note -> open(Screen.Thread(to.id))
         is Target.Article -> open(Screen.Article(to.at))
+        is Target.Stream -> open(Screen.Stream(to.address))
         is Target.Other -> return false
     }
     return true

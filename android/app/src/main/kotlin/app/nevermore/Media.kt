@@ -130,14 +130,14 @@ fun Viewer(urls: List<String>, start: Int, close: () -> Unit) {
 /** A video: nothing is fetched until you tap play. */
 @OptIn(UnstableApi::class)
 @Composable
-fun Video(url: String) {
+fun Video(url: String, start: Boolean = false, label: String = "▶  Play video") {
     val context = LocalContext.current
-    var playing by remember(url) { mutableStateOf(false) }
+    var playing by remember(url) { mutableStateOf(start) }
     if (!playing) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Skin.raised).border(1.dp, Skin.line).clickable { playing = true },
             contentAlignment = Alignment.Center,
-        ) { Text("▶  Play video", color = Skin.text, style = MaterialTheme.typography.titleMedium) }
+        ) { Text(label, color = Skin.text, style = MaterialTheme.typography.titleMedium) }
         return
     }
     val player = remember(url) {

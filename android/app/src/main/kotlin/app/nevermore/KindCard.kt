@@ -87,6 +87,14 @@ fun KindCard(json: String, autoload: Boolean) {
         if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
         val source = card.optString("source")
         if (source.isNotEmpty()) Text(source, color = Skin.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        // Streams and rooms open here; the stream's own link stays for the browser.
+        val naddr = card.optString("naddr")
+        if ((type == "live" || type == "room") && naddr.isNotEmpty()) {
+            Text(
+                if (type == "live") "Watch" else "Open room",
+                Modifier.clickable { session.openLink(naddr) }, color = Skin.link, style = MaterialTheme.typography.labelLarge,
+            )
+        }
         for (link in card.optJSONArray("links").objects()) {
             val url = link.optString("url")
             val open: (() -> Unit)? = when {
@@ -94,7 +102,6 @@ fun KindCard(json: String, autoload: Boolean) {
                 url.startsWith("profile:") -> ({ session.open(Screen.Profile(url.removePrefix("profile:"))) })
                 url.startsWith("https://") -> ({ browser.openUri(url) })
                 url.startsWith("article:") -> ({ session.open(Screen.Article(url.removePrefix("article:"))) })
-                // Streams and rooms don't have their screens here yet.
                 else -> null
             }
             if (open != null) {

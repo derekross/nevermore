@@ -57,6 +57,10 @@ pub enum Target {
     Article {
         at: String,
     },
+    /// A live stream or audio room: what `Mobile.stream` takes.
+    Stream {
+        address: String,
+    },
     /// Something this app has no screen for.
     Other,
 }
@@ -94,6 +98,10 @@ pub fn link_target(link: String) -> Target {
         Ok(Nip19::Event(e)) => Target::Note { id: e.event_id.to_hex() },
         Ok(Nip19::Coordinate(c)) if c.coordinate.kind == Kind::LongFormTextNote => {
             Target::Article { at: ArticleRef::Address(c.coordinate).spec() }
+        }
+        Ok(Nip19::Coordinate(c)) if matches!(c.coordinate.kind.as_u16(), 30311 | 30312) => {
+            let c = c.coordinate;
+            Target::Stream { address: format!("{}:{}:{}", c.kind.as_u16(), c.public_key.to_hex(), c.identifier) }
         }
         _ => Target::Other,
     }

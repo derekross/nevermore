@@ -243,7 +243,7 @@ private fun Live(l: JSONObject) {
     val session = LocalSession.current
     val host = l.optJSONObject("host")
     Row(
-        Modifier.fillMaxWidth().border(1.dp, Skin.line).clickable { host?.optString("pubkey")?.let { session.open(Screen.Profile(it)) } }.padding(12.dp),
+        Modifier.fillMaxWidth().border(1.dp, Skin.line).clickable { session.open(Screen.Stream(l.optString("address"))) }.padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Face(host, host?.optBoolean("followed") == true)

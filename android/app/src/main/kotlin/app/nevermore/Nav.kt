@@ -26,6 +26,8 @@ sealed interface Screen {
     data object Search : Screen
     data object Messages : Screen
     data object EditDecks : Screen
+    /** A live stream or audio room: its address (30311:key:d) or link. */
+    data class Stream(val address: String) : Screen
     /** An article: its id, address (30023:key:d) or link. */
     data class Article(val at: String) : Screen
     /** Settings, or one of its pages (relays, muted, media, wallet). */
