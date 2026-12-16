@@ -20,6 +20,7 @@ sealed interface Screen {
     data class Thread(val id: String) : Screen
     data class Profile(val pubkey: String) : Screen
     data class Hashtag(val tag: String) : Screen
+    data object Search : Screen
     /** A new post, a reply to `to`, or a post quoting `quote`. */
     data class Write(val to: NoteRow?, val quote: NoteRow? = null) : Screen
 }

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
@@ -41,11 +43,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import uniffi.nm_mobile.Mention
 import uniffi.nm_mobile.Person
 
 /** The deck, with whatever is open over it (threads, profiles, the composer). */
@@ -82,6 +87,7 @@ fun Shell() {
                             is Screen.Hashtag -> Titled("#${screen.tag}") { ColumnPage(top.open.of("hashtag", "hashtag:${screen.tag}")) }
                             is Screen.Profile -> ProfileScreen(top, screen.pubkey)
                             is Screen.Write -> Composer(screen)
+                            is Screen.Search -> SearchScreen(top)
                         }
                     }
                 }
@@ -160,6 +166,66 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
                 if (who.about.isNotEmpty()) Text(who.about, style = MaterialTheme.typography.bodyMedium)
             }
             HorizontalDivider()
+        }
+    }
+}
+
+/** Search: people whose names match, then notes and articles. "#tag" opens the hashtag. */
+@Composable
+private fun SearchScreen(entry: Entry) {
+    val session = LocalSession.current
+    var typed by remember { mutableStateOf("") }
+    var asked by remember { mutableStateOf("") }
+    var people by remember { mutableStateOf<List<Mention>>(emptyList()) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(asked) {
+        people = if (asked.isEmpty()) emptyList() else runCatching { session.core.mentionCandidates(asked) }.getOrDefault(emptyList())
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val go = {
+        val q = typed.trim()
+        keyboard?.hide()
+        if (q.startsWith("#") && q.length > 1 && !q.contains(' ')) session.open(Screen.Hashtag(q.drop(1))) else asked = q
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            OutlinedTextField(
+                typed, { typed = it.take(120) },
+                Modifier.weight(1f).padding(vertical = 6.dp).focusRequester(focus),
+                placeholder = { Text("Search people, notes, #tags") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { go() }),
+            )
+        }
+        HorizontalDivider()
+        if (asked.isNotEmpty()) {
+            key(asked) {
+                ColumnPage(entry.open.of("search:$asked", "search:$asked"), header = {
+                    Column {
+                        for (p in people) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { session.open(Screen.Profile(p.pubkey)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(Modifier.size(40.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
+                                    if (p.picture.isNotEmpty() && p.follow) AsyncImage(p.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    else Text(p.name.take(1).uppercase(), color = Skin.muted)
+                                }
+                                Column {
+                                    Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val under = if (p.follow) "following" else p.nip05
+                                    if (under.isNotEmpty()) Text(under, color = Skin.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        if (people.isNotEmpty()) HorizontalDivider()
+                    }
+                })
+            }
         }
     }
 }

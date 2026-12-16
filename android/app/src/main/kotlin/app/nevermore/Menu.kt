@@ -89,6 +89,13 @@ fun Menu() {
                 }
             }
 
+            HorizontalDivider(Modifier.padding(top = 10.dp), color = Skin.line)
+            Text(
+                "Search",
+                Modifier.fillMaxWidth().clickable { close(); session.open(Screen.Search) }.padding(20.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
+
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = Skin.line)
             Text(
