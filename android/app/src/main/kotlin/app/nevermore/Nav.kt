@@ -23,6 +23,8 @@ sealed interface Screen {
     data class Profile(val pubkey: String) : Screen
     data class Hashtag(val tag: String) : Screen
     data object Search : Screen
+    /** A built-in column on its own (notifications, bookmarks). */
+    data class Feed(val title: String, val feed: String) : Screen
     /** A new post, a reply to `to`, or a post quoting `quote`. */
     data class Write(val to: NoteRef?, val quote: NoteRef? = null, val draft: Draft? = null) : Screen
 }
@@ -43,6 +45,9 @@ class Session(val core: Mobile, val account: String, val signOut: () -> Unit) {
     /** Your decks, and the one on screen. */
     var decks by mutableStateOf<Decks?>(null)
     var active by mutableIntStateOf(0)
+
+    /** The notes you've bookmarked; null until first asked for. */
+    var bookmarks by mutableStateOf<Set<String>?>(null)
 
     /** Outlives any one screen: a post still goes out if you leave it. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

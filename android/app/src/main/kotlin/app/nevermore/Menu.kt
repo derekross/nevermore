@@ -90,11 +90,17 @@ fun Menu() {
             }
 
             HorizontalDivider(Modifier.padding(top = 10.dp), color = Skin.line)
-            Text(
-                "Search",
-                Modifier.fillMaxWidth().clickable { close(); session.open(Screen.Search) }.padding(20.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
+            for ((label, screen) in listOf(
+                "Search" to Screen.Search,
+                "Notifications" to Screen.Feed("Notifications", "notifications"),
+                "Bookmarks" to Screen.Feed("Bookmarks", "bookmarks"),
+            )) {
+                Text(
+                    label,
+                    Modifier.fillMaxWidth().clickable { close(); session.open(screen) }.padding(horizontal = 20.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
 
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = Skin.line)

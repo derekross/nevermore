@@ -88,6 +88,7 @@ fun Shell() {
                             is Screen.Profile -> ProfileScreen(top, screen.pubkey)
                             is Screen.Write -> Composer(screen)
                             is Screen.Search -> SearchScreen(top)
+                            is Screen.Feed -> Titled(screen.title) { ColumnPage(top.open.of(screen.feed, screen.feed)) }
                         }
                     }
                 }

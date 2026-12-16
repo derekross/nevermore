@@ -156,12 +156,15 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
             Avatar(row, openAuthor)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                  Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         row.author, Modifier.weight(1f, fill = false).clickable(onClick = openAuthor),
                         style = MaterialTheme.typography.labelLarge, color = Skin.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     val what = if (row.action.isNotEmpty()) " ${row.action}" else ""
                     Text("$what · ${age(row.postedAt)}", style = MaterialTheme.typography.labelMedium, color = Skin.muted, maxLines = 1)
+                  }
+                    if (live) NoteMenu(row, refresh)
                 }
                 if (row.replyTo.isNotEmpty()) {
                     Text("replying to ${row.replyTo}", color = Skin.muted, style = MaterialTheme.typography.labelSmall, fontStyle = FontStyle.Italic)
