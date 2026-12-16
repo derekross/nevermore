@@ -252,7 +252,13 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                     }
                 }) { Text("Repost") }
             },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { asking = false }) { Text("Cancel") }
+                    // Say something about it instead: your post, with theirs under it.
+                    TextButton(onClick = { asking = false; session.open(Screen.Write(null, quote = row)) }) { Text("Quote") }
+                }
+            },
         )
     }
 }

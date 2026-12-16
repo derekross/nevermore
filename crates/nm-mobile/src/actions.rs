@@ -2,11 +2,7 @@
 //! delete, follow. Each goes through the same core calls as the desktop
 //! (signed by your signer, sent to your write relays).
 
-use std::sync::Arc;
-
 use nm_core::nostr_sdk::prelude::*;
-use nm_core::pow::MiningJob;
-use nm_core::{PostExtras, PowChoice};
 
 use crate::{Mobile, MobileError, failed};
 
@@ -18,11 +14,11 @@ pub struct Sent {
     pub accepted_by: u32,
 }
 
-fn sent(p: nm_core::Published) -> Sent {
+pub(crate) fn sent(p: nm_core::Published) -> Sent {
     Sent { id: p.event.id.to_hex(), accepted_by: p.accepted_by as u32 }
 }
 
-fn event_id(hex: &str) -> Result<EventId, MobileError> {
+pub(crate) fn event_id(hex: &str) -> Result<EventId, MobileError> {
     EventId::from_hex(hex).map_err(|_| MobileError::Failed("That isn't a note id".into()))
 }
 
@@ -47,21 +43,6 @@ pub struct Person {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl Mobile {
-    /// A new note.
-    pub async fn post(&self, text: String) -> Result<Sent, MobileError> {
-        let core: &Arc<nm_core::Core> = &self.core;
-        core.post(&text, &[], &PostExtras::default(), PowChoice::Default, MiningJob::new())
-            .await
-            .map(sent)
-            .map_err(failed)
-    }
-
-    /// Reply to a note.
-    pub async fn reply(&self, parent: String, text: String) -> Result<Sent, MobileError> {
-        let parent = event_id(&parent)?;
-        self.core.reply(&parent, &text, &[], PowChoice::Default, MiningJob::new()).await.map(sent).map_err(failed)
-    }
-
     /// React to a note ("+" is a like).
     pub async fn react(&self, id: String, reaction: String) -> Result<Sent, MobileError> {
         let reaction = reaction.trim();

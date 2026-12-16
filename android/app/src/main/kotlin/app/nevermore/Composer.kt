@@ -1,0 +1,356 @@
+package app.nevermore
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.nm_mobile.Attachment
+import uniffi.nm_mobile.Mention
+import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/** The largest photo or video the phone will read into memory to upload. */
+private const val LARGEST_UPLOAD = 100L * 1024 * 1024
+
+/** "@que" being typed just before the cursor, if any. */
+private val MENTIONING = Regex("(?:^|\\s)@([^\\s@]{2,30})$")
+
+/**
+ * The composer: a note, a reply or a quote, with photos, videos, mentions
+ * and a content warning; or (for a new post) a poll or a calendar event.
+ * Voice notes, articles and audio rooms aren't on the phone yet.
+ */
+@Composable
+fun Composer(screen: Screen.Write) {
+    val session = LocalSession.current
+    val context = LocalContext.current
+    val plain = screen.to != null || screen.quote != null
+    var tab by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    // A note.
+    var text by remember { mutableStateOf(TextFieldValue("")) }
+    val media = remember { mutableStateListOf<Attachment>() }
+    var uploading by remember { mutableIntStateOf(0) }
+    var warn by remember { mutableStateOf(false) }
+    var reason by remember { mutableStateOf("") }
+    val picked = remember { mutableStateMapOf<String, String>() }
+    var suggestions by remember { mutableStateOf<List<Mention>>(emptyList()) }
+    // A poll.
+    var question by remember { mutableStateOf("") }
+    val options = remember { mutableStateListOf("", "") }
+    var multiple by remember { mutableStateOf(false) }
+    var closes by remember { mutableStateOf<ULong?>(null) }
+    // A calendar event.
+    var title by remember { mutableStateOf("") }
+    var about by remember { mutableStateOf("") }
+    var allDay by remember { mutableStateOf(false) }
+    var starts by remember { mutableStateOf<Long?>(null) }
+    var ends by remember { mutableStateOf<Long?>(null) }
+    var where by remember { mutableStateOf("") }
+
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+
+    // People to suggest for the "@name" being typed.
+    val asking = MENTIONING.find(text.text.take(text.selection.end))?.groupValues?.get(1) ?: ""
+    LaunchedEffect(asking) {
+        if (asking.isEmpty()) {
+            suggestions = emptyList()
+        } else {
+            delay(250)
+            suggestions = runCatching { session.core.mentionCandidates(asking) }.getOrDefault(emptyList())
+        }
+    }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris: List<Uri> ->
+        for (uri in uris) {
+            uploading++
+            session.scope.launch {
+                try {
+                    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"
+                    val bytes = withContext(Dispatchers.IO) {
+                        val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0
+                        if (size > LARGEST_UPLOAD) null else context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    }
+                    if (bytes == null) error = "That file is too large to upload from the phone (100 MB at most)."
+                    else media.add(session.core.upload(bytes, "upload.$ext"))
+                } catch (e: Exception) {
+                    error = e.said("The upload didn't go through")
+                } finally {
+                    uploading--
+                }
+            }
+        }
+    }
+
+    val ready = !busy && uploading == 0 && when (tab) {
+        0 -> text.text.isNotBlank() || media.isNotEmpty()
+        1 -> question.isNotBlank() && options.count { it.isNotBlank() } >= 2
+        else -> title.isNotBlank() && starts != null
+    }
+    val send: () -> Unit = {
+        busy = true
+        error = ""
+        session.scope.launch {
+            try {
+                when (tab) {
+                    0 -> {
+                        // "@Name" goes out as the person's nostr: mention.
+                        var body = text.text
+                        for ((name, uri) in picked.entries.sortedByDescending { it.key.length }) body = body.replace("@$name", uri)
+                        screen.quote?.let { body = body.trimEnd() + "\n\n" + session.core.quoteLink(it.id, it.pubkey) }
+                        val warning = if (warn) reason.trim() else null
+                        val to = screen.to
+                        if (to == null) session.core.post(body, media.toList(), warning) else session.core.reply(to.id, body, media.toList(), warning)
+                    }
+                    1 -> session.core.postPoll(question.trim(), options.map { it.trim() }.filter { it.isNotEmpty() }, multiple, closes)
+                    else -> {
+                        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                        val at = { ms: Long? -> if (ms == null) "" else if (allDay) day.format(Date(ms)) else "${ms / 1000}" }
+                        session.core.postCalendarEvent(title.trim(), about.trim(), allDay, at(starts), at(ends), TimeZone.getDefault().id, where.trim())
+                    }
+                }
+                session.back()
+            } catch (e: Exception) {
+                error = e.said("Couldn't post")
+                busy = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { session.back() }, enabled = !busy) { Text("Cancel", color = Skin.muted) }
+            Box(Modifier.weight(1f))
+            Button(enabled = ready, onClick = send) {
+                Text(
+                    when {
+                        busy -> "Sending…"
+                        uploading > 0 -> "Uploading…"
+                        screen.to != null -> "Reply"
+                        screen.quote != null -> "Post quote"
+                        tab == 1 -> "Post poll"
+                        tab == 2 -> "Post event"
+                        else -> "Post"
+                    },
+                )
+            }
+        }
+        if (!plain) {
+            PrimaryTabRow(selectedTabIndex = tab, containerColor = Skin.bg, divider = {}) {
+                listOf("Note", "Poll", "Event").forEachIndexed { i, name ->
+                    Tab(tab == i, { if (!busy) tab = i }, selectedContentColor = Skin.text, unselectedContentColor = Skin.muted, text = { Text(name) })
+                }
+            }
+        }
+        HorizontalDivider()
+        if (error.isNotEmpty()) Text(error, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Skin.danger)
+
+        when (tab) {
+            0 -> {
+                screen.to?.let { to ->
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text("Replying to ${to.author}", color = Skin.muted, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.labelMedium)
+                        Text(to.text, color = Skin.muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    HorizontalDivider()
+                }
+                OutlinedTextField(
+                    text, { text = it },
+                    Modifier.fillMaxWidth().weight(1f).padding(12.dp).focusRequester(focus),
+                    placeholder = { Text(if (screen.to != null) "Your reply" else if (screen.quote != null) "Say something about it" else "What's on your mind?") },
+                    enabled = !busy,
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                )
+                // Who "@…" might be.
+                for (m in suggestions) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            val upTo = text.text.take(text.selection.end)
+                            val start = upTo.lastIndexOf('@')
+                            if (start >= 0) {
+                                val before = upTo.take(start) + "@${m.name} "
+                                text = TextFieldValue(before + text.text.drop(text.selection.end), TextRange(before.length))
+                                picked[m.name] = m.uri
+                            }
+                            suggestions = emptyList()
+                        }.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(30.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
+                            if (m.picture.isNotEmpty() && m.follow) AsyncImage(m.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else Text(m.name.take(1).uppercase(), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                        }
+                        Text(m.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        Text(if (m.follow) "following" else m.nip05, color = Skin.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                screen.quote?.let { q ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).border(1.dp, Skin.line).padding(10.dp)) {
+                        Text(q.author, style = MaterialTheme.typography.labelLarge)
+                        Text(q.text, color = Skin.muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (media.isNotEmpty() || uploading > 0) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (a in media) {
+                            Box(Modifier.size(84.dp).border(1.dp, Skin.line).clickable(enabled = !busy) { media.remove(a) }, contentAlignment = Alignment.Center) {
+                                if (a.mime.startsWith("image/")) AsyncImage(a.url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                else Text("Video", color = Skin.muted)
+                                Text("✕", Modifier.align(Alignment.TopEnd).background(Skin.bg).padding(horizontal = 6.dp, vertical = 2.dp), color = Skin.text)
+                            }
+                        }
+                        repeat(uploading) {
+                            Box(Modifier.size(84.dp).border(1.dp, Skin.line), contentAlignment = Alignment.Center) { Text("Uploading…", color = Skin.muted, style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                }
+                if (warn) {
+                    OutlinedTextField(
+                        reason, { reason = it.take(200) },
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        label = { Text("Content warning: what readers see before they reveal it") },
+                        singleLine = true, enabled = !busy,
+                    )
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = !busy && media.size + uploading < 4, onClick = {
+                        pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    }) { Text("Photo or video") }
+                    TextButton(enabled = !busy, onClick = { warn = !warn }) { Text(if (warn) "Remove warning" else "Content warning", color = if (warn) Skin.danger else Skin.link) }
+                }
+            }
+            1 -> Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth().heightIn(min = 90.dp), label = { Text("Your question") }, enabled = !busy)
+                options.forEachIndexed { i, option ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(option, { options[i] = it.take(200) }, Modifier.weight(1f), label = { Text("Option ${i + 1}") }, singleLine = true, enabled = !busy)
+                        if (options.size > 2) TextButton(onClick = { options.removeAt(i) }, enabled = !busy) { Text("✕", color = Skin.muted) }
+                    }
+                }
+                if (options.size < 12) TextButton(onClick = { options.add("") }, enabled = !busy) { Text("+ Add option") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Switch(multiple, { multiple = it }, enabled = !busy)
+                    Text("People can pick more than one")
+                }
+                Text("Closes in", color = Skin.muted, style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, hours) in listOf<Pair<String, ULong?>>("Never" to null, "1 hour" to 1uL, "1 day" to 24uL, "3 days" to 72uL, "1 week" to 168uL)) {
+                        val on = closes == hours
+                        Text(
+                            label,
+                            Modifier.border(1.dp, if (on) Skin.accent else Skin.line).clickable(enabled = !busy) { closes = hours }.padding(horizontal = 10.dp, vertical = 6.dp),
+                            color = if (on) Skin.text else Skin.muted, style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+            else -> Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("What's happening") }, singleLine = true, enabled = !busy)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Switch(allDay, { allDay = it }, enabled = !busy)
+                    Text("All day")
+                }
+                When("Starts", starts, allDay, !busy) { starts = it }
+                When("Ends (optional)", ends, allDay, !busy) { ends = it }
+                OutlinedTextField(where, { where = it }, Modifier.fillMaxWidth(), label = { Text("Where") }, singleLine = true, enabled = !busy)
+                OutlinedTextField(about, { about = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Details") }, enabled = !busy)
+            }
+        }
+    }
+}
+
+/** A date (and time, unless it's all day), picked with the system's pickers. */
+@Composable
+private fun When(label: String, at: Long?, allDay: Boolean, enabled: Boolean, set: (Long?) -> Unit) {
+    val context = LocalContext.current
+    val shown = when {
+        at == null -> "Pick…"
+        allDay -> DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at))
+        else -> DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at))
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = Skin.muted)
+        TextButton(enabled = enabled, onClick = {
+            val c = Calendar.getInstance().apply { if (at != null) timeInMillis = at else { add(Calendar.HOUR_OF_DAY, 1); set(Calendar.MINUTE, 0) } }
+            DatePickerDialog(context, { _, y, m, d ->
+                c.set(y, m, d)
+                c.set(Calendar.SECOND, 0)
+                c.set(Calendar.MILLISECOND, 0)
+                if (allDay) set(c.timeInMillis)
+                else TimePickerDialog(context, { _, h, min ->
+                    c.set(Calendar.HOUR_OF_DAY, h)
+                    c.set(Calendar.MINUTE, min)
+                    set(c.timeInMillis)
+                }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(context)).show()
+            }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+        }) { Text(shown) }
+        if (at != null) TextButton(enabled = enabled, onClick = { set(null) }) { Text("✕", color = Skin.muted) }
+    }
+}

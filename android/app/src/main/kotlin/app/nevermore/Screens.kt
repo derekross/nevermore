@@ -81,7 +81,7 @@ fun Shell() {
                             is Screen.Thread -> Titled("Thread") { ColumnPage(top.open.of("thread", "thread:${screen.id}")) }
                             is Screen.Hashtag -> Titled("#${screen.tag}") { ColumnPage(top.open.of("hashtag", "hashtag:${screen.tag}")) }
                             is Screen.Profile -> ProfileScreen(top, screen.pubkey)
-                            is Screen.Write -> WriteScreen(screen)
+                            is Screen.Write -> Composer(screen)
                         }
                     }
                 }
@@ -161,54 +161,5 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
             }
             HorizontalDivider()
         }
-    }
-}
-
-@Composable
-private fun WriteScreen(screen: Screen.Write) {
-    val session = LocalSession.current
-    var text by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }, enabled = !busy) { Text("Cancel", color = Skin.muted) }
-            Box(Modifier.weight(1f))
-            Button(
-                enabled = !busy && text.isNotBlank(),
-                onClick = {
-                    busy = true
-                    error = ""
-                    session.scope.launch {
-                        try {
-                            val to = screen.to
-                            if (to == null) session.core.post(text) else session.core.reply(to.id, text)
-                            session.back()
-                        } catch (e: Exception) {
-                            error = e.said("Couldn't post")
-                            busy = false
-                        }
-                    }
-                },
-            ) { Text(if (busy) "Sending…" else if (screen.to == null) "Post" else "Reply") }
-        }
-        HorizontalDivider()
-        screen.to?.let { to ->
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text("Replying to ${to.author}", color = Skin.muted, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.labelMedium)
-                Text(to.text, color = Skin.muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            }
-            HorizontalDivider()
-        }
-        if (error.isNotEmpty()) Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-        OutlinedTextField(
-            text, { text = it },
-            Modifier.fillMaxWidth().weight(1f).padding(12.dp).focusRequester(focus),
-            placeholder = { Text(if (screen.to == null) "What's on your mind?" else "Your reply") },
-            enabled = !busy,
-            textStyle = MaterialTheme.typography.bodyLarge,
-        )
     }
 }

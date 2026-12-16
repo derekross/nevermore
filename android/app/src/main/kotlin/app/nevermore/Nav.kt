@@ -20,8 +20,8 @@ sealed interface Screen {
     data class Thread(val id: String) : Screen
     data class Profile(val pubkey: String) : Screen
     data class Hashtag(val tag: String) : Screen
-    /** A new note, or a reply to `to`. */
-    data class Write(val to: NoteRow?) : Screen
+    /** A new post, a reply to `to`, or a post quoting `quote`. */
+    data class Write(val to: NoteRow?, val quote: NoteRow? = null) : Screen
 }
 
 /** A screen on the stack, with the column it shows kept while it's there. */

@@ -47,11 +47,13 @@ impl nm_keyring::SecretStore for Secrets {
 
 mod actions;
 mod column;
+mod compose;
 mod notify;
 mod signer;
 
 pub use actions::*;
 pub use column::*;
+pub use compose::*;
 pub use notify::*;
 pub use signer::*;
 
