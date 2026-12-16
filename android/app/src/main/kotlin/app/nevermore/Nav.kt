@@ -27,7 +27,8 @@ sealed interface Screen {
     data object Messages : Screen
     data object EditDecks : Screen
     data object EditProfile : Screen
-    data object WriteArticle : Screen
+    /** Write an article; `edit`: the address of one of yours to edit. */
+    data class WriteArticle(val edit: String = "", val body: String = "") : Screen
     data class People(val pubkey: String, val followers: Boolean) : Screen
     /** A live stream or audio room: its address (30311:key:d) or link. */
     data class Stream(val address: String) : Screen

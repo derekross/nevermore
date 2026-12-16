@@ -31,6 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.size
 import kotlinx.coroutines.launch
 import uniffi.nm_mobile.NoteRow
 
@@ -71,14 +74,13 @@ fun NoteMenu(row: NoteRow, refresh: () -> Unit) {
     }
 
     Box {
-        Text(
-            "⋯",
-            Modifier.clickable {
+        Icon(
+            Glyph.more,
+            modifier = Modifier.clickable {
                 open = true
                 // Which notes are bookmarked is read once (your signer decrypts the list).
                 if (session.bookmarks == null) session.scope.launch { session.bookmarks = runCatching { session.core.bookmarks().toSet() }.getOrNull() }
-            }.padding(horizontal = 10.dp, vertical = 2.dp),
-            color = Skin.muted, style = MaterialTheme.typography.titleMedium,
+            }.semantics { contentDescription = "More" }.padding(horizontal = 10.dp, vertical = 2.dp).size(22.dp),
         )
         DropdownMenu(open, { open = false }) {
             val saved = session.bookmarks?.contains(row.id) == true

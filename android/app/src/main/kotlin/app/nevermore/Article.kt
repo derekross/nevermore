@@ -62,6 +62,38 @@ fun Session.openLink(link: String): Boolean {
     return true
 }
 
+/** An article's text and pictures, in order. */
+@Composable
+fun ArticleBlocks(blocks: List<ArticleBlock>, pictures: Boolean) {
+    val session = LocalSession.current
+    val context = LocalContext.current
+    val browser = LocalUriHandler.current
+    val linkStyle = TextLinkStyles(SpanStyle(color = Skin.link))
+    SelectionContainer {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            for (block in blocks) when (block) {
+                is ArticleBlock.Html -> {
+                    val html = block.html.replace("#010203", Skin.link.css()).replace("#888888", Skin.muted.css())
+                    val text = remember(html) {
+                        AnnotatedString.fromHtml(html, linkStyle) { link ->
+                            val url = (link as? LinkAnnotation.Url)?.url ?: return@fromHtml
+                            if (url.startsWith("nostr:")) {
+                                if (!session.openLink(url)) context.say("Nevermore can't open that kind of link yet")
+                            } else runCatching { browser.openUri(url) }
+                        }
+                    }
+                    Text(text, style = MaterialTheme.typography.bodyLarge)
+                }
+                is ArticleBlock.Image -> if (pictures) {
+                    AsyncImage(block.url, block.alt.ifEmpty { null }, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+                } else if (block.alt.isNotEmpty()) {
+                    Text("[Picture: ${block.alt}]", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
 /** An article, for reading. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,7 +115,7 @@ fun ArticleScreen(at: String) {
     val a = article
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            BackButton(onClick = { session.back() })
             Text("Article", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (a != null) {
                 val saved = session.bookmarks?.contains(a.id) == true
@@ -94,6 +126,7 @@ fun ArticleScreen(at: String) {
                             .onFailure { context.say(it.said("That didn't save")) }
                     }
                 }) { Text(if (saved) "Saved" else "Read later") }
+                if (a.mine) TextButton(onClick = { session.open(Screen.WriteArticle(a.address)) }) { Text("Edit") }
                 TextButton(onClick = {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, a.web), null))
                 }) { Text("Share") }
@@ -105,7 +138,6 @@ fun ArticleScreen(at: String) {
             return@Column
         }
         val pictures = a.trusted || Skin.strangerMedia || showPictures
-        val linkStyle = TextLinkStyles(SpanStyle(color = Skin.link))
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (a.image.isNotEmpty() && pictures) {
                 AsyncImage(a.image, null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
@@ -123,29 +155,7 @@ fun ArticleScreen(at: String) {
                 Text("Show pictures", Modifier.clickable { showPictures = true }, color = Skin.link, style = MaterialTheme.typography.labelLarge)
             }
             HorizontalDivider()
-            SelectionContainer {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    for (block in a.blocks) when (block) {
-                        is ArticleBlock.Html -> {
-                            val html = block.html.replace("#010203", Skin.link.css()).replace("#888888", Skin.muted.css())
-                            val text = remember(html) {
-                                AnnotatedString.fromHtml(html, linkStyle) { link ->
-                                    val url = (link as? LinkAnnotation.Url)?.url ?: return@fromHtml
-                                    if (url.startsWith("nostr:")) {
-                                        if (!session.openLink(url)) context.say("Nevermore can't open that kind of link yet")
-                                    } else runCatching { browser.openUri(url) }
-                                }
-                            }
-                            Text(text, style = MaterialTheme.typography.bodyLarge)
-                        }
-                        is ArticleBlock.Image -> if (pictures) {
-                            AsyncImage(block.url, block.alt.ifEmpty { null }, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
-                        } else if (block.alt.isNotEmpty()) {
-                            Text("[Picture: ${block.alt}]", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
+            ArticleBlocks(a.blocks, pictures)
             if (a.hashtags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (tag in a.hashtags) Text("#$tag", Modifier.clickable { session.open(Screen.Hashtag(tag)) }, color = Skin.link, style = MaterialTheme.typography.labelLarge)
             }

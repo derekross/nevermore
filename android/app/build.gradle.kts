@@ -38,6 +38,8 @@ android {
     sourceSets["main"].kotlin.srcDir("build/generated/uniffi")
     // The desktop app's fonts (see copyFonts below).
     sourceSets["main"].res.srcDir("build/generated/fonts")
+    // The desktop app's icons (see generateIcons below).
+    sourceSets["main"].kotlin.srcDir("build/generated/icons")
 }
 
 // The same typefaces as the desktop's Gothic skin, taken from its assets so
@@ -49,7 +51,23 @@ val copyFonts = tasks.register<Copy>("copyFonts") {
     into(layout.buildDirectory.dir("generated/fonts/font"))
     rename { it.lowercase().replace('-', '_') }
 }
-tasks.named("preBuild") { dependsOn(copyFonts) }
+// The desktop's icons are SVG paths in one QML file: the same paths become a
+// Kotlin object, so both apps draw the same icons from one source.
+val generateIcons = tasks.register("generateIcons") {
+    val source = file("../../crates/nevermore/qml/components/Icons.qml")
+    val out = layout.buildDirectory.dir("generated/icons")
+    inputs.file(source)
+    outputs.dir(out)
+    doLast {
+        val icons = Regex("readonly property string (\\w+): \"([^\"]+)\"").findAll(source.readText())
+            .joinToString("\n") { "    const val ${it.groupValues[1]} = \"${it.groupValues[2]}\"" }
+        val folder = out.get().asFile.resolve("app/nevermore").apply { mkdirs() }
+        folder.resolve("Icons.kt").writeText(
+            "package app.nevermore\n\n/** Generated from the desktop's Icons.qml: do not edit. */\nobject Icons {\n$icons\n}\n",
+        )
+    }
+}
+tasks.named("preBuild") { dependsOn(copyFonts, generateIcons) }
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))

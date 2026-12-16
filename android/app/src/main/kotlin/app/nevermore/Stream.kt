@@ -81,7 +81,7 @@ fun StreamScreen(address: String) {
     val s = stream
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            BackButton(onClick = { session.back() })
             Text(
                 s?.title?.ifEmpty { null } ?: if (s?.room == true) "Audio room" else "Live stream",
                 Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,

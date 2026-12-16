@@ -41,6 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -121,12 +123,12 @@ private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" el
 /** One of the buttons under a note. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun Act(glyph: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.width(84.dp).clip(CircleShape).combinedClickable(enabled = enabled, onLongClick = onLong, onClick = onClick).padding(vertical = 10.dp),
+        Modifier.width(84.dp).clip(CircleShape).combinedClickable(enabled = enabled, onLongClick = onLong, onClick = onClick).semantics { contentDescription = label }.padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(glyph, color = if (on) Skin.accent else Skin.muted, fontSize = 23.sp)
+        Icon(icon, if (on) Skin.accent else Skin.muted, 23.dp, filled = on && icon == Glyph.heart)
         if (count.isNotEmpty()) {
             Text(" $count", color = if (on) Skin.accent else Skin.muted, style = MaterialTheme.typography.labelLarge)
         }
@@ -222,10 +224,10 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                     // The counts caught up with what you did.
                     LaunchedEffect(mine) { if (liked == mine) liked = null }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Act("↩", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
-                        Act("⟳", short(reposts.toUInt()), isReposted, !isReposted) { asking = true }
+                        Act(Glyph.reply, "Reply", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
+                        Act(Glyph.repost, "Repost", short(reposts.toUInt()), isReposted, !isReposted) { asking = true }
                         // Hold for other reactions.
-                        Act(if (isLiked) "♥" else "♡", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }) {
+                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }) {
                             val like = !isLiked
                             liked = like
                             failed = ""
@@ -239,7 +241,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                                 }
                             }
                         }
-                        Act("⚡", if ((c?.zapSats ?: 0u) > 0u) "${c?.zapSats}" else "", false, true) { zapping = true }
+                        Act(Glyph.zap, "Zap", if ((c?.zapSats ?: 0u) > 0u) "${c?.zapSats}" else "", false, true) { zapping = true }
                         if (reacting) ReactionPicker({ reacting = false }) { emoji ->
                             reacting = false
                             liked = true

@@ -59,7 +59,7 @@ import uniffi.nm_mobile.ProfileFields
 private fun Top(title: String, action: @Composable () -> Unit = {}) {
     val session = LocalSession.current
     Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+        BackButton(onClick = { session.back() })
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         action()
     }
@@ -204,7 +204,17 @@ fun EditProfileScreen() {
             }
             field("Name", f.name, "", true) { f.copy(name = it) }
             field("About you", f.about, "", false) { f.copy(about = it) }
-            field("Picture", f.picture, "The web address of a picture (https://…).", true) { f.copy(picture = it) }
+            val (pickPicture, sendingPicture) = rememberPictureUpload({ error = it }) { url -> fields = fields?.copy(picture = url) }
+            val (pickBanner, sendingBanner) = rememberPictureUpload({ error = it }) { url -> fields = fields?.copy(banner = url) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(64.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
+                    if (f.picture.startsWith("https://")) AsyncImage(f.picture, null, Modifier.size(64.dp), contentScale = ContentScale.Crop)
+                }
+                TextButton(enabled = !sendingPicture, onClick = pickPicture) { Text(if (sendingPicture) "Uploading…" else "Choose a picture") }
+                TextButton(enabled = !sendingBanner, onClick = pickBanner) { Text(if (sendingBanner) "Uploading…" else "Choose a banner") }
+            }
+            if (f.banner.startsWith("https://")) AsyncImage(f.banner, null, Modifier.fillMaxWidth().height(90.dp), contentScale = ContentScale.Crop)
+            field("Picture", f.picture, "Or the web address of one (https://…).", true) { f.copy(picture = it) }
             field("Banner", f.banner, "", true) { f.copy(banner = it) }
             field("Website", f.website, "", true) { f.copy(website = it) }
             field("Verified name", f.nip05, "Like you@example.com, if a site vouches for you.", true) { f.copy(nip05 = it) }
@@ -246,55 +256,6 @@ fun PeopleScreen(pubkey: String, followers: Boolean) {
             }
         }
     }
-}
-
-/** Write and publish an article (markdown). */
-@Composable
-fun ArticleWriter() {
-    val session = LocalSession.current
-    var title by remember { mutableStateOf("") }
-    var summary by remember { mutableStateOf("") }
-    var image by remember { mutableStateOf("") }
-    var tags by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
-    val started = title.isNotBlank() || body.isNotBlank()
-    androidx.activity.compose.BackHandler(enabled = started && !leaving) { leaving = true }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { if (started) leaving = true else session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
-            Text("Article", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            Button(enabled = !busy && title.isNotBlank() && body.isNotBlank(), onClick = {
-                busy = true
-                error = ""
-                session.scope.launch {
-                    runCatching { session.core.publishArticle(title, summary, image, tags.split(' ', ',').filter { it.isNotBlank() }, body) }
-                        .onSuccess { at -> session.back(); session.open(Screen.Article(at)) }
-                        .onFailure { error = it.said("That didn't publish") }
-                    busy = false
-                }
-            }) { Text(if (busy) "Publishing…" else "Publish") }
-        }
-        HorizontalDivider()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (error.isNotEmpty()) Text(error, color = Skin.danger)
-            OutlinedTextField(title, { title = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
-            OutlinedTextField(summary, { summary = it.take(400) }, Modifier.fillMaxWidth(), label = { Text("Summary (optional)") }, maxLines = 3)
-            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = 260.dp), label = { Text("Your article") }, supportingText = { Text("Markdown: # Heading, **bold**, *italic*, [link](https://…), - lists, > quotes.") })
-            OutlinedTextField(image, { image = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Picture at the top (optional, https://…)") }, singleLine = true)
-            OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("Hashtags (optional)") }, singleLine = true)
-            Text("Articles written here aren't kept as drafts yet: publish, or copy your text before leaving.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-    if (leaving) AlertDialog(
-        onDismissRequest = { leaving = false },
-        title = { Text("Leave without publishing?") },
-        text = { Text("What you've written here will be lost.") },
-        confirmButton = { TextButton(onClick = { leaving = false; session.back() }) { Text("Leave", color = Skin.danger) } },
-        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Keep writing") } },
-    )
 }
 
 /** The accounts on this phone: switch between them, or add another. */

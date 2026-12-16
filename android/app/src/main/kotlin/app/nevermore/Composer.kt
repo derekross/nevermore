@@ -93,11 +93,11 @@ fun Composer(screen: Screen.Write) {
     val session = LocalSession.current
     val context = LocalContext.current
     // What this can be: a reply is text or voice; a quote is text; a new
-    // post is any of them. (0 note, 1 poll, 2 event, 3 voice.)
+    // post is any of them. (0 note, 1 poll, 2 event, 3 voice; 4 hands what's typed to the article editor.)
     val tabs = when {
         screen.quote != null -> emptyList()
         screen.to != null -> listOf(0 to "Text", 3 to "Voice")
-        else -> listOf(0 to "Note", 1 to "Poll", 2 to "Event", 3 to "Voice")
+        else -> listOf(0 to "Note", 1 to "Poll", 2 to "Event", 3 to "Voice", 4 to "Article")
     }
     var tab by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -300,7 +300,11 @@ fun Composer(screen: Screen.Write) {
         if (tabs.isNotEmpty()) {
             PrimaryTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0), containerColor = Skin.bg, divider = {}) {
                 for ((key, name) in tabs) {
-                    Tab(tab == key, { if (!busy) tab = key }, selectedContentColor = Skin.text, unselectedContentColor = Skin.muted, text = { Text(name) })
+                    Tab(tab == key, {
+                        if (busy) return@Tab
+                        // An article is written in its own editor, starting from what's typed here.
+                        if (key == 4) { session.back(); session.open(Screen.WriteArticle(body = text.text)) } else tab = key
+                    }, selectedContentColor = Skin.text, unselectedContentColor = Skin.muted, text = { Text(name) })
                 }
             }
         }
@@ -359,7 +363,7 @@ fun Composer(screen: Screen.Write) {
                             Box(Modifier.size(84.dp).border(1.dp, Skin.line).clickable(enabled = !busy) { media.remove(a) }, contentAlignment = Alignment.Center) {
                                 if (a.mime.startsWith("image/")) AsyncImage(a.url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 else Text("Video", color = Skin.muted)
-                                Text("✕", Modifier.align(Alignment.TopEnd).background(Skin.bg).padding(horizontal = 6.dp, vertical = 2.dp), color = Skin.text)
+                                Icon(Icons.close, Skin.text, 16.dp, modifier = Modifier.align(Alignment.TopEnd).background(Skin.bg).padding(4.dp))
                             }
                         }
                         repeat(uploading) {
@@ -378,15 +382,18 @@ fun Composer(screen: Screen.Write) {
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val room = !busy && media.size + uploading < 4
-                    TextButton(enabled = room, onClick = {
+                    IconButton(Icons.photo, "Photo or video", enabled = room) {
                         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    }) { Text("Photo or video") }
-                    TextButton(enabled = room, onClick = { sheet = "gif" }) { Text("GIF") }
-                    if (mine.isNotEmpty()) TextButton(enabled = !busy, onClick = { sheet = "emoji" }) { Text("Emoji") }
-                    TextButton(enabled = !busy, onClick = { warn = !warn }) { Text(if (warn) "Remove warning" else "Content warning", color = if (warn) Skin.danger else Skin.link) }
+                    }
+                    IconButton(Glyph.gif, "GIF", enabled = room) { sheet = "gif" }
+                    if (mine.isNotEmpty()) IconButton(Icons.smile, "Emoji", enabled = !busy) { sheet = "emoji" }
+                    IconButton(Icons.warning, "Content warning", tint = if (warn) Skin.danger else Skin.muted, enabled = !busy) { warn = !warn }
                     Box {
                         val bits = if (pow < 0) usualPow else pow
-                        TextButton(enabled = !busy, onClick = { choosingPow = true }) { Text(if (bits > 0) "Proof of work · $bits bits" else "Proof of work") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(Icons.pickaxe, "Proof of work", tint = if (bits > 0) Skin.accent else Skin.muted, enabled = !busy) { choosingPow = true }
+                            if (bits > 0) Text("$bits", color = Skin.accent, style = MaterialTheme.typography.labelMedium)
+                        }
                         DropdownMenu(choosingPow, { choosingPow = false }) {
                             // More bits take longer to work out, and more battery.
                             for ((label, value) in listOf((if (usualPow > 0) "Your usual ($usualPow bits)" else "Your usual (none)") to -1, "None" to 0, "16 bits" to 16, "20 bits" to 20, "24 bits" to 24)) {

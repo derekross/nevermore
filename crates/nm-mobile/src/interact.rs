@@ -67,6 +67,62 @@ pub struct Account {
     pub active: bool,
 }
 
+/// An article being written: a draft, or a published one being edited.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct ArticleText {
+    /// Its address; "" until first saved.
+    pub d: String,
+    pub title: String,
+    pub summary: String,
+    pub image: String,
+    pub hashtags: Vec<String>,
+    pub body: String,
+    /// When it was first published (0: never).
+    pub published_at: u64,
+    pub saved_at: u64,
+}
+
+impl From<ArticleDraft> for ArticleText {
+    fn from(d: ArticleDraft) -> Self {
+        Self {
+            d: d.d,
+            title: d.title,
+            summary: d.summary,
+            image: d.image,
+            hashtags: d.hashtags,
+            body: d.body,
+            published_at: d.published_at.unwrap_or(0),
+            saved_at: d.saved_at,
+        }
+    }
+}
+
+/// `finished`: about to be published, so it needs a title and text.
+fn checked(a: ArticleText, finished: bool) -> Result<ArticleDraft, MobileError> {
+    if finished && (a.title.trim().is_empty() || a.body.trim().is_empty()) {
+        return Err(no("An article needs a title and some text"));
+    }
+    let image = a.image.trim();
+    if !image.is_empty() && !image.starts_with("https://") {
+        return Err(no("The picture needs an https:// address"));
+    }
+    Ok(ArticleDraft {
+        d: a.d.trim().into(),
+        title: a.title.trim().into(),
+        summary: a.summary.trim().into(),
+        image: image.into(),
+        hashtags: a
+            .hashtags
+            .iter()
+            .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect(),
+        body: a.body,
+        published_at: (a.published_at > 0).then_some(a.published_at),
+        saved_at: a.saved_at,
+    })
+}
+
 impl Mobile {
     async fn known(&self, id: &str) -> Result<Event, MobileError> {
         self.core.event(&event_id(id)?).await.ok_or_else(|| no("That isn't loaded any more"))
@@ -166,40 +222,55 @@ impl Mobile {
             .collect())
     }
 
-    /// Publish an article (markdown). Returns its address for `article`.
-    pub async fn publish_article(
-        &self,
-        title: String,
-        summary: String,
-        image: String,
-        hashtags: Vec<String>,
-        body: String,
-    ) -> Result<String, MobileError> {
-        let title = title.trim();
-        if title.is_empty() || body.trim().is_empty() {
-            return Err(no("An article needs a title and some text"));
+    /// Your article drafts on this phone, most recently saved first.
+    pub async fn article_drafts(&self) -> Vec<ArticleText> {
+        self.core.drafts().await.into_iter().map(ArticleText::from).collect()
+    }
+
+    /// Keep a draft on this phone; with `relays`, also an encrypted copy on
+    /// your relays, to pick up on another device. Returns it with its address.
+    pub async fn save_article_draft(&self, draft: ArticleText, relays: bool) -> Result<ArticleText, MobileError> {
+        let saved = self.core.save_draft(checked(draft, false)?).await.map_err(failed)?;
+        if relays {
+            self.core.sync_draft(&saved).await.map_err(failed)?;
         }
-        let image = image.trim();
-        if !image.is_empty() && !image.starts_with("https://") {
-            return Err(no("The picture needs an https:// address"));
+        Ok(saved.into())
+    }
+
+    /// Drafts saved on your relays from other devices; how many were new.
+    pub async fn fetch_article_drafts(&self) -> u32 {
+        self.core.fetch_relay_drafts().await as u32
+    }
+
+    pub async fn delete_article_draft(&self, d: String) -> Result<(), MobileError> {
+        self.core.delete_draft(&d).await.map_err(failed)
+    }
+
+    /// A published article of yours, to edit: publishing it again replaces it.
+    pub async fn article_to_edit(&self, at: String) -> Result<ArticleText, MobileError> {
+        let at = nm_core::articles::ArticleRef::parse(&at).ok_or_else(|| no("That isn't an article"))?;
+        let e = self.core.article(&at).await.ok_or_else(|| no("Couldn't find that article"))?;
+        if Some(e.pubkey) != self.core.account().await {
+            return Err(no("You can only edit your own articles"));
         }
+        Ok(ArticleDraft::from_event(&e).into())
+    }
+
+    /// Publish an article (markdown), or publish an edited one again.
+    /// Returns its address for `article`.
+    pub async fn publish_article(&self, draft: ArticleText) -> Result<String, MobileError> {
         let me = self.core.account().await.ok_or_else(|| no("You're signed out"))?;
-        let draft = ArticleDraft {
-            d: nm_core::writing::slug(title),
-            title: title.into(),
-            summary: summary.trim().into(),
-            image: image.into(),
-            hashtags: hashtags
-                .iter()
-                .map(|t| t.trim().trim_start_matches('#').to_lowercase())
-                .filter(|t| !t.is_empty())
-                .collect(),
-            body,
-            published_at: None,
-            saved_at: Timestamp::now().as_secs(),
-        };
+        let mut draft = checked(draft, true)?;
+        if draft.d.trim().is_empty() {
+            draft.d = nm_core::writing::slug(&draft.title);
+        }
         self.core.publish_article(&draft).await.map_err(failed)?;
         Ok(format!("30023:{}:{}", me.to_hex(), draft.d))
+    }
+
+    /// How an article's markdown will look.
+    pub fn preview_article(&self, markdown: String) -> Vec<crate::ArticleBlock> {
+        crate::article::blocks(&markdown, |_| None)
     }
 
     /// The accounts signed in on this phone.

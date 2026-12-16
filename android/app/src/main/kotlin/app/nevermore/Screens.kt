@@ -49,6 +49,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import uniffi.nm_mobile.Mention
@@ -76,7 +78,7 @@ fun Shell() {
                     Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
                     containerColor = Skin.accent,
                     contentColor = Skin.onAccent,
-                ) { Text("✎", style = MaterialTheme.typography.titleLarge) }
+                ) { Icon(Icons.compose, Skin.onAccent, 24.dp, modifier = Modifier.semantics { contentDescription = "Write" }) }
             }
             val top = session.stack.lastOrNull()
             if (top != null) {
@@ -92,7 +94,7 @@ fun Shell() {
                             is Screen.Messages -> MessagesScreen()
                             is Screen.EditDecks -> DeckEditor()
                             is Screen.EditProfile -> EditProfileScreen()
-                            is Screen.WriteArticle -> ArticleWriter()
+                            is Screen.WriteArticle -> ArticleWriter(screen.edit, screen.body)
                             is Screen.People -> PeopleScreen(screen.pubkey, screen.followers)
                             is Screen.Stream -> StreamScreen(screen.address)
                             is Screen.Article -> ArticleScreen(screen.at)
@@ -112,7 +114,7 @@ private fun Titled(title: String, content: @Composable () -> Unit) {
     val session = LocalSession.current
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            BackButton(onClick = { session.back() })
             Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         HorizontalDivider()
@@ -218,7 +220,7 @@ private fun SearchScreen(entry: Entry) {
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            BackButton(onClick = { session.back() })
             OutlinedTextField(
                 typed, { typed = it.take(120) },
                 Modifier.weight(1f).padding(vertical = 6.dp).focusRequester(focus),

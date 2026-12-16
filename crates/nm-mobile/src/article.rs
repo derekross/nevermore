@@ -32,6 +32,10 @@ pub struct Article {
     pub pubkey: String,
     pub author: String,
     pub picture: String,
+    /// You wrote it: you can edit it.
+    pub mine: bool,
+    /// What `article_to_edit` takes: its address.
+    pub address: String,
     /// You or someone you follow wrote it: its pictures load by themselves.
     pub trusted: bool,
     pub published: u64,
@@ -87,6 +91,16 @@ fn article_ref(at: &str) -> Option<ArticleRef> {
     }
 }
 
+pub(crate) fn blocks(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> Vec<ArticleBlock> {
+    markdown::render(md, name)
+        .into_iter()
+        .map(|b| match b {
+            markdown::Block::Html { html } => ArticleBlock::Html { html },
+            markdown::Block::Image { url, alt } => ArticleBlock::Image { url, alt },
+        })
+        .collect()
+}
+
 #[uniffi::export]
 pub fn link_target(link: String) -> Target {
     let link = link.trim().trim_start_matches("nostr:");
@@ -123,13 +137,7 @@ impl Mobile {
         pks.extend(e.tags.public_keys());
         let who = nm_view::widgets::people(&self.core, &pks).await;
         let name = |pk: &PublicKey| who.get(pk).map(|w| w.0.clone()).filter(|n| !n.is_empty());
-        let blocks = markdown::render(&e.content, name)
-            .into_iter()
-            .map(|b| match b {
-                markdown::Block::Html { html } => ArticleBlock::Html { html },
-                markdown::Block::Image { url, alt } => ArticleBlock::Image { url, alt },
-            })
-            .collect();
+        let blocks = blocks(&e.content, name);
         let naddr = Coordinate::new(e.kind, e.pubkey)
             .identifier(tag(&e, "d").unwrap_or_default())
             .to_bech32()
@@ -139,6 +147,8 @@ impl Mobile {
             title: tag(&e, "title").filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Untitled article".into()),
             summary: tag(&e, "summary").unwrap_or_default(),
             image: web(tag(&e, "image")),
+            mine: Some(e.pubkey) == self.core.account().await,
+            address: format!("30023:{}:{}", e.pubkey.to_hex(), tag(&e, "d").unwrap_or_default()),
             pubkey: e.pubkey.to_hex(),
             author: name(&e.pubkey).unwrap_or_else(|| nm_view::rows::short_npub(&e.pubkey)),
             picture: web(who.get(&e.pubkey).map(|w| w.1.clone())),

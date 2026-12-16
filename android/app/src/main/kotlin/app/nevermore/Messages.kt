@@ -93,7 +93,7 @@ fun MessagesScreen() {
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            BackButton(onClick = { session.back() })
             Text("Messages", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
             if (syncing) Text("Checking…", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
         }
@@ -186,7 +186,7 @@ fun ChatScreen(id: String, name: String) {
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            BackButton(onClick = { session.back() })
             Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         HorizontalDivider()

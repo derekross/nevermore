@@ -30,6 +30,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
 
 /**
@@ -57,7 +59,7 @@ fun DeckScreen() {
             Modifier.fillMaxWidth().clickable { scope.launch { session.drawer.open() } }.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("☰", Modifier.padding(end = 14.dp), style = MaterialTheme.typography.titleLarge, color = Skin.muted)
+            Icon(Glyph.menu, size = 24.dp, modifier = Modifier.padding(end = 14.dp).semantics { contentDescription = "Menu" })
             Text(deck.name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // Each deck keeps its own place.

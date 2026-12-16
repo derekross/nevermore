@@ -90,7 +90,7 @@ fun DeckEditor() {
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }) { Text("‹", style = MaterialTheme.typography.headlineSmall, color = Skin.muted) }
+            BackButton(onClick = { session.back() })
             Text("Decks and columns", style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         HorizontalDivider()
@@ -124,8 +124,8 @@ fun DeckEditor() {
                             Text(column.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (column.subtitle.isNotEmpty()) Text(column.subtitle, color = Skin.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        TextButton(enabled = !busy && i > 0, onClick = { edit(DeckEdit.MoveColumn(column.id, -1)) }) { Text("↑") }
-                        TextButton(enabled = !busy && i < deck.columns.size - 1, onClick = { edit(DeckEdit.MoveColumn(column.id, 1)) }) { Text("↓") }
+                        TextButton(enabled = !busy && i > 0, onClick = { edit(DeckEdit.MoveColumn(column.id, -1)) }) { Icon(Glyph.up, Skin.link, 18.dp) }
+                        TextButton(enabled = !busy && i < deck.columns.size - 1, onClick = { edit(DeckEdit.MoveColumn(column.id, 1)) }) { Icon(Glyph.down, Skin.link, 18.dp) }
                         TextButton(enabled = !busy, onClick = { edit(DeckEdit.RemoveColumn(column.id)) }) { Text("✕", color = Skin.danger) }
                     }
                 }
