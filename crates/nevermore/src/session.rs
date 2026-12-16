@@ -163,14 +163,11 @@ pub struct SessionRust {
 /// Whether this run sends everything through the proxy (as set when it
 /// started: the setting applies after a restart).
 pub fn proxy_everything() -> bool {
-    use nm_core::network::{NetworkSettings, ProxyMode};
-    let running = match app::core() {
-        Some(core) => core.network_running().clone(),
-        None => match app::get().data_dir.as_deref() {
-            Some(dir) => NetworkSettings::load(dir),
-            None => return false,
-        },
-    };
+    use nm_core::network::ProxyMode;
+    // (The setting is in the database: before the core has opened it,
+    // nothing is loading anything.)
+    let Some(core) = app::core() else { return false };
+    let running = core.network_running();
     running.mode == ProxyMode::All && running.address().is_some()
 }
 
@@ -338,7 +335,9 @@ impl qobject::Session {
             "onion" => ProxyMode::Onion,
             _ => ProxyMode::Off,
         };
-        let result = core.set_network_settings(NetworkSettings { mode, proxy: proxy.to_string().trim().to_string() });
+        let result = app::block_on(
+            core.set_network_settings(NetworkSettings { mode, proxy: proxy.to_string().trim().to_string() }),
+        );
         let error = result.err().map(|e| e.to_string()).unwrap_or_default();
         let json = network_json(&core);
         {

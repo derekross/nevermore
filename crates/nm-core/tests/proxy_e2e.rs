@@ -73,12 +73,17 @@ async fn relay_connections_go_through_the_proxy() {
     let dir = std::env::temp_dir().join(format!("nm-proxy-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    NetworkSettings { mode: ProxyMode::All, proxy: proxy.to_string() }.save(&dir).unwrap();
+    // As a file from before settings moved into the database: read once,
+    // then gone.
+    let settings = NetworkSettings { mode: ProxyMode::All, proxy: proxy.to_string() };
+    std::fs::write(dir.join("network.json"), serde_json::to_string(&settings).unwrap()).unwrap();
 
     let config =
         Config { paths: Paths { data: dir.clone() }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
     let core = Core::start(config, Keyring::in_memory()).await.unwrap();
     assert_eq!(core.network_running().mode, ProxyMode::All);
+    assert!(!dir.join("network.json").exists(), "the setting moved into the database");
+    assert_eq!(core.network_settings().mode, ProxyMode::All);
     // The signer talks over its own connection: that goes through the
     // proxy as well.
     tokio::time::sleep(Duration::from_secs(1)).await;

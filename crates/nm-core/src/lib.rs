@@ -44,6 +44,7 @@ mod publish;
 pub mod relay_auth;
 pub mod relay_info;
 mod relays;
+mod saved;
 pub mod semantic;
 mod settings;
 pub mod spell;
@@ -224,11 +225,13 @@ pub struct Core {
     auth: relay_auth::AuthGate,
     /// The proxy settings this session started with.
     network: network::NetworkSettings,
+    /// The proxy settings as last saved (they apply from the next start).
+    network_saved: std::sync::RwLock<network::NetworkSettings>,
     events: broadcast::Sender<CoreEvent>,
     data_dir: PathBuf,
     /// Relays from settings: where we look for the account's own lists.
     bootstrap_relays: Vec<RelayUrl>,
-    /// The user's relay list (saved in relays.json).
+    /// The user's relay list (saved in the database).
     user_relays: RwLock<Vec<String>>,
     /// Held while the custom emoji list is being refreshed.
     emoji_refresh: tokio::sync::Mutex<()>,
@@ -294,11 +297,11 @@ impl Core {
             .sync_idle_timeout(Duration::from_secs(1));
         // A saved relay list (from Settings) replaces the defaults.
         let mut config = config;
-        let saved_prefs = prefs::Prefs::load(&data_dir);
+        let saved_prefs = prefs::Prefs::load(&store, &data_dir).await;
         if !saved_prefs.indexer_relays.is_empty() {
             config.discovery_relays = saved_prefs.indexer_relays.clone();
         }
-        if let Some(saved) = settings::SavedRelays::load(&data_dir)
+        if let Some(saved) = settings::SavedRelays::load(&store, &data_dir).await
             && !saved.relays.is_empty()
         {
             config.relays = saved.relays;
@@ -306,7 +309,7 @@ impl Core {
         let blocked_relays = relays::BlockedRelays::default();
         let auth = relay_auth::AuthGate::new(&saved_prefs.auth_relays);
         auth.set_policy(relay_auth::Policy::parse(&saved_prefs.auth_policy));
-        let network = network::NetworkSettings::load(&data_dir);
+        let network = network::NetworkSettings::load(&store, &data_dir).await;
         network::set_http_proxy(&network);
         // The signer's and the wallet's own relay connections too.
         nm_signer::set_proxy(network::relay_proxy(&network));
@@ -343,8 +346,8 @@ impl Core {
             .filter_map(|u| RelayUrl::parse(u).ok())
             .collect();
         let (events, _) = broadcast::channel(1024);
-        let accounts = Accounts::load(&data_dir)?;
-        let prefs = prefs::Prefs::load(&data_dir);
+        let accounts = Accounts::load(&store, &data_dir).await;
+        let prefs = saved_prefs.clone();
         let (nspam_jobs, nspam_queue) = tokio::sync::mpsc::unbounded_channel();
         let core = Arc::new(Self {
             client,
@@ -354,6 +357,7 @@ impl Core {
             accounts: RwLock::new(accounts),
             signer: RwLock::new(None),
             auth,
+            network_saved: std::sync::RwLock::new(network.clone()),
             network,
             events,
             data_dir,
@@ -439,7 +443,7 @@ impl Core {
         nm_signer::forget(&account, &self.keyring)?;
         let mut accounts = self.accounts.write().await;
         accounts.remove(&account);
-        accounts.save(&self.data_dir)?;
+        accounts.save(&self.store).await?;
         // Its wallet goes with it (each account has its own).
         let _ = self.keyring.delete(&nm_keyring::Secret::WalletConnection { account: account.to_hex() });
         let _ = self.events.send(CoreEvent::SignedOut);
@@ -456,7 +460,7 @@ impl Core {
         {
             let mut accounts = self.accounts.write().await;
             accounts.add_and_activate(account);
-            if let Err(e) = accounts.save(&self.data_dir) {
+            if let Err(e) = accounts.save(&self.store).await {
                 tracing::warn!("couldn't save the account list: {e}");
             }
         }

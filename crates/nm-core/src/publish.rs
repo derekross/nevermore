@@ -488,7 +488,7 @@ impl Core {
     /// Change preferences on this device only (e.g. ones that arrived by sync).
     pub(crate) async fn set_prefs_quietly(&self, prefs: crate::prefs::Prefs) -> Result<(), CoreError> {
         let prefs = prefs.sanitized();
-        prefs.save(&self.data_dir)?;
+        prefs.save(&self.store).await?;
         self.auth.set_allowed(&prefs.auth_relays);
         self.auth.set_policy(crate::relay_auth::Policy::parse(&prefs.auth_policy));
         self.reconnect_newly_allowed();

@@ -1,5 +1,5 @@
-//! Relay and account settings: the user's relay list (saved as `relays.json`
-//! in the data directory), live relay status, and account switching.
+//! Relay and account settings: the user's relay list (saved in the
+//! encrypted database, see `saved`), live relay status, and account switching.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Core, CoreError, display_name};
 
-const RELAYS_FILE: &str = "relays.json";
+const RELAYS: &str = "relays";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct SavedRelays {
@@ -17,18 +17,12 @@ pub(crate) struct SavedRelays {
 }
 
 impl SavedRelays {
-    pub fn load(dir: &Path) -> Option<Self> {
-        let text = std::fs::read_to_string(dir.join(RELAYS_FILE)).ok()?;
-        serde_json::from_str(&text).ok()
+    pub async fn load(store: &nm_store::Store, dir: &Path) -> Option<Self> {
+        crate::saved::read(store, dir, RELAYS).await
     }
 
-    pub fn save(&self, dir: &Path) -> Result<(), CoreError> {
-        let path = dir.join(RELAYS_FILE);
-        let tmp = dir.join(format!("{RELAYS_FILE}.tmp"));
-        let text = serde_json::to_string_pretty(self).expect("relays serialize");
-        std::fs::write(&tmp, text)
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|source| CoreError::Files { path, source })
+    pub async fn save(&self, store: &nm_store::Store) -> Result<(), CoreError> {
+        crate::saved::write(store, RELAYS, self).await
     }
 }
 
@@ -99,7 +93,7 @@ impl Core {
                 return Ok(());
             }
             mine.push(text);
-            SavedRelays { relays: mine.clone() }.save(&self.data_dir)?;
+            SavedRelays { relays: mine.clone() }.save(&self.store).await?;
         }
         self.client.add_relay(url.clone()).await.map_err(|e| CoreError::Relays(e.to_string()))?;
         let _ = self.client.try_connect_relay(url, std::time::Duration::from_secs(5)).await;
@@ -111,7 +105,7 @@ impl Core {
         {
             let mut mine = self.user_relays.write().await;
             mine.retain(|r| r != url);
-            SavedRelays { relays: mine.clone() }.save(&self.data_dir)?;
+            SavedRelays { relays: mine.clone() }.save(&self.store).await?;
         }
         if let Ok(url) = RelayUrl::parse(url) {
             let _ = self.client.remove_relay(url).await;
@@ -152,13 +146,14 @@ impl Core {
 mod tests {
     use super::*;
 
-    #[test]
-    fn saved_relays_round_trip() {
+    #[tokio::test]
+    async fn saved_relays_round_trip() {
         let dir = std::env::temp_dir().join(format!("nm-relays-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(SavedRelays::load(&dir).is_none());
-        SavedRelays { relays: vec!["wss://relay.example.com".into()] }.save(&dir).unwrap();
-        assert_eq!(SavedRelays::load(&dir).unwrap().relays, vec!["wss://relay.example.com".to_string()]);
+        let store = nm_store::Store::open_in_memory(&[3; 32]).unwrap();
+        assert!(SavedRelays::load(&store, &dir).await.is_none());
+        SavedRelays { relays: vec!["wss://relay.example.com".into()] }.save(&store).await.unwrap();
+        assert_eq!(SavedRelays::load(&store, &dir).await.unwrap().relays, vec!["wss://relay.example.com".to_string()]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -1,5 +1,5 @@
 //! Tor / SOCKS5: route connections through a proxy (this computer only,
-//! saved as `network.json`; applied when Nevermore starts).
+//! saved in the encrypted database; applied when Nevermore starts).
 //!
 //! "All" sends relay connections and Nevermore's own web requests (link
 //! previews, uploads, GIF search, wallet lookups, relay info, the model
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
 
-const FILE: &str = "network.json";
+const NAME: &str = "network";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -38,17 +38,8 @@ pub struct NetworkSettings {
 }
 
 impl NetworkSettings {
-    pub fn load(dir: &Path) -> Self {
-        std::fs::read_to_string(dir.join(FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
-    }
-
-    pub fn save(&self, dir: &Path) -> Result<(), CoreError> {
-        let path = dir.join(FILE);
-        let tmp = dir.join(format!("{FILE}.tmp"));
-        let text = serde_json::to_string_pretty(self).expect("network settings serialize");
-        std::fs::write(&tmp, text)
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|source| CoreError::Files { path, source })
+    pub(crate) async fn load(store: &nm_store::Store, dir: &Path) -> Self {
+        crate::saved::read(store, dir, NAME).await.unwrap_or_default()
     }
 
     /// The proxy address, if one is set and in use.
@@ -104,16 +95,20 @@ impl crate::Core {
 
     /// This computer's proxy settings.
     pub fn network_settings(&self) -> NetworkSettings {
-        NetworkSettings::load(self.data_dir())
+        self.network_saved.read().map(|n| n.clone()).unwrap_or_default()
     }
 
     /// Save proxy settings; they apply the next time Nevermore starts. A
     /// proxy that's on needs a valid `ip:port`.
-    pub fn set_network_settings(&self, settings: NetworkSettings) -> Result<(), CoreError> {
+    pub async fn set_network_settings(&self, settings: NetworkSettings) -> Result<(), CoreError> {
         if settings.mode != ProxyMode::Off && parse_address(&settings.proxy).is_none() {
             return Err(CoreError::Publish("enter the proxy as ip:port, e.g. 127.0.0.1:9050".into()));
         }
-        settings.save(self.data_dir())
+        crate::saved::write(&self.store, NAME, &settings).await?;
+        if let Ok(mut saved) = self.network_saved.write() {
+            *saved = settings;
+        }
+        Ok(())
     }
 }
 

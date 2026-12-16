@@ -20,7 +20,7 @@ use crate::{Core, CoreError};
 use nm_keyring::Secret;
 use nm_store::nostr_database::NostrDatabase;
 
-const SPEND_FILE: &str = "wallet-spend.json";
+const SPEND: &str = "wallet-spend";
 
 /// What a zap needs: who, how much, and optionally which note.
 #[derive(Debug, Clone)]
@@ -94,17 +94,12 @@ fn today() -> u64 {
 }
 
 impl Spend {
-    fn load(dir: &Path) -> Self {
-        let s: Spend = std::fs::read_to_string(dir.join(SPEND_FILE))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+    async fn load(store: &nm_store::Store, dir: &Path) -> Self {
+        let s: Spend = crate::saved::read(store, dir, SPEND).await.unwrap_or_default();
         if s.day == today() { s } else { Spend { day: today(), sats: 0 } }
     }
-    fn save(&self, dir: &Path) {
-        if let Ok(json) = serde_json::to_string(self) {
-            let _ = std::fs::write(dir.join(SPEND_FILE), json);
-        }
+    async fn save(&self, store: &nm_store::Store) -> Result<(), CoreError> {
+        crate::saved::write(store, SPEND, self).await
     }
 }
 
@@ -222,7 +217,7 @@ impl Core {
             connected: true,
             alias: info.and_then(|i| i.alias),
             balance_sats: balance.ok().and_then(|r| r.ok()).map(|b| b.balance / 1000),
-            spent_today: Spend::load(&self.data_dir).sats,
+            spent_today: Spend::load(&self.store, &self.data_dir).await.sats,
         })
     }
 
@@ -238,7 +233,7 @@ impl Core {
     }
 
     pub async fn wallet_info(&self) -> WalletInfo {
-        let spent_today = Spend::load(&self.data_dir).sats;
+        let spent_today = Spend::load(&self.store, &self.data_dir).await.sats;
         let Ok(Some(nwc)) = self.wallet().await else {
             return WalletInfo { connected: false, alias: None, balance_sats: None, spent_today };
         };
@@ -259,7 +254,7 @@ impl Core {
                 prefs.zap_max_sats
             )));
         }
-        let spent = Spend::load(&self.data_dir).sats;
+        let spent = Spend::load(&self.store, &self.data_dir).await.sats;
         if spent + sats > prefs.zap_daily_sats {
             return Err(zap_err(format!(
                 "that would pass your daily budget of {} sats ({spent} spent today; Settings › Wallet)",
@@ -275,7 +270,7 @@ impl Core {
     pub(crate) async fn reserve_spend(&self, sats: u64) -> Result<(), CoreError> {
         let _guard = BUDGET.lock().await;
         let daily = self.prefs.read().await.zap_daily_sats;
-        let mut spend = Spend::load(&self.data_dir);
+        let mut spend = Spend::load(&self.store, &self.data_dir).await;
         if spend.sats + sats > daily {
             return Err(zap_err(format!(
                 "that would pass your daily budget of {daily} sats ({} spent today; Settings › Wallet)",
@@ -283,16 +278,18 @@ impl Core {
             )));
         }
         spend.sats += sats;
-        spend.save(&self.data_dir);
-        Ok(())
+        // Not counted, not paid: a budget that can't be kept isn't one.
+        spend.save(&self.store).await
     }
 
     /// A reserved payment didn't happen: give its sats back to the budget.
     pub(crate) async fn release_spend(&self, sats: u64) {
         let _guard = BUDGET.lock().await;
-        let mut spend = Spend::load(&self.data_dir);
+        let mut spend = Spend::load(&self.store, &self.data_dir).await;
         spend.sats = spend.sats.saturating_sub(sats);
-        spend.save(&self.data_dir);
+        if let Err(e) = spend.save(&self.store).await {
+            tracing::warn!("couldn't give {sats} sats back to today's budget: {e}");
+        }
     }
 
     /// A warning to show when writing to someone (a reply or a message):

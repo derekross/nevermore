@@ -74,6 +74,10 @@ impl qobject::Vault {
                 this.as_mut().rust_mut().busy = false;
                 match result {
                     Ok(()) => {
+                        // Before the main window loads anything.
+                        if let Some(core) = app::core() {
+                            crate::media_cache::apply_proxy(core.network_running());
+                        }
                         this.as_mut().changed();
                         this.unlocked();
                     }

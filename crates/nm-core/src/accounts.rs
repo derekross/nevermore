@@ -1,7 +1,9 @@
 //! The list of accounts and which one is active. Public keys only, no secrets:
-//! those live in the keyring. Stored as `accounts.json` in the data directory.
+//! those live in the keyring. Kept in the encrypted database (see `saved`).
 
 use std::path::Path;
+
+use nm_store::Store;
 
 use nostr_sdk::prelude::PublicKey;
 use serde::{Deserialize, Serialize};
@@ -14,25 +16,15 @@ pub struct Accounts {
     active: Option<String>,
 }
 
-const FILE: &str = "accounts.json";
+const NAME: &str = "accounts";
 
 impl Accounts {
-    pub fn load(dir: &Path) -> Result<Self, CoreError> {
-        let path = dir.join(FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(source) => Err(CoreError::Files { path, source }),
-        }
+    pub async fn load(store: &Store, dir: &Path) -> Self {
+        crate::saved::read(store, dir, NAME).await.unwrap_or_default()
     }
 
-    pub fn save(&self, dir: &Path) -> Result<(), CoreError> {
-        let path = dir.join(FILE);
-        let text = serde_json::to_string_pretty(self).expect("accounts serialize");
-        let tmp = dir.join(format!("{FILE}.tmp"));
-        std::fs::write(&tmp, text)
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|source| CoreError::Files { path, source })
+    pub async fn save(&self, store: &Store) -> Result<(), CoreError> {
+        crate::saved::write(store, NAME, self).await
     }
 
     pub fn active(&self) -> Option<PublicKey> {
@@ -65,17 +57,19 @@ mod tests {
     use super::*;
     use nostr_sdk::prelude::Keys;
 
-    #[test]
-    fn add_remove_and_persist() {
+    #[tokio::test]
+    async fn add_remove_and_persist() {
         let dir = std::env::temp_dir().join(format!("nm-accounts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open_in_memory(&[1; 32]).unwrap();
         let (a, b) = (Keys::generate().public_key(), Keys::generate().public_key());
         let mut acc = Accounts::default();
         acc.add_and_activate(a);
         acc.add_and_activate(b);
         assert_eq!(acc.active(), Some(b));
-        acc.save(&dir).unwrap();
-        let mut loaded = Accounts::load(&dir).unwrap();
+        acc.save(&store).await.unwrap();
+        assert!(!dir.join("accounts.json").exists(), "nothing is written beside the database");
+        let mut loaded = Accounts::load(&store, &dir).await;
         assert_eq!(loaded.all(), vec![a, b]);
         loaded.remove(&b);
         assert_eq!(loaded.active(), Some(a));

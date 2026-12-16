@@ -145,10 +145,13 @@ fn main() {
             })
             .release();
         // Pictures are kept on disk between launches (Settings › Media),
-        // and go through the proxy if one is set.
+        // and go through the proxy if one is set. (With a passphrase vault
+        // the core, and so the proxy setting, comes once it's unlocked.)
         if let Some(dir) = app::get().data_dir.clone() {
             media_cache::install(engine.as_mut(), &dir);
-            media_cache::apply_proxy(&nm_core::network::NetworkSettings::load(&dir));
+        }
+        if let Some(core) = app::core() {
+            media_cache::apply_proxy(core.network_running());
         }
         media_cache::register_mpv();
         editor::register();

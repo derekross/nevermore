@@ -239,7 +239,7 @@ impl Core {
     /// lists (10002 read and write, 10050, 10007) and the ones in Settings.
     pub(crate) async fn refresh_own_auth_relays(&self) {
         let mut own: Vec<String> =
-            crate::settings::SavedRelays::load(&self.data_dir).map(|s| s.relays).unwrap_or_default();
+            crate::settings::SavedRelays::load(&self.store, &self.data_dir).await.map(|s| s.relays).unwrap_or_default();
         if let Some(me) = self.account().await {
             let lists = Filter::new().author(me).kinds([Kind::RelayList, Kind::InboxRelays, Kind::SearchRelays]);
             for e in self.store.query(lists).await.map(|s| s.into_iter().collect::<Vec<_>>()).unwrap_or_default() {

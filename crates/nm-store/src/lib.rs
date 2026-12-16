@@ -290,6 +290,18 @@ impl Store {
         .await
     }
 
+    /// One private value.
+    pub async fn value(&self, scope: &str, key: &str) -> Result<Option<String>, DatabaseError> {
+        let (scope, key) = (scope.to_string(), key.to_string());
+        self.reading(move |c| {
+            use rusqlite::OptionalExtension;
+            c.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", params![scope, key], |r| r.get(0))
+                .optional()
+                .map_err(storage)
+        })
+        .await
+    }
+
     /// Every value in a scope, as (key, value), by key.
     pub async fn values(&self, scope: &str) -> Result<Vec<(String, String)>, DatabaseError> {
         let scope = scope.to_string();

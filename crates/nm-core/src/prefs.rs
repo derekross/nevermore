@@ -1,4 +1,4 @@
-//! Posting preferences, saved as `prefs.json` in the data directory.
+//! Posting preferences, saved in the encrypted database (see `saved`).
 //! (M3 syncs these between machines via NIP-78.)
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
 
-const FILE: &str = "prefs.json";
+const NAME: &str = "prefs";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -128,17 +128,12 @@ impl Default for Prefs {
 }
 
 impl Prefs {
-    pub fn load(dir: &Path) -> Self {
-        std::fs::read_to_string(dir.join(FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    pub async fn load(store: &nm_store::Store, dir: &Path) -> Self {
+        crate::saved::read(store, dir, NAME).await.unwrap_or_default()
     }
 
-    pub fn save(&self, dir: &Path) -> Result<(), CoreError> {
-        let path = dir.join(FILE);
-        let tmp = dir.join(format!("{FILE}.tmp"));
-        let text = serde_json::to_string_pretty(self).expect("prefs serialize");
-        std::fs::write(&tmp, text)
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|source| CoreError::Files { path, source })
+    pub async fn save(&self, store: &nm_store::Store) -> Result<(), CoreError> {
+        crate::saved::write(store, NAME, self).await
     }
 
     /// Clamp values from the UI to something sane.
@@ -189,17 +184,18 @@ impl Prefs {
 mod tests {
     use super::*;
 
-    #[test]
-    fn defaults_and_round_trip() {
+    #[tokio::test]
+    async fn defaults_and_round_trip() {
         let dir = std::env::temp_dir().join(format!("nm-prefs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let p = Prefs::load(&dir);
+        let store = nm_store::Store::open_in_memory(&[2; 32]).unwrap();
+        let p = Prefs::load(&store, &dir).await;
         assert!(p.client_tag);
         assert_eq!(p.pow_bits, 0);
         assert_eq!(p.reactions.len(), 6);
         let changed = Prefs { pow_bits: 20, ..p };
-        changed.save(&dir).unwrap();
-        assert_eq!(Prefs::load(&dir).pow_bits, 20);
+        changed.save(&store).await.unwrap();
+        assert_eq!(Prefs::load(&store, &dir).await.pow_bits, 20);
         assert_eq!(Prefs { pow_bits: 99, ..Prefs::default() }.sanitized().pow_bits, 32);
         let r = |v: &[&str]| {
             Prefs { reactions: v.iter().map(|s| s.to_string()).collect(), ..Prefs::default() }.sanitized().reactions

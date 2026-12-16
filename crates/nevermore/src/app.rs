@@ -138,6 +138,11 @@ pub fn core() -> Option<Arc<Core>> {
     get().core.get().cloned()
 }
 
+/// Wait for a short piece of core work (a setting saved) from the interface.
+pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    get().runtime.block_on(future)
+}
+
 pub fn spawn<F>(future: F) -> tokio::task::AbortHandle
 where
     F: std::future::Future<Output = ()> + Send + 'static,
