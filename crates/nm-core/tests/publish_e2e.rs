@@ -68,6 +68,12 @@ async fn publish_note_reply_reaction_repost() {
     assert_eq!(by_id(like.event.id).kind, Kind::Reaction);
     assert_eq!(by_id(repost.event.id).kind, Kind::Repost);
 
+    // What you did shows on the note when you come back to it.
+    let seen = core.engagement(&[friends_note.id]).await;
+    let on_note = &seen[&friends_note.id];
+    assert!(on_note.mine.is_some(), "your like shows: {on_note:?}");
+    assert!(on_note.reposted, "your repost shows: {on_note:?}");
+
     // Every signature is in the audit log.
     let log = core.store().audit_log(10).await.unwrap();
     assert_eq!(log.iter().filter(|e| e.outcome == "signed").count(), 4);

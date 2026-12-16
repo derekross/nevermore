@@ -46,8 +46,7 @@ Item {
     function repostNow() {
         if (myRepost) return
         Actions.repost(eventId)
-        myRepost = true
-        repostDelta += 1
+        didRepost = true
         refresh.restart()
     }
     signal linkActivated(string link)
@@ -70,18 +69,24 @@ Item {
     property string stats: ""
     readonly property var st: stats.length > 0 ? JSON.parse(stats)
         : ({ replies: 0, reposts: 0, reactions: 0, zaps: 0, top: [], mine: "", mineId: "", reposted: false })
-    // What you just did, shown at once; the real counts replace it.
-    property string myReaction: st.mine
-    property int reactionDelta: 0
-    property bool myRepost: st.reposted
-    property int repostDelta: 0
-    onStatsChanged: { myReaction = st.mine; myRepost = st.reposted; reactionDelta = 0; repostDelta = 0 }
+    // What you just did, shown at once and kept until the counts say the
+    // same (a signer on another device can take longer than the next count).
+    // All of it is read from `st`, never copied out of it: a copy taken as
+    // the counts arrive can be of the old ones.
+    property bool didRepost: false
+    readonly property bool myRepost: st.reposted || didRepost
+    readonly property int repostDelta: didRepost && !st.reposted ? 1 : 0
+    /// Your reaction as you just left it: null = as the counts say, "" = taken back.
+    property var didReact: null
+    readonly property string myReaction: didReact === null ? st.mine : didReact
+    readonly property int reactionDelta: didReact === null ? 0 : (didReact.length > 0 ? 1 : 0) - (st.mine.length > 0 ? 1 : 0)
+    onStChanged: if (didReact !== null && (didReact.length > 0) === (st.mine.length > 0)) didReact = null
     function askStats(fresh) { if (feed && hasActions && feed.wantStats) feed.wantStats(eventId, fresh) }
     // The list recycles cards: one handed another note must forget what you
     // did to the last one (opened a hidden note, a like not yet counted).
     onEventIdChanged: {
         revealed = false
-        myReaction = st.mine; myRepost = st.reposted; reactionDelta = 0; repostDelta = 0
+        didRepost = false; didReact = null
         askStats(false)
     }
     Component.onCompleted: askStats(false)
@@ -91,8 +96,7 @@ Item {
         if (myReaction.length > 0) return
         if (emoji.length > 0) Actions.react(eventId, emoji); else Actions.like(eventId)
         const first = JSON.parse(Actions.reactionsJson || "[]")[0] || "❤️"
-        myReaction = emoji.length > 0 ? emoji : first
-        reactionDelta += 1
+        didReact = emoji.length > 0 ? emoji : first
         refresh.restart()
     }
     function toggleReaction() {
@@ -100,8 +104,7 @@ Item {
         // Taking it back needs its event; until the counts know it, wait.
         if (st.mineId.length === 0) return
         Actions.unreact(st.mineId)
-        myReaction = ""
-        reactionDelta -= 1
+        didReact = ""
         refresh.restart()
     }
     TapHandler {
@@ -482,11 +485,13 @@ Item {
                 onClicked: menu()
                 // Test hook (--ephemeral only), on your own note: --tap=delete-menu
                 // opens this menu, delete-ask asks to delete it, delete-now deletes it.
+                // --tap=repost reposts it.
                 Timer {
                     readonly property string tap: card.Window.window && card.Window.window.arg ? card.Window.window.arg("tap") : ""
-                    running: card.pubkey === Session.hex && tap.startsWith("delete-")
+                    running: card.pubkey === Session.hex && (tap.startsWith("delete-") || (tap === "repost" && card.repostedBy.length === 0))
                     interval: 3000
                     onTriggered: {
+                        if (tap === "repost") { card.repostNow(); return }
                         if (tap === "delete-menu") moreButton.menu()
                         else if (tap === "delete-ask") card.Window.window.confirmDelete(card.eventId, "note")
                         else if (tap === "delete-now") Actions.deleteEvent(card.eventId)
