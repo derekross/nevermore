@@ -90,6 +90,7 @@ fun Shell() {
                             is Screen.Write -> Composer(screen)
                             is Screen.Search -> SearchScreen(top)
                             is Screen.Messages -> MessagesScreen()
+                            is Screen.EditDecks -> DeckEditor()
                             is Screen.Settings -> SettingsScreen(screen.page)
                             is Screen.Chat -> ChatScreen(screen.id, screen.name)
                             is Screen.Feed -> Titled(screen.title) { ColumnPage(top.open.of(screen.feed, screen.feed)) }

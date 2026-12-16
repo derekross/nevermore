@@ -57,6 +57,7 @@ impl nm_keyring::SecretStore for Secrets {
 mod actions;
 mod column;
 mod compose;
+mod decks;
 mod drafts;
 mod messages;
 mod notify;
@@ -67,6 +68,7 @@ mod wallet;
 pub use actions::*;
 pub use column::*;
 pub use compose::*;
+pub use decks::*;
 pub use drafts::*;
 pub use messages::*;
 pub use notify::*;
@@ -92,6 +94,9 @@ where
 #[derive(uniffi::Object)]
 pub struct Mobile {
     pub(crate) core: Arc<Core>,
+    /// The starting deck of an account that hasn't saved any yet (see
+    /// `decks::current`), with the account it's for.
+    pub(crate) starting_decks: tokio::sync::Mutex<Option<(String, nm_core::decks::Decks)>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -112,7 +117,7 @@ impl Mobile {
         }
         let keyring = Keyring::platform(Arc::new(Secrets(secrets)));
         let core = Core::start(config, keyring).await.map_err(failed)?;
-        Ok(Arc::new(Self { core }))
+        Ok(Arc::new(Self { core, starting_decks: Default::default() }))
     }
 
     /// The account from last time, if its signer still answers.
@@ -137,28 +142,7 @@ impl Mobile {
 
     /// The account's decks, as synced from its other devices.
     pub async fn decks(&self) -> Decks {
-        let saved = self.core.decks().await;
-        Decks {
-            active: saved.active as u32,
-            decks: saved
-                .decks
-                .iter()
-                .map(|d| Deck {
-                    id: d.id.clone(),
-                    name: d.name.clone(),
-                    columns: d
-                        .columns
-                        .iter()
-                        .map(|c| Column {
-                            id: c.id.clone(),
-                            title: c.title.clone(),
-                            subtitle: c.subtitle.clone(),
-                            feed: c.feed_key(),
-                        })
-                        .collect(),
-                })
-                .collect(),
-        }
+        crate::decks::shown(&self.current_decks().await)
     }
 
     /// Open a column (a `Column.feed`). `listener.changed()` is called

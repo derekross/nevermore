@@ -89,6 +89,11 @@ fun Menu() {
                 }
             }
 
+            Text(
+                "Edit decks and columns",
+                Modifier.fillMaxWidth().clickable { close(); session.open(Screen.EditDecks) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                color = Skin.link, style = MaterialTheme.typography.labelLarge,
+            )
             HorizontalDivider(Modifier.padding(top = 10.dp), color = Skin.line)
             for ((label, screen) in listOf(
                 "Search" to Screen.Search,

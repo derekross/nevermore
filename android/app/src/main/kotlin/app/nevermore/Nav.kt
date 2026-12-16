@@ -25,6 +25,7 @@ sealed interface Screen {
     data class Hashtag(val tag: String) : Screen
     data object Search : Screen
     data object Messages : Screen
+    data object EditDecks : Screen
     /** Settings, or one of its pages (relays, muted, media, wallet). */
     data class Settings(val page: String = "") : Screen
     data class Chat(val id: String, val name: String) : Screen
