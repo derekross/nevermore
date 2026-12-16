@@ -16,6 +16,7 @@ import uniffi.nm_mobile.Draft
 import uniffi.nm_mobile.Mobile
 import uniffi.nm_mobile.NoteRef
 import uniffi.nm_mobile.NoteRow
+import uniffi.nm_mobile.Preview
 
 /** What can be opened over the deck. */
 sealed interface Screen {
@@ -48,6 +49,9 @@ class Session(val core: Mobile, val account: String, val signOut: () -> Unit) {
 
     /** The notes you've bookmarked; null until first asked for. */
     var bookmarks by mutableStateOf<Set<String>?>(null)
+
+    /** Link previews already asked for (null: that page had nothing to show). */
+    val previews = HashMap<String, Preview?>()
 
     /** Outlives any one screen: a post still goes out if you leave it. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

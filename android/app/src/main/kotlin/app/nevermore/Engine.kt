@@ -1,6 +1,11 @@
 package app.nevermore
 
 import android.content.Context
+import android.os.Build
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.nm_mobile.Mobile
@@ -24,6 +29,12 @@ object Engine {
         core?.let { return it }
         val app = context.applicationContext
         Native.init(app)
+        // GIFs move (pictures otherwise load as still images).
+        SingletonImageLoader.setSafe { context ->
+            ImageLoader.Builder(context).components {
+                add(if (Build.VERSION.SDK_INT >= 28) AnimatedImageDecoder.Factory() else GifDecoder.Factory())
+            }.build()
+        }
         val data = File(app.filesDir, "nevermore").apply { mkdirs() }
         // Debug builds can be pointed at a test relay (see MainActivity).
         val relays = listOfNotNull(app.getSharedPreferences("debug", Context.MODE_PRIVATE).getString("relay", null))

@@ -118,6 +118,8 @@ pub struct NoteRow {
     pub kind: u16,
     /// A typed card for kinds beyond notes, as JSON ("" for none).
     pub card: String,
+    /// The first web link in the text ("" for none), for a preview card.
+    pub link: String,
     pub counts: Option<Counts>,
 }
 
@@ -192,6 +194,7 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         context: r.context.as_ref().map(|c| inner(state, &c.id, &c.found)),
         kind: r.kind,
         card: r.card.clone(),
+        link: content.and_then(|c| content::links(c).into_iter().next()).unwrap_or_default(),
         counts: state.stats(&r.target()).map(|e| Counts {
             replies: e.replies,
             reposts: e.reposts,

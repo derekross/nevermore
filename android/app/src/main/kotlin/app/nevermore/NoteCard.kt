@@ -136,6 +136,7 @@ private fun Act(glyph: String, count: String, on: Boolean, enabled: Boolean, onC
 fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
     val session = LocalSession.current
     var shown by rememberSaveable(row.key) { mutableStateOf(false) }
+    var loadMedia by rememberSaveable(row.key) { mutableStateOf(false) }
     // What you did here before the counts caught up: null = as counts say.
     var liked by remember(row.key) { mutableStateOf<Boolean?>(null) }
     var reposted by remember(row.key) { mutableStateOf(false) }
@@ -185,17 +186,20 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                 }
                 // Kinds beyond notes are drawn as a card.
                 if (row.card.isNotEmpty()) KindCard(row.card, row.autoload)
-                if (row.autoload) {
-                    for (url in row.images.take(4)) {
-                        AsyncImage(url, null, Modifier.fillMaxWidth().heightIn(max = 420.dp).border(1.dp, Skin.line), contentScale = ContentScale.FillWidth)
-                    }
+                if (row.autoload || loadMedia) {
+                    Pictures(row.images)
+                    // The first link's card, when there's no picture or video saying it already.
+                    if (row.link.isNotEmpty() && row.images.isEmpty() && row.videos.isEmpty() && row.card.isEmpty()) LinkCard(row.link)
                 } else if (row.images.isNotEmpty()) {
                     val n = row.images.size
-                    Text(if (n == 1) "1 picture, not loaded (you don't follow them)" else "$n pictures, not loaded (you don't follow them)", color = Skin.muted, style = MaterialTheme.typography.labelSmall)
+                    // Loading a stranger's picture tells their server you're here: it's your call.
+                    Text(
+                        (if (n == 1) "1 picture" else "$n pictures") + " from someone you don't follow. Tap to load.",
+                        Modifier.clickable { loadMedia = true }, color = Skin.link, style = MaterialTheme.typography.labelMedium,
+                    )
                 }
-                if (row.videos.isNotEmpty()) {
-                    Text(if (row.videos.size == 1) "▶ Video" else "▶ ${row.videos.size} videos", color = Skin.link, style = MaterialTheme.typography.labelMedium)
-                }
+                for (url in row.videos.take(2)) Video(url)
+                for (invoice in row.invoices.take(2)) InvoiceCard(invoice)
                 row.context?.let { InnerCard(it) }
                 for (quote in row.quotes) InnerCard(quote)
                 if (failed.isNotEmpty()) Text(failed, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)

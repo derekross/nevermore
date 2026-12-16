@@ -76,3 +76,52 @@ impl Mobile {
         self.core.hide_suggestion(pk).await.map_err(failed)
     }
 }
+
+/// What a web link points at, for a card under the note.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Preview {
+    pub url: String,
+    pub site: String,
+    pub title: String,
+    pub description: String,
+    /// "" for none.
+    pub image: String,
+}
+
+/// A Lightning invoice found in a note.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Bill {
+    pub invoice: String,
+    /// None: the payer picks the amount.
+    pub sats: Option<u64>,
+    pub description: String,
+    pub expired: bool,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Mobile {
+    /// Fetch a page's title, description and picture. This contacts the
+    /// site: only ask for links posted by people the reader follows.
+    pub async fn link_preview(&self, url: String) -> Option<Preview> {
+        let core = self.core.clone();
+        crate::away(async move { Ok(core.link_preview(&url).await) }).await.ok().flatten().map(|p| Preview {
+            url: p.url,
+            site: p.site,
+            title: p.title,
+            description: p.description,
+            image: p.image,
+        })
+    }
+
+    /// Read a Lightning invoice (nothing is paid).
+    pub fn read_invoice(&self, invoice: String) -> Option<Bill> {
+        let inv = nm_core::invoice::decode(&invoice)?;
+        let now = Timestamp::now().as_secs();
+        Some(Bill {
+            expired: inv.expired(now),
+            sats: inv.msats.map(|m| m / 1000),
+            description: inv.description,
+            invoice: inv.invoice,
+        })
+    }
+}
