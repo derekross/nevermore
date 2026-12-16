@@ -2,7 +2,7 @@ name: release
 
 # A version tag (v*) builds Nevermore for Linux (Arch package, and an
 # AppImage for other distributions), macOS (Apple silicon .dmg) and Windows
-# (.zip) and attaches them to a GitHub Release, marked as a pre-release.
+# (.zip) and attaches them to a GitHub Release.
 # None of them are code-signed yet.
 on:
   push:
@@ -181,5 +181,5 @@ jobs:
           # (sha256sum -c SHA256SUMS --ignore-missing).
           (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           ls -la out
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease --generate-notes --title "Nevermore $TAG" \
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --generate-notes --title "Nevermore $TAG" \
             || gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
