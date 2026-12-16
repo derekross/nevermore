@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -11,6 +13,14 @@ val rustlsVerifier = file("../../Cargo.lock").readLines().let { lines ->
     lines[at + 1].substringAfter('"').substringBefore('"')
 }
 
+// The release key stays out of the repository: its place and passwords come
+// from android/keystore.properties (ignored by git) or, in CI, from the
+// environment. Without either, the release build comes out unsigned.
+val signing = Properties().apply {
+    rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+fun secret(name: String, env: String): String? = signing.getProperty(name) ?: System.getenv(env)
+
 android {
     namespace = "app.nevermore"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -21,7 +31,28 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.6"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    signingConfigs {
+        secret("storeFile", "NM_KEYSTORE")?.let { store ->
+            create("release") {
+                storeFile = rootProject.file(store)
+                storePassword = secret("storePassword", "NM_KEYSTORE_PASSWORD")
+                keyAlias = secret("keyAlias", "NM_KEY_ALIAS")
+                keyPassword = secret("keyPassword", "NM_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        // Phones and the emulator.
+        debug { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
+        release {
+            // Phones only, unless asked (-PreleaseAbis=arm64-v8a,x86_64).
+            ndk { abiFilters += (findProperty("releaseAbis") as String? ?: "arm64-v8a").split(',') }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {

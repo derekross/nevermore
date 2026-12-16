@@ -3,3 +3,6 @@ build/
 local.properties
 # Built from the Rust core by build-core.sh
 app/src/main/jniLibs/
+keystore.properties
+*.jks
+*.keystore

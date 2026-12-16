@@ -25,3 +25,7 @@ cargo run -q -p nm-mobile --features bindgen --bin uniffi-bindgen --locked -- \
 sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib
 cp "$sysroot/aarch64-linux-android/libc++_shared.so" "$here/app/src/main/jniLibs/arm64-v8a/"
 cp "$sysroot/x86_64-linux-android/libc++_shared.so" "$here/app/src/main/jniLibs/x86_64/"
+
+# What the phone doesn't need to run it: a third of the download.
+strip=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip)
+"$strip" "$here"/app/src/main/jniLibs/*/*.so
