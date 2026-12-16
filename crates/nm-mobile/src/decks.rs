@@ -3,6 +3,7 @@
 //! are built by hand here (the desktop can also ask the assistant).
 
 use nm_core::decks::{Column as SavedColumn, Deck as SavedDeck, Decks as SavedDecks};
+use nm_core::feedspec::{FeedSpec, Query, Replies, Sort};
 use nm_core::nostr_sdk::prelude::*;
 
 use crate::column::{Column, Deck, Decks};
@@ -25,6 +26,10 @@ pub(crate) fn shown(saved: &SavedDecks) -> Decks {
                         title: c.title.clone(),
                         subtitle: c.subtitle.clone(),
                         feed: c.feed_key(),
+                        editable: !c.feed.starts_with("widget:") && c.as_spec().is_some(),
+                        shared: c.shared.is_some(),
+                        imported: c.origin.is_some(),
+                        waiting: c.origin.as_ref().map(|o| o.held.clone()).unwrap_or_default(),
                     })
                     .collect(),
             })
@@ -89,6 +94,160 @@ pub enum DeckEdit {
         column: String,
         title: String,
     },
+    /// A column built by hand.
+    AddCustom {
+        deck: String,
+        form: ColumnForm,
+    },
+    /// Change a column's filters (built-in ones become custom columns).
+    EditCustom {
+        column: String,
+        form: ColumnForm,
+    },
+}
+
+/// What a hand-built column shows. The desktop's builder can do more (several
+/// sources, variables, a local model's rule): what this form doesn't show
+/// is kept as it is when you edit.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct ColumnForm {
+    pub title: String,
+    /// follows, everyone or people.
+    pub who: String,
+    /// For `people`: npubs or hex keys.
+    pub people: Vec<String>,
+    pub kinds: Vec<u16>,
+    pub hashtags: Vec<String>,
+    pub search: String,
+    /// all, hide or only.
+    pub replies: String,
+    pub media_only: bool,
+    pub include_words: Vec<String>,
+    pub exclude_words: Vec<String>,
+    /// Least trust score (0–100) for people you don't follow.
+    pub min_rank: u8,
+    /// recent, top or trusted.
+    pub sort: String,
+    pub hide_warned: bool,
+    /// More than this form shows (several sources, a rule…): editing keeps
+    /// those parts and changes only the first source.
+    pub more: bool,
+}
+
+fn words(list: &[String]) -> Vec<String> {
+    list.iter().map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect()
+}
+
+/// The form's fields written into a spec (its first source).
+fn fill(spec: &mut FeedSpec, form: &ColumnForm) -> Result<(), MobileError> {
+    let title = form.title.trim();
+    if title.is_empty() {
+        return Err(no("Give the column a name"));
+    }
+    if form.kinds.is_empty() {
+        return Err(no("Pick at least one kind of post"));
+    }
+    let authors = match form.who.as_str() {
+        "follows" => vec!["$contacts".to_string()],
+        "everyone" => Vec::new(),
+        "people" => {
+            let mut keys = Vec::new();
+            for p in words(&form.people) {
+                let pk = PublicKey::parse(p.trim_start_matches("nostr:"))
+                    .map_err(|_| no(&format!("{p} isn't a person's key")))?;
+                keys.push(pk.to_hex());
+            }
+            if keys.is_empty() {
+                return Err(no("Add at least one person"));
+            }
+            keys
+        }
+        _ => return Err(no("Choose whose posts to show")),
+    };
+    let hashtags: Vec<String> =
+        words(&form.hashtags).iter().map(|t| t.trim_start_matches('#').to_lowercase()).collect();
+    let search = form.search.trim();
+    if authors.is_empty() && hashtags.is_empty() && search.is_empty() {
+        return Err(no("Everyone's posts need a hashtag or search words to narrow them"));
+    }
+    if spec.sources.is_empty() {
+        spec.sources.push(Query::default());
+    }
+    let q = &mut spec.sources[0];
+    q.kinds = form.kinds.clone();
+    q.authors = authors;
+    if hashtags.is_empty() {
+        q.tags.remove("t");
+    } else {
+        q.tags.insert("t".into(), hashtags);
+    }
+    q.search = (!search.is_empty()).then(|| search.to_string());
+    spec.title = title.into();
+    spec.filters.replies = match form.replies.as_str() {
+        "hide" => Replies::Hide,
+        "only" => Replies::Only,
+        _ => Replies::All,
+    };
+    spec.filters.media_only = form.media_only;
+    spec.filters.include_words = words(&form.include_words);
+    spec.filters.exclude_words = words(&form.exclude_words);
+    spec.filters.min_rank = form.min_rank.min(100);
+    spec.filters.hide_warned = form.hide_warned;
+    spec.sort = match form.sort.as_str() {
+        "top" => Sort::Top,
+        "trusted" => Sort::Trusted,
+        _ => Sort::Recent,
+    };
+    Ok(())
+}
+
+fn form_of(spec: &FeedSpec) -> ColumnForm {
+    let q = spec.sources.first().cloned().unwrap_or_default();
+    let follows = q.authors.iter().any(|a| a == "$contacts");
+    ColumnForm {
+        title: spec.title.clone(),
+        who: if follows {
+            "follows"
+        } else if q.authors.is_empty() {
+            "everyone"
+        } else {
+            "people"
+        }
+        .into(),
+        people: q
+            .authors
+            .iter()
+            .filter(|a| !a.starts_with('$'))
+            .map(|a| PublicKey::from_hex(a).ok().and_then(|pk| pk.to_bech32().ok()).unwrap_or_else(|| a.clone()))
+            .collect(),
+        kinds: q.kinds.clone(),
+        hashtags: q.tags.get("t").cloned().unwrap_or_default(),
+        search: q.search.clone().unwrap_or_default(),
+        replies: match spec.filters.replies {
+            Replies::All => "all",
+            Replies::Hide => "hide",
+            Replies::Only => "only",
+        }
+        .into(),
+        media_only: spec.filters.media_only,
+        include_words: spec.filters.include_words.clone(),
+        exclude_words: spec.filters.exclude_words.clone(),
+        min_rank: spec.filters.min_rank,
+        sort: match spec.sort {
+            Sort::Recent => "recent",
+            Sort::Top => "top",
+            Sort::Trusted => "trusted",
+        }
+        .into(),
+        hide_warned: spec.filters.hide_warned,
+        more: spec.sources.len() > 1
+            || !spec.variables.is_empty()
+            || spec.ai.is_some()
+            || spec.rule.is_some()
+            || q.dvm.is_some()
+            || q.authors.iter().any(|a| a.starts_with('$') && a != "$contacts")
+            || q.tags.keys().any(|k| k != "t"),
+    }
 }
 
 const BUILTIN: &[(&str, &str, &str)] = &[
@@ -195,6 +354,20 @@ fn apply(decks: &mut SavedDecks, edit: DeckEdit) -> Result<(), MobileError> {
             let moved = columns.remove(i);
             columns.insert(to, moved);
         }
+        DeckEdit::AddCustom { deck, form } => {
+            let mut spec = FeedSpec::default();
+            fill(&mut spec, &form)?;
+            let deck = decks.decks.iter_mut().find(|d| d.id == deck).ok_or_else(|| no("That deck is gone"))?;
+            deck.columns.push(SavedColumn::custom(spec));
+        }
+        DeckEdit::EditCustom { column, form } => {
+            let c = decks.column_mut(&column).ok_or_else(|| no("That column is gone"))?;
+            let mut spec = c.as_spec().ok_or_else(|| no("That column can't be edited"))?;
+            fill(&mut spec, &form)?;
+            c.title = spec.title.clone();
+            c.feed = String::new();
+            c.spec = Some(spec);
+        }
         DeckEdit::RenameColumn { column, title } => {
             let title = title.trim();
             if title.is_empty() {
@@ -232,6 +405,46 @@ impl Mobile {
         }
         let saved = self.core.save_decks(decks).await.map_err(failed)?;
         Ok(shown(&saved))
+    }
+
+    /// A column's filters, for the form (None for Bookmarks and dashboards).
+    pub async fn column_form(&self, column: String) -> Option<ColumnForm> {
+        let decks = self.current_decks().await;
+        let c = decks.column(&column)?;
+        if c.feed.starts_with("widget:") {
+            return None;
+        }
+        c.as_spec().map(|s| form_of(&s))
+    }
+
+    /// Share a column publicly (or update what you shared); returns its link.
+    pub async fn share_column(&self, column: String) -> Result<String, MobileError> {
+        // The core reads the saved decks: make sure these are.
+        let decks = self.current_decks().await;
+        self.core.save_decks(decks).await.map_err(failed)?;
+        self.core.share_column(&column).await.map_err(failed)
+    }
+
+    /// Stop sharing a column: asks relays to delete the shared copy.
+    pub async fn unshare_column(&self, column: String) -> Result<Decks, MobileError> {
+        let mut decks = self.current_decks().await;
+        let c = decks.column_mut(&column).ok_or_else(|| no("That column is gone"))?;
+        let d = c.shared.take().ok_or_else(|| no("That column isn't shared"))?;
+        self.core.unshare_column(&d).await.map_err(failed)?;
+        Ok(shown(&self.core.save_decks(decks).await.map_err(failed)?))
+    }
+
+    /// Look for newer versions of columns you imported. Ones that would add
+    /// relays wait (`Column.waiting`) for `accept_column_update`.
+    pub async fn sync_columns(&self) -> Decks {
+        self.core.sync_imported_columns().await;
+        shown(&self.current_decks().await)
+    }
+
+    /// Take the author's newer version of an imported column, new relays and all.
+    pub async fn accept_column_update(&self, column: String) -> Decks {
+        self.core.accept_column_update(&column).await;
+        shown(&self.current_decks().await)
     }
 
     /// Add a column someone shared, from its link (naddr or nevent).
@@ -295,5 +508,38 @@ mod tests {
             assert!(apply(&mut decks, edit).is_err(), "{kind} {value}");
         }
         assert!(apply(&mut decks, DeckEdit::AddDeck { name: "  ".into() }).is_err());
+    }
+    #[test]
+    fn a_custom_column_round_trips_through_the_form() {
+        let mut decks = two_decks();
+        let home = decks.decks[0].id.clone();
+        let form = ColumnForm {
+            title: "Bird pictures".into(),
+            who: "follows".into(),
+            kinds: vec![1, 20],
+            hashtags: vec!["#Ravens".into(), " ".into()],
+            replies: "hide".into(),
+            media_only: true,
+            exclude_words: vec!["crow".into()],
+            sort: "top".into(),
+            ..Default::default()
+        };
+        apply(&mut decks, DeckEdit::AddCustom { deck: home.clone(), form: form.clone() }).unwrap();
+        let added = decks.decks[0].columns.last().unwrap().clone();
+        let spec = added.spec.clone().unwrap();
+        assert_eq!(spec.sources[0].authors, vec!["$contacts"]);
+        assert_eq!(spec.sources[0].tags["t"], vec!["ravens"]);
+        let back = form_of(&spec);
+        assert_eq!((back.who.as_str(), back.replies.as_str(), back.sort.as_str()), ("follows", "hide", "top"));
+        assert!(back.media_only && !back.more);
+        // Editing changes the filters and keeps the column.
+        let edit = ColumnForm { title: "Birds".into(), media_only: false, ..back };
+        apply(&mut decks, DeckEdit::EditCustom { column: added.id.clone(), form: edit }).unwrap();
+        let after = decks.column(&added.id).unwrap();
+        assert_eq!(after.title, "Birds");
+        assert!(!after.spec.as_ref().unwrap().filters.media_only);
+        // Everyone, with nothing to narrow it, is refused.
+        let wide = ColumnForm { title: "All".into(), who: "everyone".into(), kinds: vec![1], ..Default::default() };
+        assert!(apply(&mut decks, DeckEdit::AddCustom { deck: home, form: wide }).is_err());
     }
 }

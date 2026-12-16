@@ -33,6 +33,15 @@ pub struct Column {
     pub subtitle: String,
     /// What `Mobile.open_column` takes.
     pub feed: String,
+    /// It can be shared and its filters edited (not Bookmarks or a dashboard).
+    pub editable: bool,
+    /// You've shared it.
+    pub shared: bool,
+    /// It came from someone else's shared column.
+    pub imported: bool,
+    /// Relays a newer version of an imported column would add: it waits
+    /// for your say-so (empty: nothing waiting).
+    pub waiting: Vec<String>,
 }
 
 /// A piece of a note's text.

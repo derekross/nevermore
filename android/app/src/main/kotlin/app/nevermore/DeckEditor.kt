@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -69,6 +73,14 @@ fun DeckEditor() {
     // What's being named: "deck:new", "deck:<id>" or "column:<id>".
     var naming by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
+    // The column whose menu is open, and the form: "new" or a column's id.
+    var menuFor by remember { mutableStateOf("") }
+    var forming by remember { mutableStateOf("") }
+    var form by remember { mutableStateOf<uniffi.nm_mobile.ColumnForm?>(null) }
+    var updating by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    // Newer versions of columns you imported.
+    LaunchedEffect(Unit) { runCatching { session.core.syncColumns() }.onSuccess { session.decks = it } }
     val decks = session.decks?.decks ?: emptyList()
     val deck = decks.getOrNull(session.active)
 
@@ -78,6 +90,7 @@ fun DeckEditor() {
         session.scope.launch {
             try {
                 val now = work()
+                forming = ""
                 session.decks = now
                 session.active = session.active.coerceIn(0, (now.decks.size - 1).coerceAtLeast(0))
             } catch (e: Exception) {
@@ -120,9 +133,30 @@ fun DeckEditor() {
                 if (deck.columns.isEmpty()) Text("This deck has no columns yet.", color = Skin.muted)
                 deck.columns.forEachIndexed { i, column ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable(enabled = !busy) { naming = "column:${column.id}" }) {
+                        Column(Modifier.weight(1f).clickable(enabled = !busy) { menuFor = column.id }) {
                             Text(column.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (column.subtitle.isNotEmpty()) Text(column.subtitle, color = Skin.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val notes = listOfNotNull(
+                                column.subtitle.takeIf { it.isNotEmpty() }, "shared".takeIf { column.shared },
+                                "update waiting".takeIf { column.waiting.isNotEmpty() },
+                            )
+                            if (notes.isNotEmpty()) Text(notes.joinToString(" · "), color = if (column.waiting.isNotEmpty()) Skin.link else Skin.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            DropdownMenu(menuFor == column.id, { menuFor = "" }) {
+                                DropdownMenuItem({ Text("Rename") }, { menuFor = ""; naming = "column:${column.id}" })
+                                if (column.editable) DropdownMenuItem({ Text("Change filters") }, {
+                                    menuFor = ""
+                                    session.scope.launch { form = session.core.columnForm(column.id); error = ""; if (form != null) forming = column.id }
+                                })
+                                if (column.editable) DropdownMenuItem({ Text(if (column.shared) "Update and copy share link" else "Share this column") }, {
+                                    menuFor = ""
+                                    session.scope.launch {
+                                        runCatching { session.core.shareColumn(column.id) }
+                                            .onSuccess { context.copy("nostr:$it", "Shared. Link copied"); session.decks = session.core.decks() }
+                                            .onFailure { error = it.said("That didn't share") }
+                                    }
+                                })
+                                if (column.shared) DropdownMenuItem({ Text("Stop sharing") }, { menuFor = ""; change { session.core.unshareColumn(column.id) } })
+                                if (column.waiting.isNotEmpty()) DropdownMenuItem({ Text("See the update") }, { menuFor = ""; updating = column.id })
+                            }
                         }
                         TextButton(enabled = !busy && i > 0, onClick = { edit(DeckEdit.MoveColumn(column.id, -1)) }) { Icon(Glyph.up, Skin.link, 18.dp) }
                         TextButton(enabled = !busy && i < deck.columns.size - 1, onClick = { edit(DeckEdit.MoveColumn(column.id, 1)) }) { Icon(Glyph.down, Skin.link, 18.dp) }
@@ -130,7 +164,7 @@ fun DeckEditor() {
                     }
                 }
                 TextButton(enabled = !busy, onClick = { adding = true }) { Text("+ Add a column") }
-                Text("Tap a column's name to rename it. Columns built with Lenore on the desktop show here too; new ones on the phone are built by hand.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+                Text("Tap a column for more: rename, change its filters, share it. Columns built with Lenore on the desktop show here too; new ones on the phone are built by hand.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -150,6 +184,7 @@ fun DeckEditor() {
                         for ((kind, name, _) in TYPED) {
                             Text("$name…", Modifier.fillMaxWidth().clickable { typing = TYPED.first { it.first == kind } }.padding(vertical = 9.dp), color = Skin.link)
                         }
+                        Text("Build one by hand…", Modifier.fillMaxWidth().clickable { adding = false; form = null; error = ""; forming = "new" }.padding(vertical = 9.dp), color = Skin.link)
                         HorizontalDivider()
                         for ((kind, key, name, about) in READY) {
                             val there = deck.columns.any { it.feed == (if (kind == "widget") "widget:$key" else key) }
@@ -169,6 +204,26 @@ fun DeckEditor() {
                 }) { Text("Add") }
             },
             dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } },
+        )
+    }
+    if (forming.isNotEmpty() && deck != null) {
+        ColumnFormDialog(if (forming == "new") null else form, error, { forming = "" }) { filled ->
+            edit(if (forming == "new") DeckEdit.AddCustom(deck.id, filled) else DeckEdit.EditCustom(forming, filled))
+        }
+    }
+    val waiting = deck?.columns?.firstOrNull { it.id == updating }
+    if (waiting != null) {
+        AlertDialog(
+            onDismissRequest = { updating = "" },
+            title = { Text("A newer ${waiting.title}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Its author changed this column. The new version reads from relays yours doesn't. A relay you connect to sees your address and what you ask it for:")
+                    for (r in waiting.waiting) Text(r, color = Skin.link, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { updating = ""; change { session.core.acceptColumnUpdate(waiting.id) } }) { Text("Take the update") } },
+            dismissButton = { TextButton(onClick = { updating = "" }) { Text("Not now") } },
         )
     }
     if (naming.isNotEmpty()) {
