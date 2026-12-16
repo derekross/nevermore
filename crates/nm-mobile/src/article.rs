@@ -163,6 +163,83 @@ impl Mobile {
     }
 }
 
+/// A passage someone highlighted in an article.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Passage {
+    pub id: String,
+    pub pubkey: String,
+    pub name: String,
+    pub text: String,
+    pub comment: String,
+    pub mine: bool,
+    /// Found word for word in the text, where it's marked.
+    pub inline: bool,
+}
+
+/// An article's text with its highlights marked.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Marked {
+    /// As `Article.blocks`, with highlighted passages on a `#0b0c0d`
+    /// background (for the screen to swap for its skin's colour).
+    pub blocks: Vec<ArticleBlock>,
+    pub passages: Vec<Passage>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Mobile {
+    /// What you and the people you trust highlighted in an article (asks relays).
+    pub async fn article_highlights(&self, at: String) -> Result<Marked, MobileError> {
+        let no = |text: &str| MobileError::Failed(text.into());
+        let at = article_ref(&at).ok_or_else(|| no("That isn't an article"))?;
+        let e = self.core.article(&at).await.ok_or_else(|| no("Couldn't find that article"))?;
+        let found = self.core.highlights(&e).await;
+        let mut pks = vec![e.pubkey];
+        pks.extend(e.tags.public_keys());
+        pks.extend(found.iter().filter_map(|h| PublicKey::from_hex(&h.pubkey).ok()));
+        let who = nm_view::widgets::people(&self.core, &pks).await;
+        let name = |pk: &PublicKey| who.get(pk).map(|w| w.0.clone()).filter(|n| !n.is_empty());
+        let texts: Vec<String> = found.iter().map(|h| h.text.clone()).collect();
+        let mut inline = vec![false; texts.len()];
+        let blocks = markdown::render(&e.content, name)
+            .into_iter()
+            .map(|b| match b {
+                markdown::Block::Html { mut html } => {
+                    for i in nm_core::highlights::mark_passages(&mut html, &texts, "#0b0c0d") {
+                        inline[i] = true;
+                    }
+                    ArticleBlock::Html { html }
+                }
+                markdown::Block::Image { url, alt } => ArticleBlock::Image { url, alt },
+            })
+            .collect();
+        let passages = found
+            .into_iter()
+            .zip(inline)
+            .map(|(h, inline)| Passage {
+                name: PublicKey::from_hex(&h.pubkey)
+                    .ok()
+                    .map(|pk| name(&pk).unwrap_or_else(|| nm_view::rows::short_npub(&pk)))
+                    .unwrap_or_default(),
+                id: h.id,
+                pubkey: h.pubkey,
+                text: h.text,
+                comment: h.comment,
+                mine: h.mine,
+                inline,
+            })
+            .collect();
+        Ok(Marked { blocks, passages })
+    }
+
+    /// Highlight a passage of an article, with a comment if you like.
+    pub async fn highlight(&self, at: String, text: String, comment: String) -> Result<crate::Sent, MobileError> {
+        let no = |text: &str| MobileError::Failed(text.into());
+        let at = article_ref(&at).ok_or_else(|| no("That isn't an article"))?;
+        let e = self.core.article(&at).await.ok_or_else(|| no("Couldn't find that article"))?;
+        self.core.highlight(&e, &text, &comment).await.map(crate::actions::sent).map_err(crate::failed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

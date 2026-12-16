@@ -39,6 +39,22 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import uniffi.nm_mobile.Marked
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import uniffi.nm_mobile.Article
@@ -62,6 +78,20 @@ fun Session.openLink(link: String): Boolean {
     return true
 }
 
+/**
+ * The clipboard as the article reader sees it: copying still copies, and
+ * also tells the reader what was copied, so that passage can be highlighted.
+ * (A selection's text can't be read any other way.)
+ */
+private class Noticing(val real: Clipboard, val copied: (String) -> Unit) : Clipboard {
+    override val nativeClipboard get() = real.nativeClipboard
+    override suspend fun getClipEntry() = real.getClipEntry()
+    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+        real.setClipEntry(clipEntry)
+        clipEntry?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(copied)
+    }
+}
+
 /** An article's text and pictures, in order. */
 @Composable
 fun ArticleBlocks(blocks: List<ArticleBlock>, pictures: Boolean) {
@@ -74,6 +104,7 @@ fun ArticleBlocks(blocks: List<ArticleBlock>, pictures: Boolean) {
             for (block in blocks) when (block) {
                 is ArticleBlock.Html -> {
                     val html = block.html.replace("#010203", Skin.link.css()).replace("#888888", Skin.muted.css())
+                        .replace("#0b0c0d", lerp(Skin.bg, Skin.accent, 0.38f).css())
                     val text = remember(html) {
                         AnnotatedString.fromHtml(html, linkStyle) { link ->
                             val url = (link as? LinkAnnotation.Url)?.url ?: return@fromHtml
@@ -104,6 +135,16 @@ fun ArticleScreen(at: String) {
     var article by remember(at) { mutableStateOf<Article?>(null) }
     var error by remember(at) { mutableStateOf("") }
     var showPictures by remember(at) { mutableStateOf(false) }
+    var marked by remember(at) { mutableStateOf<Marked?>(null) }
+    var round by remember(at) { mutableIntStateOf(0) }
+    // What was last copied from the article: offered for highlighting.
+    var copied by remember(at) { mutableStateOf("") }
+    val real = LocalClipboard.current
+    val clipboard = remember(real) { Noticing(real) { copied = it } }
+    // The passage about to be highlighted (asks for a comment first).
+    var passage by remember { mutableStateOf("") }
+    var comment by remember { mutableStateOf("") }
+    LaunchedEffect(at, round) { marked = runCatching { session.core.articleHighlights(at) }.getOrNull() ?: marked }
     LaunchedEffect(at) {
         try {
             article = session.core.article(at)
@@ -138,7 +179,7 @@ fun ArticleScreen(at: String) {
             return@Column
         }
         val pictures = a.trusted || Skin.strangerMedia || showPictures
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (a.image.isNotEmpty() && pictures) {
                 AsyncImage(a.image, null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
             }
@@ -155,15 +196,69 @@ fun ArticleScreen(at: String) {
                 Text("Show pictures", Modifier.clickable { showPictures = true }, color = Skin.link, style = MaterialTheme.typography.labelLarge)
             }
             HorizontalDivider()
-            ArticleBlocks(a.blocks, pictures)
+            CompositionLocalProvider(LocalClipboard provides clipboard) { ArticleBlocks(marked?.blocks ?: a.blocks, pictures) }
             if (a.hashtags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (tag in a.hashtags) Text("#$tag", Modifier.clickable { session.open(Screen.Hashtag(tag)) }, color = Skin.link, style = MaterialTheme.typography.labelLarge)
             }
+            val passages = marked?.passages ?: emptyList()
+            if (passages.isNotEmpty()) {
+                HorizontalDivider()
+                Text("Highlights", color = Skin.muted, style = MaterialTheme.typography.labelLarge)
+                for (h in passages) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.width(3.dp).fillMaxHeight().background(Skin.accent))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(h.text, style = MaterialTheme.typography.bodyMedium)
+                        if (h.comment.isNotEmpty()) Text(h.comment, color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (h.mine) "You" else h.name, Modifier.clickable { session.open(Screen.Profile(h.pubkey)) }, color = Skin.link, style = MaterialTheme.typography.labelMedium)
+                            if (h.mine) Text("  ·  Remove", Modifier.clickable {
+                                session.scope.launch {
+                                    runCatching { session.core.deleteOwn(h.id) }.onFailure { context.say(it.said("That didn't go through")) }
+                                    round++
+                                }
+                            }, color = Skin.danger, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
             HorizontalDivider()
+            Text("To highlight a passage, select it and tap Copy.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { session.open(Screen.Thread(a.id)) }) { Text("Replies and reactions") }
                 TextButton(onClick = { context.copy(a.link, "Link copied") }) { Text("Copy link") }
             }
         }
+        // Something was just copied from the text: highlight it?
+        if (copied.isNotEmpty()) {
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().background(Skin.raised).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Copied.", Modifier.weight(1f), color = Skin.muted)
+                TextButton(onClick = { passage = copied; comment = ""; copied = "" }) { Text("Highlight it") }
+                TextButton(onClick = { copied = "" }) { Text("Dismiss") }
+            }
+        }
     }
+    if (passage.isNotEmpty() && a != null) AlertDialog(
+        onDismissRequest = { passage = "" },
+        title = { Text("Highlight") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(passage, Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(comment, { comment = it.take(500) }, label = { Text("A comment (optional)") }, maxLines = 4)
+                Text("Highlights are public.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val text = passage
+                passage = ""
+                session.scope.launch {
+                    runCatching { session.core.highlight(at, text, comment) }
+                        .onSuccess { context.say("Highlighted"); round++ }
+                        .onFailure { context.say(it.said("That didn't go through")) }
+                }
+            }) { Text("Highlight") }
+        },
+        dismissButton = { TextButton(onClick = { passage = "" }) { Text("Cancel") } },
+    )
 }
