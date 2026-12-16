@@ -33,14 +33,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uniffi.nm_mobile.Decks
-import uniffi.nm_mobile.Mobile
 
 /**
  * A deck, one column at a time: swipe left and right between its columns,
  * or tap a name in the strip. The deck's name at the top switches decks.
  */
 @Composable
-fun DeckScreen(core: Mobile) {
+fun DeckScreen() {
+    val core = LocalSession.current.core
     var decks by remember { mutableStateOf<Decks?>(null) }
     var active by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {

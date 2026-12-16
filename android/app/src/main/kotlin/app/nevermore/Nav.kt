@@ -1,0 +1,42 @@
+package app.nevermore
+
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import uniffi.nm_mobile.Mobile
+import uniffi.nm_mobile.NoteRow
+
+/** What can be opened over the deck. */
+sealed interface Screen {
+    data class Thread(val id: String) : Screen
+    data class Profile(val pubkey: String) : Screen
+    data class Hashtag(val tag: String) : Screen
+    /** A new note, or a reply to `to`. */
+    data class Write(val to: NoteRow?) : Screen
+}
+
+/** A screen on the stack, with the column it shows kept while it's there. */
+class Entry(val screen: Screen, core: Mobile) {
+    val open = OpenColumns(core)
+}
+
+/** The signed-in app: the core, and the stack of screens over the deck. */
+class Session(val core: Mobile, val account: String) {
+    /** Outlives any one screen: a post still goes out if you leave it. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val stack = mutableStateListOf<Entry>()
+
+    fun open(screen: Screen) {
+        // Opening what's already on top (a double tap) does nothing.
+        if (stack.lastOrNull()?.screen == screen) return
+        stack.add(Entry(screen, core))
+    }
+
+    fun back() {
+        stack.removeLastOrNull()?.open?.closeAll()
+    }
+}
+
+val LocalSession = compositionLocalOf<Session> { error("not signed in") }

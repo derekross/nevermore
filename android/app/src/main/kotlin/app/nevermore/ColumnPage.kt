@@ -2,11 +2,12 @@ package app.nevermore
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,7 +17,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,9 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
     private val changed = Channel<Unit>(Channel.CONFLATED)
     private var column: OpenColumn? = null
 
+    /** Where the reader is, kept while the column is open. */
+    val list = LazyListState()
+
     init {
         scope.launch {
             try {
@@ -64,7 +68,7 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
     }
 
     fun loadOlder() = column?.loadOlder()
-    fun wantCounts(id: String) = column?.wantCounts(id, false)
+    fun wantCounts(id: String, fresh: Boolean = false) = column?.wantCounts(id, fresh)
     fun close() {
         column?.stop()
         changed.close()
@@ -76,7 +80,9 @@ class OpenColumns(private val core: Mobile) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val live = HashMap<String, LiveColumn>()
 
-    fun of(column: Column): LiveColumn = live.getOrPut(column.id) { LiveColumn(scope, core, column.feed) }
+    fun of(column: Column): LiveColumn = of(column.id, column.feed)
+
+    fun of(id: String, feed: String): LiveColumn = live.getOrPut(id) { LiveColumn(scope, core, feed) }
 
     fun closeAll() {
         live.values.forEach { it.close() }
@@ -86,11 +92,14 @@ class OpenColumns(private val core: Mobile) {
 }
 
 @Composable
-fun ColumnPage(open: OpenColumns, column: Column) {
-    val live = remember(column.id) { open.of(column) }
+fun ColumnPage(open: OpenColumns, column: Column) = ColumnPage(open.of(column))
+
+/** A column's rows. `header` scrolls away with them (a profile's top). */
+@Composable
+fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null) {
     val snapshot by live.snapshot.collectAsState()
     val rows = snapshot?.rows ?: emptyList()
-    val list = rememberLazyListState()
+    val list = live.list
 
     // Near the end: bring the page before.
     val nearEnd by remember {
@@ -99,25 +108,27 @@ fun ColumnPage(open: OpenColumns, column: Column) {
             list.layoutInfo.totalItemsCount > 0 && last >= list.layoutInfo.totalItemsCount - 8
         }
     }
-    LaunchedEffect(nearEnd, rows.size) { if (nearEnd) live.loadOlder() }
+    LaunchedEffect(nearEnd, rows.size) { if (nearEnd && rows.isNotEmpty()) live.loadOlder() }
 
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = list) {
-            items(rows, key = { it.key }) { row ->
-                LaunchedEffect(row.id) { if (row.id.isNotEmpty()) live.wantCounts(row.id) }
-                NoteCard(row)
-                HorizontalDivider()
-            }
-            item { Box(Modifier.navigationBarsPadding()) }
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
+        if (header != null) item(key = "header") { header() }
+        items(rows, key = { it.key }) { row ->
+            LaunchedEffect(row.id) { if (row.id.isNotEmpty()) live.wantCounts(row.id) }
+            NoteCard(row, refresh = { live.wantCounts(row.id, fresh = true) })
+            HorizontalDivider()
         }
         val status = snapshot?.status ?: "Loading"
         if (rows.isEmpty() && status.isNotEmpty()) {
-            Text(
-                status,
-                Modifier.align(Alignment.TopCenter).padding(24.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            item(key = "status") {
+                Text(
+                    status,
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
+        item(key = "end") { Box(Modifier.navigationBarsPadding().padding(bottom = 80.dp)) }
     }
 }

@@ -18,7 +18,7 @@ pub enum MobileError {
     Failed(String),
 }
 
-fn failed(e: impl std::fmt::Display) -> MobileError {
+pub(crate) fn failed(e: impl std::fmt::Display) -> MobileError {
     MobileError::Failed(e.to_string())
 }
 
@@ -45,13 +45,15 @@ impl nm_keyring::SecretStore for Secrets {
     }
 }
 
+mod actions;
 mod column;
 
+pub use actions::*;
 pub use column::*;
 
 #[derive(uniffi::Object)]
 pub struct Mobile {
-    core: Arc<Core>,
+    pub(crate) core: Arc<Core>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]

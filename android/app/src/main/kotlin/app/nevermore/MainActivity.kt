@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +58,7 @@ private sealed interface Stage {
     data class Starting(val what: String) : Stage
     data class Failed(val why: String) : Stage
     data class SignedOut(val core: Mobile) : Stage
-    data class SignedIn(val core: Mobile, val account: String) : Stage
+    data class SignedIn(val session: Session) : Stage
 }
 
 @Composable
@@ -70,7 +71,7 @@ private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets,
             stage = Stage.Starting("Reaching your signer…")
             val account = core.restoreSession()
                 ?: givenLink.takeIf { it.isNotEmpty() }?.let { core.signInWithBunker(it) }
-            if (account != null) Stage.SignedIn(core, account) else Stage.SignedOut(core)
+            if (account != null) Stage.SignedIn(Session(core, account)) else Stage.SignedOut(core)
         } catch (e: Exception) {
             Stage.Failed(e.said("Nevermore couldn't start"))
         }
@@ -82,8 +83,8 @@ private fun App(dataDir: String, relays: List<String>, secrets: KeystoreSecrets,
             Text(s.what, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is Stage.Failed -> Centered { Text(s.why, color = MaterialTheme.colorScheme.error) }
-        is Stage.SignedOut -> SignIn(s.core) { account -> stage = Stage.SignedIn(s.core, account) }
-        is Stage.SignedIn -> DeckScreen(s.core)
+        is Stage.SignedOut -> SignIn(s.core) { account -> stage = Stage.SignedIn(Session(s.core, account)) }
+        is Stage.SignedIn -> CompositionLocalProvider(LocalSession provides s.session) { Shell() }
     }
 }
 
