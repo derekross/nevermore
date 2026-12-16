@@ -27,6 +27,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -62,6 +64,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nm_mobile.Attachment
+import uniffi.nm_mobile.Emoji
+import uniffi.nm_mobile.Extras
 import uniffi.nm_mobile.Mention
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -85,7 +89,13 @@ private val MENTIONING = Regex("(?:^|\\s)@([^\\s@]{2,30})$")
 fun Composer(screen: Screen.Write) {
     val session = LocalSession.current
     val context = LocalContext.current
-    val plain = screen.to != null || screen.quote != null
+    // What this can be: a reply is text or voice; a quote is text; a new
+    // post is any of them. (0 note, 1 poll, 2 event, 3 voice.)
+    val tabs = when {
+        screen.quote != null -> emptyList()
+        screen.to != null -> listOf(0 to "Text", 3 to "Voice")
+        else -> listOf(0 to "Note", 1 to "Poll", 2 to "Event", 3 to "Voice")
+    }
     var tab by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -97,6 +107,19 @@ fun Composer(screen: Screen.Write) {
     var warn by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     val picked = remember { mutableStateMapOf<String, String>() }
+    // Custom emoji picked into the text, proof of work (below zero: the usual).
+    val emoji = remember { mutableStateMapOf<String, Emoji>() }
+    var mine by remember { mutableStateOf<List<Emoji>>(emptyList()) }
+    var pow by remember { mutableIntStateOf(-1) }
+    var usualPow by remember { mutableIntStateOf(0) }
+    var sheet by remember { mutableStateOf("") }
+    var choosingPow by remember { mutableStateOf(false) }
+    // A voice note: the recording and how long it is.
+    var voice by remember { mutableStateOf<Recording?>(null) }
+    LaunchedEffect(Unit) {
+        usualPow = runCatching { session.core.usualPow().toInt() }.getOrDefault(0)
+        mine = runCatching { session.core.customEmoji() }.getOrDefault(emptyList())
+    }
     var suggestions by remember { mutableStateOf<List<Mention>>(emptyList()) }
     // A poll.
     var question by remember { mutableStateOf("") }
@@ -150,7 +173,8 @@ fun Composer(screen: Screen.Write) {
     val ready = !busy && uploading == 0 && when (tab) {
         0 -> text.text.isNotBlank() || media.isNotEmpty()
         1 -> question.isNotBlank() && options.count { it.isNotBlank() } >= 2
-        else -> title.isNotBlank() && starts != null
+        2 -> title.isNotBlank() && starts != null
+        else -> voice != null
     }
     val send: () -> Unit = {
         busy = true
@@ -163,11 +187,17 @@ fun Composer(screen: Screen.Write) {
                         var body = text.text
                         for ((name, uri) in picked.entries.sortedByDescending { it.key.length }) body = body.replace("@$name", uri)
                         screen.quote?.let { body = body.trimEnd() + "\n\n" + session.core.quoteLink(it.id, it.pubkey) }
-                        val warning = if (warn) reason.trim() else null
+                        val extra = Extras(if (warn) reason.trim() else null, emoji.values.toList(), pow)
                         val to = screen.to
-                        if (to == null) session.core.post(body, media.toList(), warning) else session.core.reply(to.id, body, media.toList(), warning)
+                        if (to == null) session.core.post(body, media.toList(), extra) else session.core.reply(to.id, body, media.toList(), extra)
                     }
                     1 -> session.core.postPoll(question.trim(), options.map { it.trim() }.filter { it.isNotEmpty() }, multiple, closes)
+                    3 -> voice?.let { v ->
+                        val bytes = withContext(Dispatchers.IO) { v.file.readBytes() }
+                        session.core.postVoice(bytes, v.millis.toULong(), screen.to?.id)
+                        // The recording isn't kept once it's posted.
+                        v.file.delete()
+                    }
                     else -> {
                         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                         val at = { ms: Long? -> if (ms == null) "" else if (allDay) day.format(Date(ms)) else "${ms / 1000}" }
@@ -191,6 +221,7 @@ fun Composer(screen: Screen.Write) {
                     when {
                         busy -> "Sending…"
                         uploading > 0 -> "Uploading…"
+                        tab == 3 -> if (screen.to != null) "Send voice reply" else "Post voice note"
                         screen.to != null -> "Reply"
                         screen.quote != null -> "Post quote"
                         tab == 1 -> "Post poll"
@@ -200,10 +231,10 @@ fun Composer(screen: Screen.Write) {
                 )
             }
         }
-        if (!plain) {
-            PrimaryTabRow(selectedTabIndex = tab, containerColor = Skin.bg, divider = {}) {
-                listOf("Note", "Poll", "Event").forEachIndexed { i, name ->
-                    Tab(tab == i, { if (!busy) tab = i }, selectedContentColor = Skin.text, unselectedContentColor = Skin.muted, text = { Text(name) })
+        if (tabs.isNotEmpty()) {
+            PrimaryTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0), containerColor = Skin.bg, divider = {}) {
+                for ((key, name) in tabs) {
+                    Tab(tab == key, { if (!busy) tab = key }, selectedContentColor = Skin.text, unselectedContentColor = Skin.muted, text = { Text(name) })
                 }
             }
         }
@@ -279,11 +310,24 @@ fun Composer(screen: Screen.Write) {
                     )
                 }
                 HorizontalDivider()
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(enabled = !busy && media.size + uploading < 4, onClick = {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val room = !busy && media.size + uploading < 4
+                    TextButton(enabled = room, onClick = {
                         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     }) { Text("Photo or video") }
+                    TextButton(enabled = room, onClick = { sheet = "gif" }) { Text("GIF") }
+                    if (mine.isNotEmpty()) TextButton(enabled = !busy, onClick = { sheet = "emoji" }) { Text("Emoji") }
                     TextButton(enabled = !busy, onClick = { warn = !warn }) { Text(if (warn) "Remove warning" else "Content warning", color = if (warn) Skin.danger else Skin.link) }
+                    Box {
+                        val bits = if (pow < 0) usualPow else pow
+                        TextButton(enabled = !busy, onClick = { choosingPow = true }) { Text(if (bits > 0) "Proof of work · $bits bits" else "Proof of work") }
+                        DropdownMenu(choosingPow, { choosingPow = false }) {
+                            // More bits take longer to work out, and more battery.
+                            for ((label, value) in listOf((if (usualPow > 0) "Your usual ($usualPow bits)" else "Your usual (none)") to -1, "None" to 0, "16 bits" to 16, "20 bits" to 20, "24 bits" to 24)) {
+                                DropdownMenuItem(text = { Text(label, color = if (pow == value) Skin.text else Skin.muted) }, onClick = { pow = value; choosingPow = false })
+                            }
+                        }
+                    }
                 }
             }
             1 -> Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -311,6 +355,7 @@ fun Composer(screen: Screen.Write) {
                     }
                 }
             }
+            3 -> VoiceTab(Modifier.fillMaxWidth().weight(1f), !busy, voice) { voice = it }
             else -> Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("What's happening") }, singleLine = true, enabled = !busy)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -322,6 +367,24 @@ fun Composer(screen: Screen.Write) {
                 OutlinedTextField(where, { where = it }, Modifier.fillMaxWidth(), label = { Text("Where") }, singleLine = true, enabled = !busy)
                 OutlinedTextField(about, { about = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Details") }, enabled = !busy)
             }
+        }
+    }
+
+    if (sheet == "gif") {
+        GifSheet({ sheet = "" }) { url ->
+            sheet = ""
+            val gif = session.core.gifAttachment(url)
+            if (gif != null && media.none { it.url == gif.url } && media.size + uploading < 4) media.add(gif)
+        }
+    }
+    if (sheet == "emoji") {
+        EmojiSheet(mine, { sheet = "" }) { e ->
+            sheet = ""
+            // ":code:" goes in where the cursor is; it posts as the image.
+            val at = text.selection.end
+            val word = ":${e.code}: "
+            text = TextFieldValue(text.text.take(at) + word + text.text.drop(at), TextRange(at + word.length))
+            emoji[e.code] = e
         }
     }
 }

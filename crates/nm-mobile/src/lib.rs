@@ -19,7 +19,16 @@ pub enum MobileError {
 }
 
 pub(crate) fn failed(e: impl std::fmt::Display) -> MobileError {
-    MobileError::Failed(e.to_string())
+    // The core files many refusals under "couldn't publish": say just what
+    // went wrong, as a sentence.
+    let text = e.to_string();
+    let text = text.strip_prefix("couldn't publish: ").unwrap_or(&text);
+    let mut chars = text.chars();
+    let said = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    };
+    MobileError::Failed(said)
 }
 
 /// Where the app keeps secrets: the Android Keystore, implemented in Kotlin.
@@ -57,6 +66,21 @@ pub use compose::*;
 pub use notify::*;
 pub use signer::*;
 
+/// Run `work` on the core's own threads and wait for it.
+///
+/// An exported async function otherwise runs on whichever thread Kotlin
+/// called it from, usually the main one, and Android forbids network
+/// there: checking a web server's certificate can need a lookup, which
+/// fails every HTTPS request made that way. Anything that may reach the
+/// web (uploads, GIFs, link previews, zaps) goes through here.
+pub(crate) async fn away<T, F>(work: F) -> Result<T, MobileError>
+where
+    F: std::future::Future<Output = Result<T, MobileError>> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::spawn(work).await.map_err(|_| MobileError::Failed("That stopped unexpectedly".into()))?
+}
+
 #[derive(uniffi::Object)]
 pub struct Mobile {
     pub(crate) core: Arc<Core>,
@@ -86,14 +110,6 @@ impl Mobile {
     /// The account from last time, if its signer still answers.
     pub async fn restore_session(&self) -> Result<Option<String>, MobileError> {
         Ok(self.core.restore_session().await.map_err(failed)?.map(|pk| pk.to_hex()))
-    }
-
-    /// Fetch a web page's size in bytes. TRIAL: proves HTTPS (and Android's
-    /// certificate checking) works from the core.
-    pub async fn https_probe(&self, url: String) -> Result<u64, MobileError> {
-        let http = nm_core::network::http().build().map_err(failed)?;
-        let body = http.get(url).send().await.map_err(failed)?.bytes().await.map_err(failed)?;
-        Ok(body.len() as u64)
     }
 
     /// Sign in with a `bunker://` link. Returns the account's public key (hex).

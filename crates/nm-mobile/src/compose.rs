@@ -9,7 +9,7 @@ use nm_core::pow::MiningJob;
 use nm_core::{PostExtras, PowChoice, Uploaded};
 
 use crate::actions::{Sent, event_id, sent};
-use crate::{Mobile, MobileError, failed};
+use crate::{Mobile, MobileError, away, failed};
 
 /// A photo or video uploaded to your media servers, to attach to a post.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -46,8 +46,48 @@ pub struct Mention {
     pub follow: bool,
 }
 
-fn extras(warning: Option<String>) -> PostExtras {
-    PostExtras { content_warning: warning, ..Default::default() }
+/// One of your custom emoji (NIP-30): typed as `:code:`, shown as its image.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Emoji {
+    pub code: String,
+    pub url: String,
+    /// The set it's from.
+    pub set: String,
+}
+
+/// A GIF from the picker.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Gif {
+    pub url: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What a post carries besides its text.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Extras {
+    /// Readers see this reason and tap to reveal ("" = no reason given).
+    pub warning: Option<String>,
+    /// Custom emoji picked into the text.
+    pub emoji: Vec<Emoji>,
+    /// Proof of work: below zero = your usual setting, 0 = none, else bits.
+    pub pow: i32,
+}
+
+fn extras(e: &Extras) -> PostExtras {
+    PostExtras {
+        content_warning: e.warning.clone(),
+        emoji: e.emoji.iter().map(|e| (e.code.clone(), e.url.clone())).collect(),
+    }
+}
+
+fn pow(bits: i32) -> PowChoice {
+    match bits {
+        b if b < 0 => PowChoice::Default,
+        0 => PowChoice::Off,
+        b => PowChoice::Bits(b.min(32) as u8),
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -56,19 +96,15 @@ impl Mobile {
     /// metadata (location included) first. `name` only needs the right
     /// extension ("photo.jpg").
     pub async fn upload(&self, bytes: Vec<u8>, name: String) -> Result<Attachment, MobileError> {
-        self.core.upload(bytes, &name).await.map(Attachment::from).map_err(failed)
+        let core = self.core.clone();
+        away(async move { core.upload(bytes, &name).await.map(Attachment::from).map_err(failed) }).await
     }
 
-    /// A new note. `warning`: readers see this reason and tap to reveal.
-    pub async fn post(
-        &self,
-        text: String,
-        media: Vec<Attachment>,
-        warning: Option<String>,
-    ) -> Result<Sent, MobileError> {
+    /// A new note.
+    pub async fn post(&self, text: String, media: Vec<Attachment>, extra: Extras) -> Result<Sent, MobileError> {
         let core: &Arc<nm_core::Core> = &self.core;
         let media: Vec<Uploaded> = media.into_iter().map(Uploaded::from).collect();
-        core.post(&text, &media, &extras(warning), PowChoice::Default, MiningJob::new()).await.map(sent).map_err(failed)
+        core.post(&text, &media, &extras(&extra), pow(extra.pow), MiningJob::new()).await.map(sent).map_err(failed)
     }
 
     /// Reply to a note.
@@ -77,12 +113,12 @@ impl Mobile {
         parent: String,
         text: String,
         media: Vec<Attachment>,
-        warning: Option<String>,
+        extra: Extras,
     ) -> Result<Sent, MobileError> {
         let parent = event_id(&parent)?;
         let media: Vec<Uploaded> = media.into_iter().map(Uploaded::from).collect();
         self.core
-            .reply_with(&parent, &text, &media, &extras(warning), PowChoice::Default, MiningJob::new())
+            .reply_with(&parent, &text, &media, &extras(&extra), pow(extra.pow), MiningJob::new())
             .await
             .map(sent)
             .map_err(failed)
@@ -112,6 +148,53 @@ impl Mobile {
                 follow: m.follow,
             })
             .collect()
+    }
+
+    /// Your custom emoji (your emoji list and the sets it points to).
+    pub async fn custom_emoji(&self) -> Vec<Emoji> {
+        self.core.my_custom_emoji().await.into_iter().map(|(code, url, set)| Emoji { code, url, set }).collect()
+    }
+
+    /// The proof of work your posts usually carry, in bits (0 = none).
+    pub async fn usual_pow(&self) -> u8 {
+        self.core.prefs().await.pow_bits
+    }
+
+    /// GIFs: what's trending (empty query) or search results. The query
+    /// goes to the GIF service.
+    pub async fn gifs(&self, query: String) -> Result<Vec<Gif>, MobileError> {
+        let found = away(async move { nm_core::gifs::search(&query).await.map_err(failed) }).await?;
+        Ok(found.into_iter().map(|g| Gif { url: g.url, title: g.title, width: g.width, height: g.height }).collect())
+    }
+
+    /// A picked GIF as an attachment (linked, not uploaded).
+    pub fn gif_attachment(&self, url: String) -> Option<Attachment> {
+        nm_core::gifs::attachment(&url).map(Attachment::from)
+    }
+
+    /// A voice note (or a voice reply to `parent`), from an m4a recording.
+    /// Its waveform and real length are read from the recording.
+    pub async fn post_voice(
+        &self,
+        bytes: Vec<u8>,
+        duration_ms: u64,
+        parent: Option<String>,
+    ) -> Result<Sent, MobileError> {
+        let parent = match parent {
+            Some(p) => Some(event_id(&p)?),
+            None => None,
+        };
+        let copy = bytes.clone();
+        let shape = tokio::task::spawn_blocking(move || nm_core::waveform::waveform(copy, "m4a")).await.ok().flatten();
+        let (bars, secs) = match shape {
+            Some((bars, s)) => (bars, (s.ceil() as u64).max(1)),
+            None => (Vec::new(), duration_ms.div_ceil(1000)),
+        };
+        let core = self.core.clone();
+        away(async move {
+            core.post_voice(bytes, "voice.m4a", secs, &bars, parent.as_ref()).await.map(sent).map_err(failed)
+        })
+        .await
     }
 
     /// A poll. `hours`: until voting closes (none = open-ended).
