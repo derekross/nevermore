@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as rows
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import uniffi.nm_mobile.Draft
 import uniffi.nm_mobile.Emoji
 import uniffi.nm_mobile.Gif
 
@@ -81,6 +84,38 @@ fun EmojiSheet(mine: List<Emoji>, close: () -> Unit, picked: (Emoji) -> Unit) {
                 Column(Modifier.clickable { picked(e) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(e.url, e.code, Modifier.size(40.dp))
                     Text(e.code, color = Skin.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** Your other drafts, newest first: pick one to carry on with it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DraftsSheet(current: String, close: () -> Unit, picked: (Draft) -> Unit) {
+    val session = LocalSession.current
+    var drafts by remember { mutableStateOf<List<Draft>?>(null) }
+    LaunchedEffect(Unit) {
+        drafts = runCatching { session.core.noteDrafts() }.getOrDefault(emptyList())
+        // Then any from your other devices (your signer opens each new one).
+        if (runCatching { session.core.fetchRelayNoteDrafts() }.getOrDefault(0u) > 0u) {
+            drafts = runCatching { session.core.noteDrafts() }.getOrDefault(emptyList())
+        }
+    }
+    ModalBottomSheet(onDismissRequest = close, containerColor = Skin.bg, contentColor = Skin.text) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+            val shown = drafts?.filter { it.d != current } ?: emptyList()
+            if (drafts != null && shown.isEmpty()) item { Text("No drafts.", Modifier.padding(20.dp), color = Skin.muted) }
+            rows(shown, key = { it.d }) { d ->
+                Column(Modifier.fillMaxWidth().clickable { picked(d) }.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    val about = when {
+                        d.replyTo != null -> "Reply" + (d.replyTo?.author?.takeIf { it.isNotEmpty() }?.let { " to $it" } ?: "")
+                        d.quoting != null -> "Quote" + (d.quoting?.author?.takeIf { it.isNotEmpty() }?.let { " of $it" } ?: "")
+                        else -> "Note"
+                    }
+                    Text("$about · ${age(d.savedAt)}", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                    Text(d.typed.ifBlank { "(nothing written yet)" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

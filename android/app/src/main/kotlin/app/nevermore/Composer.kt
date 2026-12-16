@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,9 +65,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nm_mobile.Attachment
+import uniffi.nm_mobile.Draft
 import uniffi.nm_mobile.Emoji
 import uniffi.nm_mobile.Extras
 import uniffi.nm_mobile.Mention
+import uniffi.nm_mobile.Pick
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -101,12 +104,17 @@ fun Composer(screen: Screen.Write) {
     var error by remember { mutableStateOf("") }
 
     // A note.
-    var text by remember { mutableStateOf(TextFieldValue("")) }
+    var text by remember { mutableStateOf(TextFieldValue(screen.draft?.typed ?: "")) }
     val media = remember { mutableStateListOf<Attachment>() }
     var uploading by remember { mutableIntStateOf(0) }
-    var warn by remember { mutableStateOf(false) }
-    var reason by remember { mutableStateOf("") }
-    val picked = remember { mutableStateMapOf<String, String>() }
+    var warn by remember { mutableStateOf(screen.draft?.warning != null) }
+    var reason by remember { mutableStateOf(screen.draft?.warning ?: "") }
+    val picked = remember { mutableStateMapOf<String, String>().apply { screen.draft?.picked?.forEach { put(it.name, it.uri) } } }
+    // The draft this is ("" until first saved), and whether an earlier one
+    // for the same reply or quote has been looked for yet.
+    var draftId by remember { mutableStateOf(screen.draft?.d ?: "") }
+    var looked by remember { mutableStateOf(screen.draft != null || (screen.to == null && screen.quote == null)) }
+    var others by remember { mutableIntStateOf(0) }
     // Custom emoji picked into the text, proof of work (below zero: the usual).
     val emoji = remember { mutableStateMapOf<String, Emoji>() }
     var mine by remember { mutableStateOf<List<Emoji>>(emptyList()) }
@@ -136,6 +144,55 @@ fun Composer(screen: Screen.Write) {
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+
+    val asDraft = {
+        Draft(draftId, text.text, picked.map { Pick(it.key, it.value) }, screen.to, screen.quote, if (warn) reason.trim() else null, 0uL)
+    }
+    // A reply or a quote picks up where you left it; a new note counts the
+    // drafts you could go back to.
+    LaunchedEffect(Unit) {
+        val drafts = runCatching { session.core.noteDrafts() }.getOrDefault(emptyList())
+        if (!looked) {
+            val earlier = drafts.firstOrNull { d ->
+                if (screen.to != null) d.replyTo?.id == screen.to.id && d.quoting == null
+                else d.replyTo == null && d.quoting?.id == screen.quote?.id
+            }
+            if (earlier != null && text.text.isEmpty()) {
+                text = TextFieldValue(earlier.typed, TextRange(earlier.typed.length))
+                earlier.picked.forEach { picked[it.name] = it.uri }
+                warn = earlier.warning != null
+                reason = earlier.warning ?: ""
+                draftId = earlier.d
+            }
+            looked = true
+        }
+        others = drafts.count { it.d != draftId }
+    }
+    // While you type, it saves on this phone only (no signer request).
+    LaunchedEffect(text.text, warn, reason) {
+        if (tab == 0 && looked && !busy && text.text.isNotBlank()) {
+            delay(1000)
+            runCatching { session.core.saveNoteDraft(asDraft()) }.onSuccess { draftId = it.d }
+        }
+    }
+    // Leaving with text keeps it as a draft, with an encrypted copy on your
+    // relays for your other devices. Leaving it empty drops the draft.
+    val leave = {
+        if (tab == 0 && text.text.isNotBlank()) {
+            val draft = asDraft()
+            session.scope.launch { runCatching { session.core.keepNoteDraft(draft) } }
+        } else if (draftId.isNotEmpty()) {
+            val d = draftId
+            session.scope.launch { runCatching { session.core.deleteNoteDraft(d) } }
+        }
+        session.back()
+    }
+    val discard = {
+        val d = draftId
+        if (d.isNotEmpty()) session.scope.launch { runCatching { session.core.deleteNoteDraft(d) } }
+        session.back()
+    }
+    BackHandler(!busy) { leave() }
 
     // People to suggest for the "@name" being typed.
     val asking = MENTIONING.find(text.text.take(text.selection.end))?.groupValues?.get(1) ?: ""
@@ -186,10 +243,12 @@ fun Composer(screen: Screen.Write) {
                         // "@Name" goes out as the person's nostr: mention.
                         var body = text.text
                         for ((name, uri) in picked.entries.sortedByDescending { it.key.length }) body = body.replace("@$name", uri)
-                        screen.quote?.let { body = body.trimEnd() + "\n\n" + session.core.quoteLink(it.id, it.pubkey) }
+                        screen.quote?.let { body = body.trimEnd() + "\n\n" + it.link.ifEmpty { session.core.quoteLink(it.id, it.pubkey) } }
                         val extra = Extras(if (warn) reason.trim() else null, emoji.values.toList(), pow)
                         val to = screen.to
                         if (to == null) session.core.post(body, media.toList(), extra) else session.core.reply(to.id, body, media.toList(), extra)
+                        // Posted: it isn't a draft any more.
+                        if (draftId.isNotEmpty()) runCatching { session.core.deleteNoteDraft(draftId) }
                     }
                     1 -> session.core.postPoll(question.trim(), options.map { it.trim() }.filter { it.isNotEmpty() }, multiple, closes)
                     3 -> voice?.let { v ->
@@ -214,8 +273,15 @@ fun Composer(screen: Screen.Write) {
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { session.back() }, enabled = !busy) { Text("Cancel", color = Skin.muted) }
+            TextButton(onClick = { leave() }, enabled = !busy) { Text("Close", color = Skin.muted) }
+            // Close keeps what you wrote as a draft; this throws it away.
+            if (tab == 0 && (text.text.isNotBlank() || draftId.isNotEmpty())) {
+                TextButton(onClick = { discard() }, enabled = !busy) { Text("Discard", color = Skin.danger) }
+            }
             Box(Modifier.weight(1f))
+            if (tabs.size == 4 && others > 0 && text.text.isBlank()) {
+                TextButton(onClick = { sheet = "drafts" }, enabled = !busy) { Text("Drafts · $others") }
+            }
             Button(enabled = ready, onClick = send) {
                 Text(
                     when {
@@ -375,6 +441,14 @@ fun Composer(screen: Screen.Write) {
             sheet = ""
             val gif = session.core.gifAttachment(url)
             if (gif != null && media.none { it.url == gif.url } && media.size + uploading < 4) media.add(gif)
+        }
+    }
+    if (sheet == "drafts") {
+        DraftsSheet(draftId, { sheet = "" }) { d ->
+            sheet = ""
+            // It opens as what it is: a note, a reply or a quote.
+            session.back()
+            session.open(Screen.Write(d.replyTo, d.quoting, d))
         }
     }
     if (sheet == "emoji") {

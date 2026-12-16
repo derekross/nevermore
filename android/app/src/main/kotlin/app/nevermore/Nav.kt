@@ -12,7 +12,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import uniffi.nm_mobile.Decks
+import uniffi.nm_mobile.Draft
 import uniffi.nm_mobile.Mobile
+import uniffi.nm_mobile.NoteRef
 import uniffi.nm_mobile.NoteRow
 
 /** What can be opened over the deck. */
@@ -22,8 +24,11 @@ sealed interface Screen {
     data class Hashtag(val tag: String) : Screen
     data object Search : Screen
     /** A new post, a reply to `to`, or a post quoting `quote`. */
-    data class Write(val to: NoteRow?, val quote: NoteRow? = null) : Screen
+    data class Write(val to: NoteRef?, val quote: NoteRef? = null, val draft: Draft? = null) : Screen
 }
+
+/** A note as the composer refers to it (answering or quoting it). */
+fun NoteRow.ref() = NoteRef(id, pubkey, author, text, "")
 
 /** A screen on the stack, with the column it shows kept while it's there. */
 class Entry(val screen: Screen, core: Mobile) {

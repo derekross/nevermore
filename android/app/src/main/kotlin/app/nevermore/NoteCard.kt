@@ -207,7 +207,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                     // The counts caught up with what you did.
                     LaunchedEffect(mine) { if (liked == mine) liked = null }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Act("↩", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row)) }
+                        Act("↩", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
                         Act("⟳", short(reposts.toUInt()), isReposted, !isReposted) { asking = true }
                         Act(if (isLiked) "♥" else "♡", short(likes.coerceAtLeast(0).toUInt()), isLiked, true) {
                             val like = !isLiked
@@ -256,7 +256,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                 Row {
                     TextButton(onClick = { asking = false }) { Text("Cancel") }
                     // Say something about it instead: your post, with theirs under it.
-                    TextButton(onClick = { asking = false; session.open(Screen.Write(null, quote = row)) }) { Text("Quote") }
+                    TextButton(onClick = { asking = false; session.open(Screen.Write(null, quote = row.ref())) }) { Text("Quote") }
                 }
             },
         )
