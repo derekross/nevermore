@@ -318,6 +318,16 @@ pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show
             Seg::Emoji { code, .. } => out.push_str(&escape(&format!(":{code}:"))),
         }
     }
+    // A quote or picture written on its own line at the end is shown below
+    // the text: the blank lines that led up to it would only be a gap.
+    loop {
+        let trimmed = out.trim_end();
+        let trimmed = trimmed.strip_suffix("<br>").unwrap_or(trimmed);
+        if trimmed.len() == out.len() {
+            break;
+        }
+        out.truncate(trimmed.len());
+    }
     out
 }
 
@@ -460,6 +470,18 @@ mod tests {
         let tags = emoji_tags(&e);
         assert_eq!(tags.len(), 1);
         assert!(tags.contains_key("ok"));
+    }
+
+    #[test]
+    fn blank_lines_before_a_quote_at_the_end_leave_no_gap() {
+        let id = EventId::from_byte_array([9; 32]);
+        let nevent = Nip19Event::new(id).to_bech32().unwrap();
+        let c = parse(&format!("Yes\n\nnostr:{nevent}"));
+        assert_eq!(c.quotes.len(), 1);
+        assert_eq!(to_styled(&c.segs, |_| None, true), "Yes");
+        // Lines inside the text stay.
+        let c = parse(&format!("one\n\ntwo \n\nnostr:{nevent}\n"));
+        assert_eq!(to_styled(&c.segs, |_| None, true), "one<br><br>two");
     }
 
     #[test]
