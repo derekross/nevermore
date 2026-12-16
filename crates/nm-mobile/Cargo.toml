@@ -1,0 +1,27 @@
+[package]
+name = "nm-mobile"
+description = "Nevermore's core as a library for the Android app (UniFFI bindings for Kotlin)."
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Only for generating the Kotlin sources on the build machine.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+nm-core = { path = "../nm-core" }
+nm-keyring = { path = "../nm-keyring" }
+nostr = { workspace = true }
+tokio.workspace = true
+thiserror.workspace = true
+uniffi = { version = "0.33", features = ["tokio"] }
