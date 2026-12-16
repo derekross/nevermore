@@ -8,3 +8,4 @@ pub mod content;
 pub mod kinds;
 pub mod rows;
 pub mod state;
+pub mod widgets;

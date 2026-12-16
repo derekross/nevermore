@@ -95,7 +95,9 @@ fun DeckScreen() {
             }
             HorizontalDivider()
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), key = { deck.columns[it].id }) { page ->
-                ColumnPage(open, deck.columns[page])
+                val column = deck.columns[page]
+                // Dashboard columns show a summary of something, not a feed.
+                if (column.feed.startsWith("widget:")) WidgetPage(column.feed.removePrefix("widget:")) else ColumnPage(open, column)
             }
         }
     }

@@ -177,9 +177,11 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                 }
                 if (row.pieces.isNotEmpty()) {
                     Text(noteText(row.pieces, session), style = MaterialTheme.typography.bodyLarge)
-                } else if (row.text.isNotEmpty()) {
+                } else if (row.card.isEmpty() && row.text.isNotEmpty()) {
                     Text(row.text, style = MaterialTheme.typography.bodyLarge)
                 }
+                // Kinds beyond notes are drawn as a card.
+                if (row.card.isNotEmpty()) KindCard(row.card, row.autoload)
                 if (row.autoload) {
                     for (url in row.images.take(4)) {
                         AsyncImage(url, null, Modifier.fillMaxWidth().heightIn(max = 420.dp).border(1.dp, Skin.line), contentScale = ContentScale.FillWidth)

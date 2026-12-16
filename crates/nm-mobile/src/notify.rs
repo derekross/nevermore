@@ -57,3 +57,22 @@ impl Mobile {
             .collect())
     }
 }
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Mobile {
+    /// A dashboard column's data as JSON (`widget:<kind>` columns: people,
+    /// live, stats, trending, readlater, searches). `utc_offset`: seconds
+    /// east of UTC, so "your week" is counted in your days.
+    pub async fn widget(&self, kind: String, utc_offset: i64) -> Result<String, MobileError> {
+        nm_view::widgets::compute(&self.core, &kind, utc_offset)
+            .await
+            .map(|v| v.to_string())
+            .map_err(MobileError::Failed)
+    }
+
+    /// People to follow: never suggest this person again.
+    pub async fn hide_suggestion(&self, pubkey: String) -> Result<(), MobileError> {
+        let pk = PublicKey::from_hex(&pubkey).map_err(|_| MobileError::Failed("That isn't a public key".into()))?;
+        self.core.hide_suggestion(pk).await.map_err(failed)
+    }
+}
