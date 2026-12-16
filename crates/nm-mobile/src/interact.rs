@@ -291,3 +291,49 @@ impl Mobile {
         Ok(pk.to_hex())
     }
 }
+
+/// A tab on someone's profile.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ProfileTab {
+    pub key: String,
+    pub label: String,
+    /// What `open_column` takes; "" for following, followers and about,
+    /// which have their own screens.
+    pub feed: String,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Mobile {
+    /// The tabs every profile has, at once (before `profile_tabs` answers).
+    pub fn usual_profile_tabs(&self, pubkey: String) -> Vec<ProfileTab> {
+        let Ok(pk) = PublicKey::parse(&pubkey) else { return Vec::new() };
+        let keys =
+            nm_core::profile_tabs::TABS.iter().filter(|(_, _, optional)| !optional).map(|(k, _, _)| k.to_string());
+        tabs(&pk, keys)
+    }
+
+    /// The tabs this person has content for, in your order (asks their relays).
+    pub async fn profile_tabs(&self, pubkey: String) -> Result<Vec<ProfileTab>, MobileError> {
+        let pk = PublicKey::parse(&pubkey).map_err(|_| no("That isn't a person"))?;
+        Ok(tabs(&pk, self.core.profile_tabs(&pk).await.into_iter()))
+    }
+
+    /// The About tab, as JSON: rank, relation, followed_by, flagged_by,
+    /// follows_you, following_count, write_relays, read_relays,
+    /// zaps_received, sats_received, vouches_received, vouches_given,
+    /// first_seen, verifies, verifies_note.
+    pub async fn profile_about(&self, pubkey: String) -> Result<String, MobileError> {
+        let pk = PublicKey::parse(&pubkey).map_err(|_| no("That isn't a person"))?;
+        let about = self.core.profile_about(&pk, true).await;
+        serde_json::to_string(&about).map_err(|e| no(&e.to_string()))
+    }
+}
+
+fn tabs(pk: &PublicKey, keys: impl Iterator<Item = String>) -> Vec<ProfileTab> {
+    keys.map(|key| ProfileTab {
+        label: nm_core::profile_tabs::label(&key).into(),
+        feed: nm_core::profile_tabs::tab_spec(pk, &key).map(|s| format!("spec:{}", s.to_json())).unwrap_or_default(),
+        key,
+    })
+    .collect()
+}

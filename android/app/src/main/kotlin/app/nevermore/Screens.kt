@@ -49,6 +49,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import coil3.compose.AsyncImage
@@ -131,9 +137,13 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
     var zapping by remember { mutableStateOf(false) }
     val context = LocalContext.current
     LaunchedEffect(pubkey) { person = runCatching { session.core.person(pubkey) }.getOrNull() }
+    // The usual tabs at once; the ones this person has content for when their relays answer.
+    var tabs by remember { mutableStateOf(session.core.usualProfileTabs(pubkey)) }
+    var tab by remember { mutableStateOf("notes") }
+    LaunchedEffect(pubkey) { runCatching { session.core.profileTabs(pubkey) }.onSuccess { if (it.isNotEmpty()) tabs = it } }
     Titled(person?.name ?: "Profile") {
-        ColumnPage(entry.open.of("profile", "profile:$pubkey")) {
-            val who = person ?: return@ColumnPage
+        val header: @Composable () -> Unit = header@{
+            val who = person ?: return@header
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(
@@ -188,14 +198,24 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
                     }
                     if (who.me) TextButton(onClick = { session.open(Screen.EditProfile) }) { Text("Edit profile") }
                     TextButton(onClick = { context.copy(who.npub, "Copied their npub") }) { Text("Copy npub") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { session.open(Screen.People(pubkey, false)) }) { Text("Following") }
-                    TextButton(onClick = { session.open(Screen.People(pubkey, true)) }) { Text("Followers") }
+
                 }
                 if (zapping) ZapDialog(pubkey, who.name, null, { zapping = false })
             }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                for (t in tabs) Column(Modifier.clickable { tab = t.key }.padding(horizontal = 10.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(t.label, color = if (t.key == tab) Skin.text else Skin.muted, style = MaterialTheme.typography.labelLarge)
+                    Box(Modifier.padding(top = 4.dp).width(24.dp).height(2.dp).background(if (t.key == tab) Skin.accent else Color.Transparent))
+                }
+            }
             HorizontalDivider()
+        }
+        val current = tabs.firstOrNull { it.key == tab } ?: tabs.firstOrNull()
+        when {
+            current == null -> header()
+            current.feed.isNotEmpty() -> key(current.key) { ColumnPage(entry.open.of("tab:${current.key}", current.feed), header) }
+            current.key == "about" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { header(); AboutTab(pubkey) }
+            else -> PeopleList(pubkey, current.key == "followers", header)
         }
     }
 }

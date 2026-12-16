@@ -224,36 +224,102 @@ fun EditProfileScreen() {
     }
 }
 
-/** Who someone follows, or who follows them. */
+/** Who someone follows, or who follows them, as its own screen. */
 @Composable
 fun PeopleScreen(pubkey: String, followers: Boolean) {
-    val session = LocalSession.current
-    var people by remember { mutableStateOf<List<Follower>?>(null) }
-    LaunchedEffect(pubkey, followers) { people = runCatching { session.core.followList(pubkey, followers) }.getOrDefault(emptyList()) }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Top(if (followers) "Followers" else "Following")
-        val list = people
-        if (list == null) Text("Looking…", Modifier.padding(20.dp), color = Skin.muted)
-        else if (list.isEmpty()) Text(if (followers) "No followers found on your relays." else "Not following anyone yet.", Modifier.padding(20.dp), color = Skin.muted)
-        else LazyColumn(Modifier.fillMaxSize()) {
-            if (followers) item { Text("Followers are the ones your relays know about: there may be more.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall) }
-            items(list, key = { it.pubkey }) { p ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { session.open(Screen.Profile(p.pubkey)) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(Modifier.size(40.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
-                        // Pictures load for people you follow.
-                        if (p.picture.isNotEmpty() && (p.youFollow || Skin.strangerMedia)) AsyncImage(p.picture, null, Modifier.size(40.dp), contentScale = ContentScale.Crop)
-                        else Text(p.name.take(1).uppercase(), color = Skin.muted)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val notes = listOfNotNull("you follow".takeIf { p.youFollow }, "follows you".takeIf { p.followsYou })
-                        if (notes.isNotEmpty()) Text(notes.joinToString(" · "), color = Skin.muted, style = MaterialTheme.typography.labelSmall)
-                    }
+        PeopleList(pubkey, followers, null)
+    }
+}
+
+/** Who someone follows, or who follows them. `header` scrolls away with the list. */
+@Composable
+fun PeopleList(pubkey: String, followers: Boolean, header: (@Composable () -> Unit)?) {
+    val session = LocalSession.current
+    var people by remember(pubkey, followers) { mutableStateOf<List<Follower>?>(null) }
+    LaunchedEffect(pubkey, followers) { people = runCatching { session.core.followList(pubkey, followers) }.getOrDefault(emptyList()) }
+    val list = people
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (header != null) item { header() }
+        item {
+            Text(
+                when {
+                    list == null -> "Looking…"
+                    list.isEmpty() -> if (followers) "No followers found on your relays." else "Not following anyone yet."
+                    followers -> "${list.size} that your relays know about: there may be more."
+                    else -> "${list.size} people"
+                },
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        items(list ?: emptyList(), key = { it.pubkey }) { p ->
+            Row(
+                Modifier.fillMaxWidth().clickable { session.open(Screen.Profile(p.pubkey)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
+                    // Pictures load for people you follow.
+                    if (p.picture.isNotEmpty() && (p.youFollow || Skin.strangerMedia)) AsyncImage(p.picture, null, Modifier.size(40.dp), contentScale = ContentScale.Crop)
+                    else Text(p.name.take(1).uppercase(), color = Skin.muted)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(p.name.ifEmpty { p.pubkey.take(12) + "…" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val notes = listOfNotNull("you follow".takeIf { p.youFollow }, "follows you".takeIf { p.followsYou })
+                    if (notes.isNotEmpty()) Text(notes.joinToString(" · "), color = Skin.muted, style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+    }
+}
+
+/** What you can tell about someone: how you know them, where they post, who vouches for them. */
+@Composable
+fun AboutTab(pubkey: String) {
+    val session = LocalSession.current
+    var about by remember(pubkey) { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(pubkey) { about = runCatching { JSONObject(session.core.profileAbout(pubkey)) }.getOrNull() }
+    val a = about
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (a == null) { Text("Looking them up…", color = Skin.muted); return@Column }
+        val line: @Composable (String, String) -> Unit = { label, value ->
+            Row { Text(label, Modifier.weight(1f), color = Skin.muted); Text(value) }
+        }
+        Text(
+            when (a.optString("relation")) {
+                "you" -> "This is you."
+                "follow" -> "You follow them."
+                "network" -> "Someone you follow follows them."
+                else -> "Nobody you follow follows them."
+            } + if (a.optBoolean("follows_you")) " They follow you." else "",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        line("Trust score", "${a.optInt("rank")} of 100")
+        line("Followed by people you follow", "${a.optInt("followed_by")}")
+        if (a.optInt("flagged_by") > 0) Text("${a.optInt("flagged_by")} people you follow muted or reported them.", color = Skin.danger)
+        line("Follows", "${a.optInt("following_count")}")
+        line("Zaps received", "${a.optInt("zaps_received")} · ${a.optLong("sats_received")} sats")
+        val seen = a.optLong("first_seen")
+        if (seen > 0) line("First seen", java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(seen * 1000)))
+        val list: (String) -> List<String> = { key -> a.optJSONArray(key)?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList() }
+        if (list("verifies").isNotEmpty()) Text("Says they can verify: ${list("verifies").joinToString(", ")}. ${a.optString("verifies_note")}", style = MaterialTheme.typography.bodySmall)
+        for ((key, title) in listOf("vouches_received" to "Vouched for by", "vouches_given" to "Vouches for")) {
+            val vouches = a.optJSONArray(key) ?: continue
+            if (vouches.length() == 0) continue
+            Text(title, Modifier.padding(top = 8.dp), color = Skin.muted, style = MaterialTheme.typography.labelLarge)
+            for (i in 0 until vouches.length()) {
+                val v = vouches.optJSONObject(i) ?: continue
+                val other = if (key == "vouches_received") v.optString("by") to v.optString("by_name") else v.optString("about") to v.optString("about_name")
+                Text(
+                    other.second.ifEmpty { other.first.take(12) + "…" } + listOf(v.optString("state"), v.optString("note")).filter { it.isNotEmpty() }.joinToString(" · ", " · "),
+                    Modifier.clickable { session.open(Screen.Profile(other.first)) }, color = Skin.link, style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        for ((key, title) in listOf("write_relays" to "Posts to", "read_relays" to "Reads from")) {
+            if (list(key).isEmpty()) continue
+            Text(title, Modifier.padding(top = 8.dp), color = Skin.muted, style = MaterialTheme.typography.labelLarge)
+            for (r in list(key)) Text(r, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
