@@ -96,7 +96,7 @@ fun ColumnPage(open: OpenColumns, column: Column) = ColumnPage(open.of(column))
 
 /** A column's rows. `header` scrolls away with them (a profile's top). */
 @Composable
-fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null) {
+fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showContext: Boolean = true) {
     val snapshot by live.snapshot.collectAsState()
     val rows = snapshot?.rows ?: emptyList()
     val list = live.list
@@ -114,7 +114,7 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null) {
         if (header != null) item(key = "header") { header() }
         items(rows, key = { it.key }) { row ->
             LaunchedEffect(row.id) { if (row.id.isNotEmpty()) live.wantCounts(row.id) }
-            NoteCard(row, refresh = { live.wantCounts(row.id, fresh = true) })
+            NoteCard(row, showContext, refresh = { live.wantCounts(row.id, fresh = true) })
             HorizontalDivider()
         }
         val status = snapshot?.status ?: "Loading"

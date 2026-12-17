@@ -92,7 +92,7 @@ fun Shell() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     key(top) {
                         when (val screen = top.screen) {
-                            is Screen.Thread -> Titled("Thread") { ColumnPage(top.open.of("thread", "thread:${screen.id}")) }
+                            is Screen.Thread -> Titled("Thread") { ColumnPage(top.open.of("thread", "thread:${screen.id}"), showContext = false) }
                             is Screen.Hashtag -> Titled("#${screen.tag}") { ColumnPage(top.open.of("hashtag", "hashtag:${screen.tag}")) }
                             is Screen.Profile -> ProfileScreen(top, screen.pubkey)
                             is Screen.Write -> Composer(screen)

@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -119,6 +121,31 @@ private fun InnerCard(inner: Inner) {
     }
 }
 
+/**
+ * What a like, zap or reply is about: a short excerpt under a bar, above the
+ * reply (conversation order). "Your note" when it's yours.
+ */
+@Composable
+private fun ContextNote(inner: Inner) {
+    val session = LocalSession.current
+    val bar = Skin.line
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clickable(enabled = inner.pubkey.isNotEmpty()) { session.open(Screen.Thread(inner.id)) }
+            .drawBehind { drawRect(bar, size = Size(2.dp.toPx(), size.height)) }
+            .padding(start = 12.dp, top = 2.dp, bottom = 2.dp),
+    ) {
+        if (inner.pubkey.isEmpty()) {
+            Text("Loading the note…", color = Skin.muted, style = MaterialTheme.typography.labelSmall)
+        } else {
+            Text(if (inner.pubkey == session.account) "Your note" else inner.author, style = MaterialTheme.typography.labelSmall, color = Skin.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (inner.text.isNotEmpty()) {
+                Text(inner.text, style = MaterialTheme.typography.bodyMedium, color = Skin.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" else "${n / 1000u}.${(n % 1000u) / 100u}k"
 
 /** One of the buttons under a note. */
@@ -143,7 +170,7 @@ private fun Act(icon: String, label: String, count: String, on: Boolean, enabled
  * it. Until they arrive, what you just did shows at once.
  */
 @Composable
-fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
+fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}) {
     val session = LocalSession.current
     var shown by rememberSaveable(row.key) { mutableStateOf(false) }
     var loadMedia by rememberSaveable(row.key) { mutableStateOf(false) }
@@ -194,6 +221,8 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                     )
                     return@Column
                 }
+                // What it answers, above it. A thread already shows that note.
+                if (showContext) row.context?.let { ContextNote(it) }
                 if (row.pieces.isNotEmpty()) {
                     Text(noteText(row.pieces, session), style = MaterialTheme.typography.bodyLarge)
                 } else if (!row.parsed && row.card.isEmpty() && row.text.isNotEmpty()) {
@@ -217,7 +246,6 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                 // Videos from people you follow can start by themselves (Settings › Media).
                 for (url in row.videos.take(2)) Video(url, start = row.autoload && Skin.autoplayVideos)
                 for (invoice in row.invoices.take(2)) InvoiceCard(invoice)
-                row.context?.let { InnerCard(it) }
                 for (quote in row.quotes) InnerCard(quote)
                 if (failed.isNotEmpty()) Text(failed, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
                 // Notes and comments can be answered, reposted and liked.
