@@ -193,3 +193,43 @@ async fn broadcast_sends_the_event_as_is_to_your_relays() {
     assert!(json.contains("worth spreading") && json.contains(&note.id.to_hex()));
     core.shutdown().await;
 }
+
+/// A post answers when the first relay has it: a relay that never answers
+/// must not hold it up (it used to, for as long as that relay's timeout).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_dead_relay_does_not_hold_up_a_post() {
+    let relay = common::start_relay();
+    // Takes the connection and then says nothing, like a relay that's hung.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent_url = format!("ws://127.0.0.1:{}", silent.local_addr().unwrap().port());
+    let me = Keys::generate();
+
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    let dir = std::env::temp_dir().join(format!("nm-publish-fast-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config {
+        paths: Paths { data: dir.clone() },
+        relays: vec![relay.url.clone(), silent_url.clone()],
+        discovery_relays: vec![],
+    };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    common::sign_in(&core, &link).await;
+
+    let started = std::time::Instant::now();
+    let note = core.post_note("quick", PowChoice::Off, MiningJob::new()).await.unwrap();
+    let took = started.elapsed();
+    assert_eq!(note.accepted_by, 1, "the live relay took it");
+    assert!(took < Duration::from_secs(4), "answered after {took:?}");
+
+    // Sending the same event the old way waits out the silent relay.
+    let started = std::time::Instant::now();
+    let _ = tokio::time::timeout(Duration::from_secs(15), core.client().send_event(&note.event)).await;
+    eprintln!("first acceptance: {took:?}; every relay: {:?}", started.elapsed());
+
+    let checker = common::client(&relay.url).await;
+    let found = checker.fetch_events(Filter::new().id(note.event.id)).timeout(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(found.len(), 1, "it's on the relay");
+    drop(silent);
+    let _ = std::fs::remove_dir_all(&dir);
+}

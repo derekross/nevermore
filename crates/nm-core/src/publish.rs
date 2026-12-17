@@ -27,7 +27,9 @@ pub enum PowChoice {
 #[derive(Debug, Clone)]
 pub struct Published {
     pub event: Event,
-    /// Relays that accepted it. Zero means it's saved locally but not sent yet.
+    /// Relays that had accepted it when publishing answered, which is as
+    /// soon as the first one does (the others are still being sent to).
+    /// Zero means it's saved locally and no relay has taken it yet.
     pub accepted_by: usize,
 }
 
@@ -248,15 +250,56 @@ impl Core {
                 let _ = client.send_event(&event).to(broadcast).await;
             });
         }
-        let accepted_by = match tokio::time::timeout(Duration::from_secs(15), self.client.send_event(&event)).await {
-            Ok(Ok(output)) => output.success.len(),
-            Ok(Err(e)) => {
-                tracing::warn!("send failed: {e}");
-                0
-            }
-            Err(_) => 0,
-        };
+        let accepted_by = self.send_until_accepted(&event).await;
         Ok(Published { event, accepted_by })
+    }
+
+    /// Send to every relay it belongs on, and answer as soon as one accepts
+    /// it: the rest carry on in the background. Waiting for all of them made
+    /// every post take as long as the slowest relay (ten seconds and more
+    /// for one that's down, or while a mentioned person's relays are looked
+    /// up). Returns 0 when none has accepted it within 15 seconds.
+    async fn send_until_accepted(self: &Arc<Self>, event: &Event) -> usize {
+        // Listening before sending, so the first answer can't be missed.
+        let mut answers = self.client.notifications();
+        let id = event.id;
+        let (client, sending) = (self.client.clone(), event.clone());
+        let mut everywhere = tokio::spawn(async move {
+            // Your own relays first and at once (they're connected); the
+            // full routing (people mentioned, relay hints) may have to look
+            // relays up before it sends anything.
+            let own = client.send_event(&sending).broadcast();
+            let all = client.send_event(&sending);
+            let (own, all) = tokio::join!(
+                tokio::time::timeout(Duration::from_secs(30), own),
+                tokio::time::timeout(Duration::from_secs(30), all)
+            );
+            let mut accepted: std::collections::HashSet<RelayUrl> = std::collections::HashSet::new();
+            for result in [own, all] {
+                match result {
+                    Ok(Ok(output)) => accepted.extend(output.success.into_keys()),
+                    Ok(Err(e)) => tracing::warn!("send failed: {e}"),
+                    Err(_) => tracing::warn!("send timed out"),
+                }
+            }
+            accepted.len()
+        });
+        let first = async {
+            while let Some(n) = answers.next().await {
+                if let ClientNotification::Message { message, .. } = n
+                    && let RelayMessage::Ok { event_id, status: true, .. } = message.as_ref()
+                    && *event_id == id
+                {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            done = &mut everywhere => done.unwrap_or(0),
+            _ = first => 1,
+            _ = tokio::time::sleep(Duration::from_secs(15)) => 0,
+        }
     }
 
     /// Send an event as it is (already signed: nothing is signed again) to

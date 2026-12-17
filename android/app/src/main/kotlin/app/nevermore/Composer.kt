@@ -247,8 +247,13 @@ fun Composer(screen: Screen.Write) {
                         val extra = Extras(if (warn) reason.trim() else null, emoji.values.toList(), pow)
                         val to = screen.to
                         if (to == null) session.core.post(body, media.toList(), extra) else session.core.reply(to.id, body, media.toList(), extra)
-                        // Posted: it isn't a draft any more.
-                        if (draftId.isNotEmpty()) runCatching { session.core.deleteNoteDraft(draftId) }
+                        // Posted: it isn't a draft any more. Not waited for:
+                        // removing it asks the relays for their copy first,
+                        // which can take seconds, and the post is already out.
+                        if (draftId.isNotEmpty()) {
+                            val posted = draftId
+                            session.scope.launch { runCatching { session.core.deleteNoteDraft(posted) } }
+                        }
                     }
                     1 -> session.core.postPoll(question.trim(), options.map { it.trim() }.filter { it.isNotEmpty() }, multiple, closes)
                     3 -> voice?.let { v ->

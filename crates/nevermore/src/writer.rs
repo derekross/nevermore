@@ -210,12 +210,14 @@ impl qobject::Writer {
             let result = core.sync_draft(&draft).await;
             let _ = qt.queue(move |mut this| match result {
                 Ok(p) => {
-                    let msg = format!(
-                        "Draft saved to {} relay{} (encrypted, only you can read it).",
-                        p.accepted_by,
-                        if p.accepted_by == 1 { "" } else { "s" }
-                    );
-                    this.as_mut().set_status(&msg, "", false);
+                    // Publishing answers at the first relay's yes, so there's
+                    // no count to give: the others are still being sent to.
+                    let msg = if p.accepted_by == 0 {
+                        "Draft saved here, but no relay has accepted it yet."
+                    } else {
+                        "Draft saved to your relays (encrypted, only you can read it)."
+                    };
+                    this.as_mut().set_status(msg, "", false);
                     this.refresh();
                 }
                 Err(e) => this.set_status("", &e.to_string(), false),
@@ -233,7 +235,12 @@ impl qobject::Writer {
                 Ok(p) => {
                     let spec =
                         format!("30023:{}:{}", p.event.pubkey.to_hex(), p.event.tags.identifier().unwrap_or_default());
-                    this.as_mut().set_status(&format!("Published to {} relays.", p.accepted_by), "", false);
+                    let msg = if p.accepted_by == 0 {
+                        "Saved here, but no relay has accepted it yet."
+                    } else {
+                        "Published to your relays."
+                    };
+                    this.as_mut().set_status(msg, "", false);
                     this.as_mut().published(QString::from(spec.as_str()));
                     this.refresh();
                 }
