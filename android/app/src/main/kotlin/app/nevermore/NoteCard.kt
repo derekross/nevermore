@@ -123,12 +123,14 @@ private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" el
 /** One of the buttons under a note. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, emoji: String = "", onClick: () -> Unit) {
     Row(
         Modifier.width(84.dp).clip(CircleShape).combinedClickable(enabled = enabled, onLongClick = onLong, onClick = onClick).semantics { contentDescription = label }.padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, if (on) Skin.accent else Skin.muted, 23.dp, filled = on && icon == Glyph.heart)
+        // Your own reaction shows as the emoji you used.
+        if (emoji.isNotEmpty()) Text(emoji, style = MaterialTheme.typography.titleMedium)
+        else Icon(icon, if (on) Skin.accent else Skin.muted, 23.dp, filled = on && icon == Glyph.heart)
         if (count.isNotEmpty()) {
             Text(" $count", color = if (on) Skin.accent else Skin.muted, style = MaterialTheme.typography.labelLarge)
         }
@@ -145,7 +147,8 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
     var shown by rememberSaveable(row.key) { mutableStateOf(false) }
     var loadMedia by rememberSaveable(row.key) { mutableStateOf(false) }
     // What you did here before the counts caught up: null = as counts say.
-    var liked by remember(row.key) { mutableStateOf<Boolean?>(null) }
+    // What you just reacted with ("" = took it back), until the counts catch up.
+    var liked by remember(row.key) { mutableStateOf<String?>(null) }
     var reposted by remember(row.key) { mutableStateOf(false) }
     var asking by remember(row.key) { mutableStateOf(false) }
     var zapping by remember(row.key) { mutableStateOf(false) }
@@ -217,19 +220,22 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                 if (live && row.action.isEmpty()) {
                     val c = row.counts
                     val mine = c?.mine?.isNotEmpty() == true
-                    val isLiked = liked ?: mine
+                    val reaction = liked ?: c?.mine ?: ""
+                    val isLiked = reaction.isNotEmpty()
+                    // A plain like is the heart; a custom emoji (":name:") has no picture here.
+                    val emoji = reaction.takeIf { it != "+" && !it.startsWith(":") } ?: ""
                     val likes = (c?.reactions ?: 0u).toInt() + (if (isLiked) 1 else 0) - (if (mine) 1 else 0)
                     val isReposted = reposted || c?.reposted == true
                     val reposts = (c?.reposts ?: 0u).toInt() + (if (reposted && c?.reposted != true) 1 else 0)
                     // The counts caught up with what you did.
-                    LaunchedEffect(mine) { if (liked == mine) liked = null }
+                    LaunchedEffect(c?.mine) { if (liked == (c?.mine ?: "")) liked = null }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Act(Glyph.reply, "Reply", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
                         Act(Glyph.repost, "Repost", short(reposts.toUInt()), isReposted, !isReposted) { asking = true }
                         // Hold for other reactions.
-                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }) {
+                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }, emoji = emoji) {
                             val like = !isLiked
-                            liked = like
+                            liked = if (like) "+" else ""
                             failed = ""
                             session.scope.launch {
                                 try {
@@ -244,7 +250,7 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                         Act(Glyph.zap, "Zap", if ((c?.zapSats ?: 0u) > 0u) "${c?.zapSats}" else "", false, true) { zapping = true }
                         if (reacting) ReactionPicker({ reacting = false }) { emoji ->
                             reacting = false
-                            liked = true
+                            liked = emoji
                             session.scope.launch {
                                 runCatching { session.core.react(row.id, emoji) }.onFailure { liked = null; failed = it.said("That didn't go through") }
                                 refresh()
