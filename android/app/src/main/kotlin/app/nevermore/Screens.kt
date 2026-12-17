@@ -199,15 +199,15 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
                     }
                 }
                 if (who.about.isNotEmpty()) Text(who.about, style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (!who.me) {
-                        TextButton(onClick = {
+                        IconButton(Icons.messages, "Message", Skin.text) {
                             runCatching { session.core.conversationWith(pubkey) }.onSuccess { session.open(Screen.Chat(it, who.name)) }
-                        }) { Text("Message") }
-                        TextButton(onClick = { zapping = true }) { Text("⚡ Zap") }
+                        }
+                        IconButton(Glyph.zap, "Zap", Skin.text) { zapping = true }
                     }
-                    if (who.me) TextButton(onClick = { session.open(Screen.EditProfile) }) { Text("Edit profile") }
-                    TextButton(onClick = { context.copy(who.npub, "Copied their npub") }) { Text("Copy npub") }
+                    IconButton(Icons.share, "Copy npub", Skin.text) { context.copy(who.npub, if (who.me) "Copied your npub" else "Copied their npub") }
+                    if (who.me) OutlinedButton(onClick = { session.open(Screen.EditProfile) }) { Text("Edit profile") }
 
                 }
                 if (zapping) ZapDialog(pubkey, who.name, null, { zapping = false })
