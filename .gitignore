@@ -2,6 +2,7 @@ target/
 *.png
 !crates/*/assets/**/*.png
 !docs/screenshots/*.png
+!android/zapstore/*.png
 .env
 .qmlls.ini
 node_modules

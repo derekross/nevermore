@@ -23,3 +23,4 @@ images:
   - ./zapstore/3-composer.png
   - ./zapstore/4-neon.png
   - ./zapstore/5-skins.png
+metadata_sources: [github]
