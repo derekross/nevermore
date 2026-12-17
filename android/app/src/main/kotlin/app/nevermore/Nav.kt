@@ -11,11 +11,13 @@ import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import uniffi.nm_mobile.Decks
 import uniffi.nm_mobile.Draft
 import uniffi.nm_mobile.Mobile
 import uniffi.nm_mobile.NoteRef
 import uniffi.nm_mobile.NoteRow
+import uniffi.nm_mobile.Prefs
 import uniffi.nm_mobile.Preview
 
 /** What can be opened over the deck. */
@@ -72,6 +74,9 @@ class Session(
     var decks by mutableStateOf<Decks?>(null)
     var active by mutableIntStateOf(0)
 
+    /** Your account's preferences (reactions, proof of work…); null until loaded. */
+    var prefs by mutableStateOf<Prefs?>(null)
+
     /** The notes you've bookmarked; null until first asked for. */
     var bookmarks by mutableStateOf<Set<String>?>(null)
 
@@ -81,6 +86,18 @@ class Session(
     /** Outlives any one screen: a post still goes out if you leave it. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val stack = mutableStateListOf<Entry>()
+
+    init {
+        scope.launch { prefs = runCatching { core.prefs() }.getOrNull() }
+    }
+
+    /** Change a preference: shown at once, saved, and put back if saving fails. */
+    fun setPrefs(change: (Prefs) -> Prefs) {
+        val before = prefs ?: return
+        prefs = change(before)
+        val wanted = prefs ?: return
+        scope.launch { prefs = runCatching { core.setPrefs(wanted) }.getOrDefault(before) }
+    }
 
     fun open(screen: Screen) {
         // Opening what's already on top (a double tap) does nothing.

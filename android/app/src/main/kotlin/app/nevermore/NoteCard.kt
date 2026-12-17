@@ -176,7 +176,8 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                         style = MaterialTheme.typography.labelLarge, color = Skin.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     val what = if (row.action.isNotEmpty()) " ${row.action}" else ""
-                    Text("$what · ${age(row.postedAt)}", style = MaterialTheme.typography.labelMedium, color = Skin.muted, maxLines = 1)
+                    val mined = row.pow.toInt().takeIf { it > 0 && it >= (session.prefs?.powBadgeMin?.toInt() ?: 16).coerceAtLeast(1) }
+                    Text("$what · ${age(row.postedAt)}" + (mined?.let { "  ·  ⛏ $it" } ?: ""), style = MaterialTheme.typography.labelMedium, color = Skin.muted, maxLines = 1)
                   }
                     if (live) NoteMenu(row, refresh)
                 }
@@ -212,7 +213,8 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                         Modifier.clickable { loadMedia = true }, color = Skin.link, style = MaterialTheme.typography.labelMedium,
                     )
                 }
-                for (url in row.videos.take(2)) Video(url)
+                // Videos from people you follow can start by themselves (Settings › Media).
+                for (url in row.videos.take(2)) Video(url, start = row.autoload && Skin.autoplayVideos)
                 for (invoice in row.invoices.take(2)) InvoiceCard(invoice)
                 row.context?.let { InnerCard(it) }
                 for (quote in row.quotes) InnerCard(quote)
@@ -236,11 +238,13 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                         // Hold for other reactions.
                         Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }, emoji = emoji) {
                             val like = !isLiked
-                            liked = if (like) "+" else ""
+                            // A tap sends your first reaction (Settings › Posting & alerts).
+                            val first = session.prefs?.reactions?.firstOrNull() ?: "+"
+                            liked = if (like) first else ""
                             failed = ""
                             session.scope.launch {
                                 try {
-                                    if (like) session.core.react(row.id, "+") else c?.mineId?.takeIf { it.isNotEmpty() }?.let { session.core.unreact(it) }
+                                    if (like) session.core.react(row.id, first) else c?.mineId?.takeIf { it.isNotEmpty() }?.let { session.core.unreact(it) }
                                     refresh()
                                 } catch (e: Exception) {
                                     liked = null

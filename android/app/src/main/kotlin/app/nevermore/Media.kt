@@ -46,8 +46,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import coil3.decode.BitmapFactoryDecoder
+import coil3.request.ImageRequest
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import uniffi.nm_mobile.Preview
@@ -55,13 +60,22 @@ import uniffi.nm_mobile.Preview
 /** A note's pictures: tap one to see it full screen. */
 @Composable
 fun Pictures(urls: List<String>) {
+    val context = LocalContext.current
     var viewing by remember { mutableStateOf(-1) }
     for ((i, url) in urls.take(4).withIndex()) {
-        AsyncImage(
-            url, null,
-            Modifier.fillMaxWidth().heightIn(max = 420.dp).border(1.dp, Skin.line).clickable { viewing = i },
-            contentScale = ContentScale.FillWidth,
-        )
+        // With GIFs set not to play, one shows its first frame until you open it.
+        val still = !Skin.autoplayGifs && url.substringBefore('?').substringBefore('#').endsWith(".gif", ignoreCase = true)
+        Box {
+            AsyncImage(
+                if (still) remember(url) {
+                    ImageRequest.Builder(context).data(url).decoderFactory(BitmapFactoryDecoder.Factory()).memoryCacheKeyExtra("still", "1").build()
+                } else url,
+                null,
+                Modifier.fillMaxWidth().heightIn(max = 420.dp).border(1.dp, Skin.line).clickable { viewing = i },
+                contentScale = ContentScale.FillWidth,
+            )
+            if (still) Text("GIF", Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+        }
     }
     if (urls.size > 4) Text("+ ${urls.size - 4} more", Modifier.clickable { viewing = 4 }, color = Skin.link, style = MaterialTheme.typography.labelMedium)
     if (viewing >= 0) Viewer(urls, viewing) { viewing = -1 }
@@ -127,7 +141,14 @@ fun Viewer(urls: List<String>, start: Int, close: () -> Unit) {
     }
 }
 
-/** A video: nothing is fetched until you tap play. */
+/** The one note video allowed to play: starting another pauses it. */
+private var nowPlaying by mutableStateOf<Any?>(null)
+
+/**
+ * A video: nothing is fetched until you tap play, unless `start`. In a note
+ * (`stream` is null) it starts muted if that's your setting, and only one
+ * plays at a time.
+ */
 @OptIn(UnstableApi::class)
 @Composable
 fun Video(url: String, start: Boolean = false, label: String = "▶  Play video", stream: Playing? = null) {
@@ -141,31 +162,55 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
         ) { Text(label, color = Skin.text, style = MaterialTheme.typography.titleMedium) }
         return
     }
+    val inNote = stream == null
+    val me = remember(url) { Any() }
+    var muted by remember(url) { mutableStateOf(inNote && Skin.videoMuted) }
     val player = remember(url) {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context).apply {
+            // With your proxy covering everything, video goes through it too.
+            Engine.web?.let { setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(it))) }
+        }.build().apply {
             setMediaItem(MediaItem.fromUri(url))
             prepare()
+            volume = if (muted) 0f else 1f
             playWhenReady = true
+            if (inNote) addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) nowPlaying = me }
+            })
         }
     }
+    // Another video started: this one waits.
+    if (inNote) LaunchedEffect(nowPlaying) { if (nowPlaying != null && nowPlaying !== me) player.pause() }
     // Scrolled away or closed: the player lets go of the network and the decoder.
     DisposableEffect(url) {
         stream?.playing = true
-        onDispose { stream?.playing = false; player.release() }
+        onDispose { stream?.playing = false; if (nowPlaying === me) nowPlaying = null; player.release() }
     }
-    AndroidView(
-        factory = {
-            PlayerView(it).apply {
-                this.player = player
-                setShowNextButton(false)
-                setShowPreviousButton(false)
-                if (stream != null) setFullscreenButtonClickListener { full -> stream.full = full }
-            }
-        },
-        // In the small window there's no room for buttons.
-        update = { it.useController = stream?.small != true },
-        modifier = (if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)).background(Color.Black),
-    )
+    Box {
+        AndroidView(
+            factory = {
+                PlayerView(it).apply {
+                    this.player = player
+                    setShowNextButton(false)
+                    setShowPreviousButton(false)
+                    if (stream != null) setFullscreenButtonClickListener { full -> stream.full = full }
+                }
+            },
+            // In the small window there's no room for buttons.
+            update = { it.useController = stream?.small != true },
+            modifier = (if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)).background(Color.Black),
+        )
+        // Sound on or off; your choice is how the next video starts.
+        if (inNote) Text(
+            if (muted) "Unmute" else "Mute",
+            Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.Black.copy(alpha = 0.6f)).clickable {
+                muted = !muted
+                player.volume = if (muted) 0f else 1f
+                Skin.muteVideos(context, muted)
+            }.padding(horizontal = 10.dp, vertical = 6.dp),
+            color = Color.White, style = MaterialTheme.typography.labelMedium,
+        )
+    }
 }
 
 /**

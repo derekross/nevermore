@@ -117,6 +117,8 @@ pub struct NoteRow {
     pub pieces: Vec<Piece>,
     /// Whether `pieces` is this row's text. If not, show `text`.
     pub parsed: bool,
+    /// Proof of work on the note, in bits (0 = none).
+    pub pow: u8,
     pub text: String,
     pub images: Vec<String>,
     pub videos: Vec<String>,
@@ -196,6 +198,7 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         action: r.action.clone(),
         pieces: content.map(|c| pieces(state, &c.segs)).unwrap_or_default(),
         parsed: content.is_some(),
+        pow: r.pow,
         text: r.text.clone(),
         images: content.iter().flat_map(|c| c.images.iter()).chain(r.media.0.iter()).cloned().collect(),
         videos: content.iter().flat_map(|c| c.videos.iter()).chain(r.media.1.iter()).cloned().collect(),

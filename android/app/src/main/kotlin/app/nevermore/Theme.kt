@@ -21,6 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -41,7 +44,14 @@ class Look(
     val bg: Color, val raised: Color, val line: Color, val text: Color, val muted: Color,
     val link: Color, val accent: Color, val onAccent: Color, val danger: Color,
     val display: FontFamily, val body: FontFamily, val radius: Int, val dark: Boolean = true,
-)
+) {
+    /** This skin with your accent colour (links a little lighter, as on the desktop). */
+    fun accented(c: Color) = Look(
+        bg, raised, line, text, muted,
+        link = lerp(c, Color.White, 0.3f), accent = c, onAccent = if (c.luminance() > 0.25f) Color(0xFF08070B) else Color.White,
+        danger = danger, display = display, body = body, radius = radius, dark = dark,
+    )
+}
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun variable(font: Int, vararg weights: Int) = FontFamily(
@@ -93,6 +103,22 @@ object Skin {
     /** Load pictures and previews from people you don't follow. */
     var strangerMedia by mutableStateOf(false)
         private set
+    var autoplayGifs by mutableStateOf(true)
+        private set
+    /** Videos from people you follow start by themselves (off to begin with: a phone may be on mobile data). */
+    var autoplayVideos by mutableStateOf(false)
+        private set
+    /** Videos start without sound; unmuting one remembers that. */
+    var videoMuted by mutableStateOf(true)
+        private set
+    /** Your accent colour for each skin (ARGB); none means the skin's own. */
+    private val accents = mutableStateMapOf<String, Int>()
+    val accentChoices = listOf(
+        "Default" to null, "Ember" to 0xFFE0566B.toInt(), "Amber" to 0xFFE8A33D.toInt(), "Moss" to 0xFF6FBF73.toInt(),
+        "Tide" to 0xFF3FB8C4.toInt(), "Cobalt" to 0xFF5B7CFF.toInt(), "Orchid" to 0xFFD36EE6.toInt(), "Bone" to 0xFFD9CFBF.toInt(),
+    )
+    /** The accent you chose for the skin in use (the System skin keeps the phone's). */
+    val accentChoice: Int? get() = if (name == "system") null else accents[name]
     internal var look by mutableStateOf(Gothic)
 
     val bg get() = look.bg
@@ -114,6 +140,32 @@ object Skin {
         name = p.getString("skin", "gothic") ?: "gothic"
         scale = p.getFloat("scale", 1f)
         strangerMedia = p.getBoolean("strangerMedia", false)
+        autoplayGifs = p.getBoolean("autoplayGifs", true)
+        autoplayVideos = p.getBoolean("autoplayVideos", false)
+        videoMuted = p.getBoolean("videoMuted", true)
+        for (skin in listOf("gothic", "neon")) if (p.contains("accent_$skin")) accents[skin] = p.getInt("accent_$skin", 0)
+    }
+
+    fun accent(context: Context, colour: Int?) {
+        if (name == "system") return
+        val edit = prefs(context).edit()
+        if (colour == null) { accents.remove(name); edit.remove("accent_$name") } else { accents[name] = colour; edit.putInt("accent_$name", colour) }
+        edit.apply()
+    }
+
+    fun playGifs(context: Context, on: Boolean) {
+        autoplayGifs = on
+        prefs(context).edit().putBoolean("autoplayGifs", on).apply()
+    }
+
+    fun playVideos(context: Context, on: Boolean) {
+        autoplayVideos = on
+        prefs(context).edit().putBoolean("autoplayVideos", on).apply()
+    }
+
+    fun muteVideos(context: Context, on: Boolean) {
+        videoMuted = on
+        prefs(context).edit().putBoolean("videoMuted", on).apply()
     }
 
     fun pick(context: Context, skin: String) {
@@ -136,7 +188,8 @@ object Skin {
 fun NevermoreTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    val look = remember(Skin.name, systemDark) { when (Skin.name) {
+    val accent = Skin.accentChoice
+    val look = remember(Skin.name, systemDark, accent) { when (Skin.name) {
         "neon" -> Neon
         "system" -> system(
             when {
@@ -148,7 +201,7 @@ fun NevermoreTheme(content: @Composable () -> Unit) {
             systemDark,
         )
         else -> Gothic
-    } }
+    }.let { if (accent != null) it.accented(Color(accent)) else it } }
     // Everything reads its colours from Skin.
     if (Skin.look !== look) Skin.look = look
     // The clock and icons at the top of the screen, and the bar at the

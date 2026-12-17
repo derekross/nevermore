@@ -3,6 +3,14 @@ package app.nevermore
 import android.content.Context
 import android.os.Build
 import coil3.ImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import okhttp3.OkHttpClient
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
@@ -21,6 +29,11 @@ object Engine {
 
     private var bridge: SignerApp? = null
 
+    /** What pictures and video are fetched with while your proxy covers everything; null without one. */
+    @Volatile
+    var web: OkHttpClient? = null
+        private set
+
     /** The app is on screen: no need to notify about what you can see. */
     @Volatile
     var onScreen = false
@@ -29,17 +42,32 @@ object Engine {
         core?.let { return it }
         val app = context.applicationContext
         Native.init(app)
-        // GIFs move (pictures otherwise load as still images).
-        SingletonImageLoader.setSafe { context ->
-            ImageLoader.Builder(context).components {
-                add(if (Build.VERSION.SDK_INT >= 28) AnimatedImageDecoder.Factory() else GifDecoder.Factory())
-            }.build()
-        }
         val data = File(app.filesDir, "nevermore").apply { mkdirs() }
         // Debug builds can be pointed at a test relay (see MainActivity).
         val relays = listOfNotNull(app.getSharedPreferences("debug", Context.MODE_PRIVATE).getString("relay", null))
         val started = Mobile.start(data.absolutePath, relays, KeystoreSecrets(app))
         started.setPhoneSigner(signer(app))
+        // Your proxy set to "everything": pictures and video, which the phone
+        // loads itself, go through it too, with names looked up by the proxy.
+        started.proxy().takeIf { it.running == "all" }?.runningAddress?.let { address ->
+            val port = address.substringAfterLast(':').toIntOrNull() ?: return@let
+            val host = address.substringBeforeLast(':').trim('[', ']')
+            val socks = Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(host, port))
+            web = OkHttpClient.Builder().proxy(socks).build()
+            // And anything else of Android's that would open a connection.
+            ProxySelector.setDefault(object : ProxySelector() {
+                override fun select(uri: URI?) = listOf(socks)
+                override fun connectFailed(uri: URI?, address: SocketAddress?, failure: IOException?) {}
+            })
+        }
+        val through = web
+        SingletonImageLoader.setSafe { context ->
+            ImageLoader.Builder(context).components {
+                // GIFs move (pictures otherwise load as still images).
+                add(if (Build.VERSION.SDK_INT >= 28) AnimatedImageDecoder.Factory() else GifDecoder.Factory())
+                if (through != null) add(OkHttpNetworkFetcherFactory(callFactory = { through }))
+            }.build()
+        }
         core = started
         started
     }

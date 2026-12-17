@@ -152,17 +152,19 @@ fun AnswerBox(id: String) {
 }
 
 /** Reactions beyond a like. */
-val REACTIONS = listOf("❤️", "🤙", "😂", "🔥", "👀", "💜", "🫂", "👍", "🙏", "💯", "😢", "🎉")
+/** The reactions you start with (yours are in Settings › Posting & alerts). */
+val REACTIONS = listOf("❤️", "🤙", "🔥", "😂", "🫂", "👀")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReactionPicker(close: () -> Unit, pick: (String) -> Unit) {
+    val yours = LocalSession.current.prefs?.reactions?.takeIf { it.isNotEmpty() } ?: REACTIONS
     AlertDialog(
         onDismissRequest = close,
         title = { Text("React") },
         text = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (r in REACTIONS) Text(r, Modifier.clip(CircleShape).clickable { pick(r) }.padding(10.dp), fontSize = 28.sp)
+                for (r in yours) Text(r, Modifier.clip(CircleShape).clickable { pick(r) }.padding(10.dp), fontSize = 28.sp)
             }
         },
         confirmButton = {},
@@ -324,30 +326,3 @@ fun AboutTab(pubkey: String) {
     }
 }
 
-/** The accounts on this phone: switch between them, or add another. */
-@Composable
-fun AccountsPage() {
-    val session = LocalSession.current
-    var accounts by remember { mutableStateOf<List<Account>>(emptyList()) }
-    var round by remember { mutableIntStateOf(0) }
-    LaunchedEffect(round) { accounts = session.core.accounts() }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        Top("Accounts")
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (a in accounts) {
-                Row(
-                    Modifier.fillMaxWidth().border(1.dp, if (a.active) Skin.accent else Skin.line).clickable(enabled = !a.active) { session.switchTo(a.pubkey) }.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(a.name.ifEmpty { a.npub.take(16) + "…" }, style = MaterialTheme.typography.titleMedium)
-                        Text(a.npub.take(14) + "…" + a.npub.takeLast(6), color = Skin.muted, style = MaterialTheme.typography.labelSmall)
-                    }
-                    Text(if (a.active) "In use" else "Switch", color = if (a.active) Skin.muted else Skin.link, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-            TextButton(onClick = { session.addAccount() }) { Text("+ Add another account") }
-            Text("Each account keeps its own decks, messages and wallet. Switching asks that account's signer again.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}

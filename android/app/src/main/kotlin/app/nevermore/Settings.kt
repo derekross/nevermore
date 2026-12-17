@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,15 +37,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import coil3.SingletonImageLoader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.nm_mobile.Account
 import uniffi.nm_mobile.MediaServers
 import uniffi.nm_mobile.Muted
-import uniffi.nm_mobile.RelayLists
-import uniffi.nm_mobile.Wallet
+import uniffi.nm_mobile.TabPref
 
 @Composable
-private fun Page(title: String, content: @Composable () -> Unit) {
+internal fun Page(title: String, content: @Composable () -> Unit) {
     val session = LocalSession.current
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onClick = { session.back() })
             Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -54,27 +71,43 @@ private fun Page(title: String, content: @Composable () -> Unit) {
     }
 }
 
+/** A section's title, as on the desktop. */
 @Composable
-private fun Heading(text: String) = Text(text, Modifier.padding(top = 10.dp), color = Skin.muted, style = MaterialTheme.typography.labelLarge)
+internal fun Heading(text: String) = Text(text, Modifier.padding(top = 14.dp), color = Skin.text, style = MaterialTheme.typography.titleMedium)
+
+/** A smaller title inside a section. */
+@Composable
+internal fun Sub(text: String) = Text(text, Modifier.padding(top = 6.dp), color = Skin.text, style = MaterialTheme.typography.labelLarge)
 
 @Composable
-private fun Hint(text: String) = Text(text, color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+internal fun Hint(text: String) = Text(text, color = Skin.muted, style = MaterialTheme.typography.bodySmall)
 
 @Composable
-private fun Choice(label: String, on: Boolean, pick: () -> Unit) = Text(
+internal fun Choice(label: String, on: Boolean, pick: () -> Unit) = Text(
     label,
     Modifier.border(1.dp, if (on) Skin.accent else Skin.line).clickable(onClick = pick).padding(horizontal = 14.dp, vertical = 9.dp),
     color = if (on) Skin.text else Skin.muted, style = MaterialTheme.typography.labelLarge,
 )
 
 @Composable
-private fun Toggle(label: String, hint: String, on: Boolean, set: (Boolean) -> Unit) {
+internal fun Toggle(label: String, hint: String, on: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             if (hint.isNotEmpty()) Hint(hint)
         }
-        Switch(on, set)
+        Switch(on, set, enabled = enabled)
+    }
+}
+
+/** A number with − and + beside it. */
+@Composable
+internal fun Stepper(value: Int, range: IntRange, label: String, set: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(enabled = value > range.first, onClick = { set(value - 1) }) { Text("−", fontSize = 20.sp) }
+        Text("$value", style = MaterialTheme.typography.titleMedium)
+        TextButton(enabled = value < range.last, onClick = { set(value + 1) }) { Text("+", fontSize = 20.sp) }
+        if (label.isNotEmpty()) Text(label, color = Skin.muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -87,114 +120,16 @@ private fun Go(label: String, hint: String, page: String) {
     }
 }
 
-/** Settings. How it looks stays on this phone; relays, mutes and the rest are your account's. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(page: String) {
-    val session = LocalSession.current
-    val context = LocalContext.current
-    when (page) {
-        "relays" -> RelaysPage()
-        "muted" -> MutedPage()
-        "media" -> MediaPage()
-        "wallet" -> WalletPage()
-        "accounts" -> AccountsPage()
-        "look" -> Page("Appearance") {
-            Heading("Skin")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((key, label) in Skin.names) Choice(label, Skin.name == key) { Skin.pick(context, key) }
-            }
-            Hint(if (Skin.name == "system") "System follows your phone: its wallpaper colours, and light or dark." else "Each device keeps its own skin; this doesn't change the desktop.")
-            Heading("Text size")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((factor, label) in Skin.sizes) Choice(label, Skin.scale == factor) { Skin.size(context, factor) }
-            }
-            Heading("Pictures")
-            Toggle("Load pictures from people I don't follow", "Loading a picture tells its server you're here. Off, they load when you tap.", Skin.strangerMedia) { Skin.loadStrangers(context, it) }
-        }
-        "notify" -> Page("Notifications") {
-            val prefs = remember { context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE) }
-            var notify by remember { mutableStateOf(prefs.getBoolean("on", true)) }
-            Toggle("Check for replies, mentions and zaps", "About every 15 minutes while the app is closed. Nothing stays connected in between.", notify) {
-                notify = it
-                prefs.edit().putBoolean("on", it).apply()
-                if (it) NotifyWorker.schedule(context.applicationContext) else NotifyWorker.pause(context.applicationContext)
-            }
-            if (notify && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                Hint("Android isn't letting Nevermore show notifications. Allow them in the phone's settings for this app.")
-            }
-        }
-        "about" -> Page("About") {
-            Text("Nevermore ${BuildConfig.VERSION_NAME} for Android", style = MaterialTheme.typography.bodyLarge)
-            Hint("Lenore, the assistant, and the summary column are on the desktop app only.")
-        }
-        // The front page: every section, one tap away.
-        else -> Page("Settings") {
-            Go("Appearance", "Skin, text size, and whose pictures load.", "look")
-            Go("Notifications", "Checking for replies, mentions and zaps.", "notify")
-            Go("Accounts", "Switch accounts, or add another.", "accounts")
-            Go("Relays", "Where you post, where you're reached, and the rest.", "relays")
-            Go("Media servers", "Where your photos and videos are uploaded.", "media")
-            Go("Muted", "People, words, hashtags and threads you've muted.", "muted")
-            Go("Wallet", "The wallet that pays your zaps.", "wallet")
-            Go("About", "Nevermore ${BuildConfig.VERSION_NAME}", "about")
-            Text("Sign out", Modifier.clickable { session.signOut() }.padding(vertical = 10.dp), color = Skin.danger, style = MaterialTheme.typography.titleMedium)
-        }
-    }
-}
-
-private val LISTS = listOf(
-    Triple("outbox", "Where you post", "Your public notes go to these."),
-    Triple("inbox", "Where you're reached", "Replies and mentions for you are looked for here."),
-    Triple("dm", "Private messages", "Messages for you arrive here. Without any, nobody can message you."),
-    Triple("search", "Search", "Asked when you search."),
-    Triple("broadcast", "Broadcast", "Every post also goes to these."),
-    Triple("indexer", "Lookups", "Asked for people's profiles and relay lists."),
-    Triple("blocked", "Blocked", "Never connected to."),
-)
-
-@Composable
-private fun RelaysPage() {
-    val session = LocalSession.current
-    var lists by remember { mutableStateOf<RelayLists?>(null) }
-    var error by remember { mutableStateOf("") }
-    var round by remember { mutableIntStateOf(0) }
-    LaunchedEffect(round) { lists = runCatching { session.core.relayLists() }.getOrNull() ?: lists }
-    val edit: (String, String, Boolean) -> Unit = { list, url, add ->
-        error = ""
-        session.scope.launch {
-            runCatching { session.core.editRelayList(list, url, add) }.onFailure { error = it.said("That change didn't go through") }
-            round++
-        }
-    }
-    Page("Relays") {
-        val all = lists
-        if (all == null) Hint("Loading…")
-        if (error.isNotEmpty()) Text(error, color = Skin.danger)
-        if (all != null) for ((key, title, hint) in LISTS) {
-            val relays = when (key) {
-                "outbox" -> all.outbox; "inbox" -> all.inbox; "dm" -> all.dm; "search" -> all.search
-                "broadcast" -> all.broadcast; "indexer" -> all.indexer; else -> all.blocked
-            }
-            Heading(title)
-            Hint(hint)
-            for (url in relays) Entry(url) { edit(key, url, false) }
-            if (relays.isEmpty()) Hint("None.")
-            AddBox("wss://…") { edit(key, it, true) }
-        }
-    }
-}
-
-@Composable
-private fun Entry(text: String, remove: () -> Unit) {
+internal fun Entry(text: String, action: String = "Remove", danger: Boolean = true, remove: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        TextButton(onClick = remove) { Text("Remove", color = Skin.danger) }
+        TextButton(onClick = remove) { Text(action, color = if (danger) Skin.danger else Skin.link) }
     }
 }
 
 @Composable
-private fun AddBox(placeholder: String, add: (String) -> Unit) {
+internal fun AddBox(placeholder: String, add: (String) -> Unit) {
     var typed by remember { mutableStateOf("") }
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(typed, { typed = it.trim() }, Modifier.weight(1f), placeholder = { Text(placeholder) }, singleLine = true)
@@ -202,8 +137,293 @@ private fun AddBox(placeholder: String, add: (String) -> Unit) {
     }
 }
 
+/**
+ * Settings, in the desktop's sections with the desktop's names. How it looks
+ * and what plays stay on this phone; the rest is your account's and syncs.
+ * (Lenore and spell check aren't here: the assistant is on the desktop app,
+ * and the phone's keyboard checks spelling.)
+ */
 @Composable
-private fun MutedPage() {
+fun SettingsScreen(page: String) {
+    when (page) {
+        "appearance", "look" -> AppearancePage()
+        "account", "accounts" -> AccountPage()
+        "posting", "notify" -> PostingPage()
+        "media" -> MediaPage()
+        "relays" -> RelaysPage()
+        "wallet" -> WalletPage()
+        "safety" -> SafetyPage()
+        "muted" -> MutedPage()
+        "compromised" -> CompromisedPage()
+        "about" -> AboutPage()
+        // The front page: every section, one tap away.
+        else -> Page("Settings") {
+            Go("Appearance", "Skin, interface size, accent colour and profile tabs.", "appearance")
+            Go("Account & sync", "Your accounts, and syncing decks and settings between devices.", "account")
+            Go("Posting & alerts", "Client tag, proof of work, reactions and notifications.", "posting")
+            Go("Media", "What plays and loads by itself, the picture cache and media servers.", "media")
+            Go("Relays", "Your relay lists, relay sign-in and the proxy.", "relays")
+            Go("Wallet", "The wallet that pays your zaps, and its limits.", "wallet")
+            Go("Safety & spam", "Spam filter, trust providers, mutes and what was signed.", "safety")
+            Go("Compromised key", "Move to a new key, or help a friend who did.", "compromised")
+            Go("About", "Nevermore ${BuildConfig.VERSION_NAME}", "about")
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearancePage() {
+    val session = LocalSession.current
+    val context = LocalContext.current
+    Page("Appearance") {
+        Heading("Appearance")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((key, label) in Skin.names) Choice(label, Skin.name == key) { Skin.pick(context, key) }
+        }
+        Hint(if (Skin.name == "system") "System follows your phone: its wallpaper colours, and light or dark." else "Each device keeps its own skin; this doesn't change the desktop.")
+        Sub("Interface size")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((factor, label) in Skin.sizes) Choice(label, Skin.scale == factor) { Skin.size(context, factor) }
+        }
+        Hint("Makes text larger or smaller. Each device keeps its own size.")
+        Sub("Accent colour")
+        if (Skin.name == "system") Hint("The System skin uses your phone's own colours.") else {
+            Hint("For the ${Skin.names.first { it.first == Skin.name }.second} skin. Each skin keeps its own.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((name, colour) in Skin.accentChoices) {
+                    val on = Skin.accentChoice == colour
+                    Row(
+                        Modifier.border(1.dp, if (on) Skin.accent else Skin.line).clickable { Skin.accent(context, colour) }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (colour != null) Box(Modifier.size(14.dp).clip(CircleShape).background(Color(colour)))
+                        Text(name, color = if (on) Skin.text else Skin.muted, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+
+        Heading("Profiles")
+        Hint("Tabs on profiles, in this order. Optional tabs only appear when the person has that kind of content. About always shows: it has trust and safety information.")
+        var tabs by remember { mutableStateOf<List<TabPref>>(emptyList()) }
+        LaunchedEffect(Unit) { tabs = runCatching { session.core.profileTabPrefs() }.getOrDefault(emptyList()) }
+        val save: (List<TabPref>) -> Unit = { next ->
+            tabs = next
+            session.scope.launch { runCatching { session.core.setProfileTabPrefs(next.map { it.key }, next.filter { it.hidden }.map { it.key }) } }
+        }
+        for ((i, tab) in tabs.withIndex()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tab.label, color = if (tab.hidden) Skin.muted else Skin.text, style = MaterialTheme.typography.bodyLarge)
+                    if (tab.optional) Hint("Optional")
+                }
+                IconButton("M18 15l-6-6-6 6", "Move ${tab.label} up", enabled = i > 0) { save(tabs.toMutableList().apply { add(i - 1, removeAt(i)) }) }
+                IconButton("M6 9l6 6 6-6", "Move ${tab.label} down", enabled = i < tabs.size - 1) { save(tabs.toMutableList().apply { add(i + 1, removeAt(i)) }) }
+                Switch(!tab.hidden, { shown -> save(tabs.map { if (it.key == tab.key) it.copy(hidden = !shown) else it }) }, enabled = tab.key != "about")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountPage() {
+    val session = LocalSession.current
+    var accounts by remember { mutableStateOf<List<Account>>(emptyList()) }
+    LaunchedEffect(Unit) { accounts = runCatching { session.core.accounts() }.getOrDefault(emptyList()) }
+    Page("Account & sync") {
+        Heading("Sync")
+        val prefs = session.prefs
+        Toggle(
+            "Sync decks and settings between my devices",
+            "Saved on your own relays, encrypted so only you can read them (your signer encrypts and decrypts). Each change asks your signer once, a few seconds after you stop changing things.",
+            prefs?.syncSettings ?: true, enabled = prefs != null,
+        ) { on -> session.setPrefs { it.copy(syncSettings = on) } }
+
+        Heading("Accounts")
+        for (a in accounts) {
+            Row(Modifier.fillMaxWidth().border(1.dp, if (a.active) Skin.accent else Skin.line).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a.name.ifEmpty { "Unnamed" } + if (a.active) "  ·  active" else "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(a.npub.take(14) + "…" + a.npub.takeLast(6), color = Skin.muted, style = MaterialTheme.typography.labelSmall)
+                }
+                if (a.active) TextButton(onClick = { session.signOut() }) { Text("Sign out", color = Skin.danger) }
+                else TextButton(onClick = { session.switchTo(a.pubkey) }) { Text("Switch") }
+            }
+        }
+        TextButton(onClick = { session.addAccount() }) { Text("Add another account") }
+        Hint("Each account signs through its own signer connection, kept in this phone's keystore. Each keeps its own decks, messages and wallet.")
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PostingPage() {
+    val session = LocalSession.current
+    val context = LocalContext.current
+    Page("Posting & alerts") {
+        val prefs = session.prefs
+        if (prefs == null) { Hint("Loading…"); return@Page }
+        Heading("Posting")
+        Toggle("Use Nevermore client ID tag", "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages.", prefs.clientTag) { on -> session.setPrefs { it.copy(clientTag = on) } }
+        Toggle("Search relays for people to mention", "Typing @name suggests people from what's already on this phone, people you follow first. When nothing here matches, this also asks your search relays, which sends them what you typed.", prefs.mentionRelaySearch) { on -> session.setPrefs { it.copy(mentionRelaySearch = on) } }
+        var estimate by remember { mutableStateOf("") }
+        val bits = prefs.powBits.toInt()
+        LaunchedEffect(bits) { estimate = runCatching { session.core.powEstimate(bits.toUByte()) }.getOrDefault("") }
+        Toggle("Proof of work on my notes", "", bits > 0) { on -> session.setPrefs { it.copy(powBits = if (on) 16u else 0u) } }
+        if (bits > 0) Stepper(bits, 1..32, "bits" + if (estimate.isNotEmpty()) " · $estimate" else "") { n -> session.setPrefs { it.copy(powBits = n.toUByte()) } }
+        Text("Show ⛏ on notes with at least", style = MaterialTheme.typography.bodyLarge)
+        Stepper(prefs.powBadgeMin.toInt(), 1..40, "bits") { n -> session.setPrefs { it.copy(powBadgeMin = n.toUByte()) } }
+
+        Heading("Reactions")
+        var editing by remember { mutableStateOf(-1) }
+        val mine = prefs.reactions
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (i in 0 until 6) {
+                val r = mine.getOrNull(i)
+                Box(
+                    // An empty square past the first empty one waits its turn.
+                    Modifier.size(52.dp).border(1.dp, if (i == 0) Skin.accent else Skin.line).clickable(enabled = i <= mine.size) { editing = i },
+                    contentAlignment = Alignment.Center,
+                ) { Text(r ?: if (i == mine.size) "+" else "", fontSize = if (r != null) 26.sp else 18.sp, color = if (r != null) Skin.text else Skin.muted) }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Hint("The first (outlined) is the default.")
+            TextButton(onClick = { session.setPrefs { it.copy(reactions = emptyList()) } }) { Text("Reset") }
+        }
+        Hint("Six reactions to choose from: hold the reaction button on a note. Tap a square to pick its emoji, make it the default, or remove it; the default is what a tap sends.")
+        if (editing >= 0) {
+            var typed by remember(editing) { mutableStateOf(mine.getOrNull(editing) ?: "") }
+            val put: (List<String>) -> Unit = { next -> editing = -1; session.setPrefs { it.copy(reactions = next) } }
+            AlertDialog(
+                onDismissRequest = { editing = -1 },
+                title = { Text("Reaction") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(typed, { typed = it.trim() }, placeholder = { Text("An emoji") }, singleLine = true)
+                        Hint("Use your keyboard's emoji key.")
+                        if (editing < mine.size) Row {
+                            if (editing > 0) TextButton(onClick = { put(listOf(mine[editing]) + mine.filterIndexed { i, _ -> i != editing }) }) { Text("Make default") }
+                            if (mine.size > 1) TextButton(onClick = { put(mine.filterIndexed { i, _ -> i != editing }) }) { Text("Remove", color = Skin.danger) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = typed.isNotEmpty(), onClick = {
+                        put(if (editing < mine.size) mine.mapIndexed { i, r -> if (i == editing) typed else r } else mine + typed)
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { editing = -1 }) { Text("Cancel") } },
+            )
+        }
+
+        Heading("Notifications")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Choice("From everyone", !prefs.networkNotifications) { session.setPrefs { it.copy(networkNotifications = false) } }
+            Choice("Only from my network", prefs.networkNotifications) { session.setPrefs { it.copy(networkNotifications = true) } }
+        }
+        Hint("\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way.")
+        val store = remember { context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE) }
+        var notify by remember { mutableStateOf(store.getBoolean("on", true)) }
+        Toggle("Check for replies, mentions and zaps", "On this phone: about every 15 minutes while the app is closed. Nothing stays connected in between.", notify) {
+            notify = it
+            store.edit().putBoolean("on", it).apply()
+            if (it) NotifyWorker.schedule(context.applicationContext) else NotifyWorker.pause(context.applicationContext)
+        }
+        if (notify && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Hint("Android isn't letting Nevermore show notifications. Allow them in the phone's settings for this app.")
+        }
+    }
+}
+
+private fun size(bytes: Long): String = when {
+    bytes <= 0 -> "Empty"
+    bytes < 1_000_000 -> "${bytes / 1000} KB"
+    else -> "%.1f MB".format(bytes / 1_000_000.0)
+}
+
+@Composable
+private fun MediaPage() {
+    val session = LocalSession.current
+    val context = LocalContext.current
+    var servers by remember { mutableStateOf<MediaServers?>(null) }
+    var error by remember { mutableStateOf("") }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) { servers = runCatching { session.core.mediaServers() }.getOrNull() ?: servers }
+    val edit: (String, Boolean) -> Unit = { url, add ->
+        error = ""
+        session.scope.launch {
+            runCatching { session.core.editMediaServer(url, add) }.onFailure { error = it.said("That change didn't go through") }
+            round++
+        }
+    }
+    Page("Media") {
+        Heading("Media")
+        Toggle("Play GIFs automatically", "", Skin.autoplayGifs) { Skin.playGifs(context, it) }
+        Toggle("Play videos from people I follow automatically", "", Skin.autoplayVideos) { Skin.playVideos(context, it) }
+        Toggle("Start videos muted (changes when you unmute one)", "", Skin.videoMuted) { Skin.muteVideos(context, it) }
+        Toggle("Load pictures and media from people I don't follow", "", Skin.strangerMedia) { Skin.loadStrangers(context, it) }
+        Hint("Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically. These four are kept on this phone.")
+
+        Heading("Picture cache")
+        var stored by remember { mutableStateOf("…") }
+        var cleared by remember { mutableIntStateOf(0) }
+        LaunchedEffect(cleared) {
+            stored = withContext(Dispatchers.IO) { size(SingletonImageLoader.get(context).diskCache?.size ?: 0) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Stored on this phone: $stored", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            TextButton(enabled = stored != "Empty" && stored != "…", onClick = {
+                session.scope.launch {
+                    withContext(Dispatchers.IO) {
+                        SingletonImageLoader.get(context).apply { diskCache?.clear(); memoryCache?.clear() }
+                    }
+                    cleared++
+                }
+            }) { Text("Clear") }
+        }
+        Hint("Profile pictures, custom emoji and post pictures are kept on this phone so they don't download again each time. They're in the app's private storage; Android removes them first when the phone runs short of space.")
+
+        Heading("Media servers (Blossom)")
+        Hint("Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload.")
+        val s = servers
+        if (error.isNotEmpty()) Text(error, color = Skin.danger)
+        if (s != null) {
+            if (!s.yours) Hint("You haven't chosen servers yet; these defaults are used. Adding one publishes your own list.")
+            for (url in s.servers) if (s.yours) Entry(url) { edit(url, false) } else Text(url, style = MaterialTheme.typography.bodyMedium)
+            AddBox("https://…") { edit(it, true) }
+        }
+    }
+}
+
+@Composable
+private fun AboutPage() {
+    val context = LocalContext.current
+    val build = "${BuildConfig.VERSION_CODE} (${BuildConfig.BUILD_TYPE})"
+    val platform = "Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})"
+    val repo = "https://github.com/derekross/nevermore"
+    Page("About") {
+        Text("Nevermore", style = MaterialTheme.typography.headlineMedium)
+        Hint("A Nostr client with columns and web of trust. Lenore, the assistant, is on the desktop app.")
+        for ((name, value) in listOf(
+            "Version" to BuildConfig.VERSION_NAME, "Build" to build, "Platform" to platform, "License" to "MIT",
+            "Your data" to "In the app's private storage on this phone, encrypted.",
+        )) Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Text(name, Modifier.padding(end = 0.dp).fillMaxWidth(0.28f), color = Skin.muted, style = MaterialTheme.typography.bodyMedium)
+            Text(value, style = MaterialTheme.typography.bodyMedium)
+        }
+        Row {
+            TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repo))) } }) { Text("Source on GitHub") }
+            TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$repo/issues"))) } }) { Text("Report a problem") }
+        }
+        TextButton(onClick = { context.copy("Nevermore ${BuildConfig.VERSION_NAME} (build $build) on $platform", "Version info copied") }) { Text("Copy version info") }
+        Hint("Built with Rust, Jetpack Compose and rust-nostr. Icons from Lucide (ISC). Version info contains nothing about your account, so it's safe to paste into a bug report.")
+    }
+}
+
+@Composable
+internal fun MutedPage() {
     val session = LocalSession.current
     var muted by remember { mutableStateOf<Muted?>(null) }
     var error by remember { mutableStateOf("") }
@@ -236,53 +456,3 @@ private fun MutedPage() {
     }
 }
 
-@Composable
-private fun MediaPage() {
-    val session = LocalSession.current
-    var servers by remember { mutableStateOf<MediaServers?>(null) }
-    var error by remember { mutableStateOf("") }
-    var round by remember { mutableIntStateOf(0) }
-    LaunchedEffect(round) { servers = runCatching { session.core.mediaServers() }.getOrNull() ?: servers }
-    val edit: (String, Boolean) -> Unit = { url, add ->
-        error = ""
-        session.scope.launch {
-            runCatching { session.core.editMediaServer(url, add) }.onFailure { error = it.said("That change didn't go through") }
-            round++
-        }
-    }
-    Page("Media servers") {
-        val s = servers
-        Hint("Photos and videos go to the first server and are copied to the others. Photos lose their location and other metadata before they leave the phone.")
-        if (error.isNotEmpty()) Text(error, color = Skin.danger)
-        if (s != null) {
-            if (!s.yours) Hint("You haven't chosen any yet: these are Nevermore's defaults.")
-            for (url in s.servers) if (s.yours) Entry(url) { edit(url, false) } else Text(url, style = MaterialTheme.typography.bodyMedium)
-            AddBox("https://…") { edit(it, true) }
-        }
-    }
-}
-
-@Composable
-private fun WalletPage() {
-    val session = LocalSession.current
-    var wallet by remember { mutableStateOf<Wallet?>(null) }
-    LaunchedEffect(Unit) { wallet = session.core.wallet() }
-    Page("Wallet") {
-        val w = wallet
-        when {
-            w == null -> Hint("Checking your wallet…")
-            !w.connected -> WalletConnect { wallet = it }
-            else -> {
-                Text("A wallet is connected" + (w.alias?.let { " ($it)" } ?: "") + ".", style = MaterialTheme.typography.bodyLarge)
-                w.balanceSats?.let { Text("Balance: $it sats") }
-                Text("Zapped today: ${w.spentToday} sats", color = Skin.muted)
-                TextButton(onClick = {
-                    session.scope.launch {
-                        runCatching { session.core.disconnectWallet() }
-                        wallet = session.core.wallet()
-                    }
-                }) { Text("Disconnect wallet", color = Skin.danger) }
-            }
-        }
-    }
-}
