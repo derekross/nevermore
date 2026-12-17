@@ -3379,7 +3379,7 @@ checksum = "fd6f12461d14b5768028d39fab3cdfbcefb0bc7f09e95f413a00b6fdedcc9c2d"
 
 [[package]]
 name = "nevermore"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -3405,7 +3405,7 @@ dependencies = [
 
 [[package]]
 name = "nm-core"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3441,7 +3441,7 @@ dependencies = [
 
 [[package]]
 name = "nm-keyring"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
@@ -3453,7 +3453,7 @@ dependencies = [
 
 [[package]]
 name = "nm-mobile"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "jni 0.22.4",
  "nm-core",
@@ -3471,7 +3471,7 @@ dependencies = [
 
 [[package]]
 name = "nm-nests"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3492,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "nm-signer"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "futures-util",
  "nm-keyring",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "nm-store"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "nostr",
  "nostr-database",
@@ -3519,7 +3519,7 @@ dependencies = [
 
 [[package]]
 name = "nm-trust"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3531,7 +3531,7 @@ dependencies = [
 
 [[package]]
 name = "nm-view"
-version = "0.1.6"
+version = "1.0.7"
 dependencies = [
  "nm-core",
  "pulldown-cmark",

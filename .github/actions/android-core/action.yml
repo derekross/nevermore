@@ -1,0 +1,24 @@
+name: Android core
+description: >
+  Sets up what the Android app is built with (Java, the NDK, the SDK
+  platform, the Rust targets and cargo-ndk) and builds the Rust core for it.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+      with:
+        distribution: temurin
+        java-version: "21"
+    - name: Install the NDK, the SDK platform and the Rust targets
+      shell: bash
+      run: |
+        set -euo pipefail
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+          "ndk;29.0.14206865" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+        rustup target add aarch64-linux-android x86_64-linux-android
+        cargo install cargo-ndk --version 4.1.2 --locked
+    - name: Build the Rust core
+      shell: bash
+      run: android/build-core.sh

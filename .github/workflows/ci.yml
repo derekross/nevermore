@@ -68,6 +68,18 @@ jobs:
       - name: Audit
         run: cargo install cargo-audit --locked && cargo audit
 
+  # The Android app builds (unsigned: the release key is only used by
+  # release.yml).
+  android:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/android-core
+      - name: Build the app
+        run: cd android && ./gradlew -q assembleDebug assembleRelease
+
   macos:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest

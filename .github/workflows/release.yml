@@ -2,8 +2,8 @@ name: release
 
 # A version tag (v*) builds Nevermore for Linux (Arch package, and an
 # AppImage for other distributions), macOS (Apple silicon .dmg) and Windows
-# (.zip) and attaches them to a GitHub Release.
-# None of them are code-signed yet.
+# (.zip) and Android (.apk) and attaches them to a GitHub Release.
+# Only the Android app is signed (see the android job for its secrets).
 on:
   push:
     tags: ["v*"]
@@ -160,10 +160,44 @@ jobs:
           name: windows
           path: out/*
 
+  # The Android app, signed with the release key. The key is in four
+  # repository secrets: ANDROID_KEYSTORE_BASE64 (the keystore file, base64),
+  # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TAG }}
+      - uses: ./.github/actions/android-core
+      - name: Build and sign the app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          NM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # An unsigned app is never released.
+          [ -n "$KEYSTORE_BASE64" ] || { echo "the signing key isn't in this repository's secrets"; exit 1; }
+          export NM_KEYSTORE="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$NM_KEYSTORE"
+          trap 'rm -f "$NM_KEYSTORE"' EXIT
+          (cd android && ./gradlew -q assembleRelease)
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | grep "SHA-256"
+          mkdir -p out
+          cp "$apk" "out/Nevermore-${TAG#v}-android-arm64.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android
+          path: out/*.apk
+
   release:
-    needs: [linux, appimage, macos, windows]
-    # The AppImage is newer than the rest: if it fails, release the others
-    # (rerun its job later to add it).
+    needs: [linux, appimage, macos, windows, android]
+    # The AppImage and the Android app are newer than the rest: if one
+    # fails, release the others (rerun its job later to add it).
     if: always() && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
