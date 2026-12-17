@@ -94,6 +94,14 @@ fun EmojiSheet(mine: List<Emoji>, close: () -> Unit, picked: (Emoji) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DraftsSheet(current: String, close: () -> Unit, picked: (Draft) -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, containerColor = Skin.bg, contentColor = Skin.text) {
+        DraftList(current, Modifier.fillMaxWidth().heightIn(max = 460.dp), picked)
+    }
+}
+
+/** Your note drafts as a list (without `current`, the one being written). */
+@Composable
+fun DraftList(current: String, modifier: Modifier, picked: (Draft) -> Unit) {
     val session = LocalSession.current
     var drafts by remember { mutableStateOf<List<Draft>?>(null) }
     LaunchedEffect(Unit) {
@@ -103,8 +111,8 @@ fun DraftsSheet(current: String, close: () -> Unit, picked: (Draft) -> Unit) {
             drafts = runCatching { session.core.noteDrafts() }.getOrDefault(emptyList())
         }
     }
-    ModalBottomSheet(onDismissRequest = close, containerColor = Skin.bg, contentColor = Skin.text) {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+    run {
+        LazyColumn(modifier) {
             val shown = drafts?.filter { it.d != current } ?: emptyList()
             if (drafts != null && shown.isEmpty()) item { Text("No drafts.", Modifier.padding(20.dp), color = Skin.muted) }
             rows(shown, key = { it.d }) { d ->

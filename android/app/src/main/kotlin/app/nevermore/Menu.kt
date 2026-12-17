@@ -113,6 +113,7 @@ fun Menu() {
                 "Messages" to Screen.Messages,
                 "Notifications" to Screen.Feed("Notifications", "notifications"),
                 "Bookmarks" to Screen.Feed("Bookmarks", "bookmarks"),
+                "Drafts" to Screen.Drafts,
             )) {
                 Text(
                     label,

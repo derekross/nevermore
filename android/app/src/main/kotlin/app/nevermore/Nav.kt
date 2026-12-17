@@ -26,6 +26,8 @@ sealed interface Screen {
     data object Search : Screen
     data object Messages : Screen
     data object EditDecks : Screen
+    /** Notes you started and kept for later. */
+    data object Drafts : Screen
     /** Start an audio room. */
     data object NewRoom : Screen
     data object EditProfile : Screen
