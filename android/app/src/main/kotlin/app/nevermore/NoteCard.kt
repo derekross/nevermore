@@ -194,7 +194,8 @@ fun NoteCard(row: NoteRow, refresh: () -> Unit = {}) {
                 }
                 if (row.pieces.isNotEmpty()) {
                     Text(noteText(row.pieces, session), style = MaterialTheme.typography.bodyLarge)
-                } else if (row.card.isEmpty() && row.text.isNotEmpty()) {
+                } else if (!row.parsed && row.card.isEmpty() && row.text.isNotEmpty()) {
+                    // Not a note: its name or description. (A note that is only a picture has no text.)
                     Text(row.text, style = MaterialTheme.typography.bodyLarge)
                 }
                 // Kinds beyond notes are drawn as a card.

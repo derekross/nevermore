@@ -112,8 +112,11 @@ pub struct NoteRow {
     pub posted_at: u64,
     /// A short label for non-note kinds ("reacted", "zapped"…).
     pub action: String,
-    /// The text as pieces (notes and comments), else empty: show `text`.
+    /// The text as pieces, for notes and comments (`parsed`). It is empty
+    /// when a note is only a picture or a quote: nothing is written then.
     pub pieces: Vec<Piece>,
+    /// Whether `pieces` is this row's text. If not, show `text`.
+    pub parsed: bool,
     pub text: String,
     pub images: Vec<String>,
     pub videos: Vec<String>,
@@ -192,6 +195,7 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         posted_at: r.posted_at.as_secs(),
         action: r.action.clone(),
         pieces: content.map(|c| pieces(state, &c.segs)).unwrap_or_default(),
+        parsed: content.is_some(),
         text: r.text.clone(),
         images: content.iter().flat_map(|c| c.images.iter()).chain(r.media.0.iter()).cloned().collect(),
         videos: content.iter().flat_map(|c| c.videos.iter()).chain(r.media.1.iter()).cloned().collect(),
