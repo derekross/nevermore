@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use nostr_sdk::prelude::*;
+use sha2::{Digest, Sha256};
 
 /// Leading zero bits of a 32-byte id.
 pub fn leading_zero_bits(id: &[u8]) -> u8 {
@@ -70,12 +71,62 @@ fn with_nonce(base: &UnsignedEvent, nonce: u64, target: u8) -> UnsignedEvent {
     e
 }
 
+/// The text an event's id is the hash of, cut around the nonce's digits:
+/// they are all that changes between attempts. Building the whole event and
+/// its JSON again for every attempt was most of the work of mining; this
+/// way an attempt is one hash, resumed from after the unchanging start.
+struct Preimage {
+    /// The hash so far, of everything before the digits.
+    head: Sha256,
+    /// What follows the digits: the target, then the content.
+    tail: Vec<u8>,
+}
+
+impl Preimage {
+    /// `None` if the text doesn't come out as expected (checked against the
+    /// real id of one attempt), and then mining goes the slow, sure way.
+    fn of(unsigned: &UnsignedEvent, target: u8) -> Option<Self> {
+        let placeholder = u64::MAX;
+        let probe = with_nonce(unsigned, placeholder, target);
+        let whole =
+            serde_json::json!([0, probe.pubkey, probe.created_at, probe.kind, probe.tags, probe.content]).to_string();
+        let tail = format!("\",\"{target}\"]],{}]", serde_json::to_string(&probe.content).ok()?);
+        let before = whole.strip_suffix(&tail)?.strip_suffix(&placeholder.to_string())?;
+        let mut head = Sha256::new();
+        head.update(before.as_bytes());
+        let made = Self { head, tail: tail.into_bytes() };
+        let check = 7u64;
+        (made.id(check)[..] == with_nonce(unsigned, check, target).compute_id().as_bytes()[..]).then_some(made)
+    }
+
+    fn id(&self, nonce: u64) -> [u8; 32] {
+        // The digits, written without allocating.
+        let mut digits = [0u8; 20];
+        let mut at = digits.len();
+        let mut n = nonce;
+        loop {
+            at -= 1;
+            digits[at] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        let mut h = self.head.clone();
+        h.update(&digits[at..]);
+        h.update(&self.tail);
+        h.finalize().into()
+    }
+}
+
 /// Mine `unsigned` to `target` leading zero bits using every core but one.
 /// Blocking; run it off the async runtime. `None` if cancelled.
 pub fn mine(unsigned: &UnsignedEvent, target: u8, job: &MiningJob) -> Option<UnsignedEvent> {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).saturating_sub(1).max(1);
     let found: Arc<std::sync::Mutex<Option<UnsignedEvent>>> = Arc::default();
     let done = Arc::new(AtomicBool::new(false));
+    let fast = Preimage::of(unsigned, target);
+    let fast = fast.as_ref();
     std::thread::scope(|scope| {
         for t in 0..threads {
             let (found, done, job) = (found.clone(), done.clone(), job.clone());
@@ -83,22 +134,30 @@ pub fn mine(unsigned: &UnsignedEvent, target: u8, job: &MiningJob) -> Option<Uns
                 let mut nonce = t as u64;
                 let mut local = 0u64;
                 while !done.load(Ordering::Relaxed) && !job.is_cancelled() {
-                    let candidate = with_nonce(unsigned, nonce, target);
-                    let id = candidate.compute_id();
+                    let hit = match fast {
+                        Some(p) => leading_zero_bits(&p.id(nonce)) >= target,
+                        None => {
+                            leading_zero_bits(with_nonce(unsigned, nonce, target).compute_id().as_bytes()) >= target
+                        }
+                    };
                     local += 1;
                     if local == 1024 {
                         job.hashes.fetch_add(local, Ordering::Relaxed);
                         local = 0;
                     }
-                    if leading_zero_bits(id.as_bytes()) >= target {
-                        let mut slot = found.lock().unwrap();
-                        if slot.is_none() {
-                            let mut c = candidate;
+                    if hit {
+                        // The event itself, with its id worked out the usual way.
+                        let mut c = with_nonce(unsigned, nonce, target);
+                        let id = c.compute_id();
+                        if leading_zero_bits(id.as_bytes()) >= target {
                             c.id = Some(id);
-                            *slot = Some(c);
+                            let mut slot = found.lock().unwrap();
+                            if slot.is_none() {
+                                *slot = Some(c);
+                            }
+                            done.store(true, Ordering::Relaxed);
+                            break;
                         }
-                        done.store(true, Ordering::Relaxed);
-                        break;
                     }
                     nonce += threads as u64;
                 }
@@ -175,5 +234,39 @@ mod tests {
         });
         assert!(mine(&unsigned, 64, &job).is_none());
         assert!(job.hashes() > 0);
+    }
+
+    #[test]
+    fn the_quick_way_gives_the_same_ids() {
+        // Awkward content and tags: quotes, newlines, emoji, an old nonce.
+        let unsigned = EventBuilder::new(Kind::TextNote, "say \"hi\"\n\u{1F426}\u{200d} \\ <tab>\t ok")
+            .tags([Tag::hashtag("raven"), Tag::parse(["nonce", "5", "3"]).unwrap()])
+            .finalize_unsigned(Keys::generate().public_key());
+        let fast = Preimage::of(&unsigned, 21).expect("the text splits around the nonce");
+        for nonce in [0, 1, 9, 10, 12345, u64::MAX - 1, u64::MAX] {
+            assert_eq!(fast.id(nonce)[..], with_nonce(&unsigned, nonce, 21).compute_id().as_bytes()[..], "{nonce}");
+        }
+    }
+
+    /// Prints the speed: `cargo test -p nm-core --release pow::tests::speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn speed() {
+        eprintln!("{:.0} hashes a second, all threads", measure_rate(1500));
+        // One thread, each way, on the same event.
+        let unsigned = EventBuilder::new(Kind::TextNote, "measuring proof-of-work speed")
+            .finalize_unsigned(Keys::generate().public_key());
+        let fast = Preimage::of(&unsigned, 21).unwrap();
+        let per_second = |attempt: &dyn Fn(u64)| {
+            let (start, mut n) = (Instant::now(), 0u64);
+            while start.elapsed().as_millis() < 1000 {
+                attempt(n);
+                n += 1;
+            }
+            n
+        };
+        let quick = per_second(&|n| _ = std::hint::black_box(fast.id(n)));
+        let slow = per_second(&|n| _ = std::hint::black_box(with_nonce(&unsigned, n, 21).compute_id()));
+        eprintln!("one thread: {quick} a second, {slow} the old way ({:.1}x)", quick as f64 / slow as f64);
     }
 }

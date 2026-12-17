@@ -37,3 +37,5 @@ uniffi = { version = "0.33", features = ["tokio"] }
 [target.'cfg(target_os = "android")'.dependencies]
 rustls-platform-verifier = "0.7"
 jni = { version = "0.22", default-features = false }
+# The core's log lines, sent to the phone's log (adb logcat -s Nevermore).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter"] }

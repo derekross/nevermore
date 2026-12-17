@@ -63,6 +63,8 @@ mod drafts;
 mod interact;
 mod messages;
 mod notify;
+#[cfg(target_os = "android")]
+mod phone_log;
 mod prefs;
 mod room;
 mod settings;
@@ -122,6 +124,8 @@ impl Mobile {
         secrets: Arc<dyn SecretStore>,
     ) -> Result<Arc<Self>, MobileError> {
         nm_core::install_tls_provider();
+        #[cfg(target_os = "android")]
+        phone_log::install();
         let mut config = Config::new(Paths { data: PathBuf::from(data_dir) });
         if !relays.is_empty() {
             config.relays = relays;

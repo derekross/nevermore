@@ -175,6 +175,8 @@ impl Core {
             PowChoice::Default if prefs.pow_kinds.contains(&unsigned.kind.as_u16()) => prefs.pow_bits,
             PowChoice::Default => 0,
         };
+        // How long each step took, for the log: a slow post should say why.
+        let started = std::time::Instant::now();
         if bits > 0 {
             let base = unsigned.clone();
             let job = job.clone();
@@ -209,7 +211,9 @@ impl Core {
             _ => summarize(&unsigned),
         };
         let kind = unsigned.kind.as_u16();
+        let mined = started.elapsed();
         let signed = signer.sign(unsigned).await;
+        let signing = started.elapsed() - mined;
         let (outcome, event_id) = match &signed {
             Ok(e) => ("signed", Some(e.id.to_bytes())),
             Err(nm_signer::SignerError::Declined(_)) => ("declined", None),
@@ -250,7 +254,13 @@ impl Core {
                 let _ = client.send_event(&event).to(broadcast).await;
             });
         }
+        let before_sending = started.elapsed();
         let accepted_by = self.send_until_accepted(&event).await;
+        tracing::info!(
+            "published kind {kind}: proof of work ({bits} bits) and approval {mined:.1?}, signing {signing:.1?}, first relay {:.1?}{}",
+            started.elapsed() - before_sending,
+            if accepted_by == 0 { " (none accepted it)" } else { "" }
+        );
         Ok(Published { event, accepted_by })
     }
 
