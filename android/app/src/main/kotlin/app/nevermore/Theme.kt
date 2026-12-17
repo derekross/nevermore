@@ -1,5 +1,6 @@
 package app.nevermore
 
+import android.app.Activity
 import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -21,6 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -147,6 +151,17 @@ fun NevermoreTheme(content: @Composable () -> Unit) {
     } }
     // Everything reads its colours from Skin.
     if (Skin.look !== look) Skin.look = look
+    // The clock and icons at the top of the screen, and the bar at the
+    // bottom, are drawn to be read on the skin (not on the phone's theme).
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !look.dark
+                isAppearanceLightNavigationBars = !look.dark
+            }
+        }
+    }
     val colors = (if (look.dark) darkColorScheme() else lightColorScheme()).copy(
         primary = look.accent,
         onPrimary = look.onAccent,

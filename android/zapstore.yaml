@@ -17,3 +17,9 @@ description: |
   you connect.
 license: MIT
 tags: [nostr, social]
+images:
+  - ./zapstore/1-deck.png
+  - ./zapstore/2-menu.png
+  - ./zapstore/3-composer.png
+  - ./zapstore/4-neon.png
+  - ./zapstore/5-skins.png
