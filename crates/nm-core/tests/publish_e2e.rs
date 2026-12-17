@@ -227,6 +227,23 @@ async fn a_dead_relay_does_not_hold_up_a_post() {
     let _ = tokio::time::timeout(Duration::from_secs(15), core.client().send_event(&note.event)).await;
     eprintln!("first acceptance: {took:?}; every relay: {:?}", started.elapsed());
 
+    // Nor does an earlier post that's still waiting on that relay: its send
+    // holds the pool's relay list, and a relay being added meanwhile makes
+    // everything after it queue (posts took seconds this way).
+    let again = core.post_note("first", PowChoice::Off, MiningJob::new()).await.unwrap();
+    assert_eq!(again.accepted_by, 1);
+    let client = core.client().clone();
+    tokio::spawn(async move {
+        let _ = client.add_relay("ws://127.0.0.1:9").await;
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = std::time::Instant::now();
+    let behind = core.post_note("second", PowChoice::Off, MiningJob::new()).await.unwrap();
+    let took = started.elapsed();
+    eprintln!("a post behind a waiting one: {took:?}");
+    assert_eq!(behind.accepted_by, 1);
+    assert!(took < Duration::from_secs(2), "answered after {took:?}");
+
     let checker = common::client(&relay.url).await;
     let found = checker.fetch_events(Filter::new().id(note.event.id)).timeout(Duration::from_secs(5)).await.unwrap();
     assert_eq!(found.len(), 1, "it's on the relay");

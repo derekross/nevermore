@@ -30,7 +30,9 @@ impl io::Write for Line {
 
 /// Once per process; later calls do nothing.
 pub fn install() {
-    let filter = tracing_subscriber::EnvFilter::new("warn,nm_core=info,nm_mobile=info,nm_signer=info");
+    let filter = tracing_subscriber::EnvFilter::new(
+        "warn,nostr_sdk::relay=off,nostr_sdk::client::api::fetch_events=off,nm_core=info,nm_mobile=info,nm_signer=info",
+    );
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_ansi(false)

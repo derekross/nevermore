@@ -264,6 +264,37 @@ impl Core {
         Ok(Published { event, accepted_by })
     }
 
+    /// The relays you write to, to send to directly. Asked of the pool when
+    /// it answers at once, and remembered for when it doesn't: the pool
+    /// keeps its relays behind one lock, a send holds that lock until every
+    /// relay has answered or timed out, and once a relay is being added
+    /// (which happens all the time, as people's relays are looked up)
+    /// everything else queues behind the two of them. A post made while an
+    /// earlier one was still waiting on a slow relay sat there for seconds.
+    async fn write_relays(&self) -> Vec<Relay> {
+        let asked = self.client.relays().with_capabilities(RelayCapabilities::WRITE);
+        match tokio::time::timeout(Duration::from_millis(30), asked).await {
+            Ok(found) => {
+                let found: Vec<Relay> = found.into_values().collect();
+                *self.write_relays.lock().expect("not poisoned") = found.clone();
+                found
+            }
+            Err(_) => self.write_relays.lock().expect("not poisoned").clone(),
+        }
+    }
+
+    /// Keep the remembered write relays current (they change when you edit
+    /// your relay list), so a post never has to wait to learn them.
+    pub(crate) fn spawn_write_relay_watch(self: Arc<Self>) {
+        tokio::spawn(async move {
+            loop {
+                let found = self.client.relays().with_capabilities(RelayCapabilities::WRITE).await;
+                *self.write_relays.lock().expect("not poisoned") = found.into_values().collect();
+                tokio::time::sleep(Duration::from_secs(20)).await;
+            }
+        });
+    }
+
     /// Send to every relay it belongs on, and answer as soon as one accepts
     /// it: the rest carry on in the background. Waiting for all of them made
     /// every post take as long as the slowest relay (ten seconds and more
@@ -273,26 +304,29 @@ impl Core {
         // Listening before sending, so the first answer can't be missed.
         let mut answers = self.client.notifications();
         let id = event.id;
-        let (client, sending) = (self.client.clone(), event.clone());
-        let mut everywhere = tokio::spawn(async move {
-            // Your own relays first and at once (they're connected); the
-            // full routing (people mentioned, relay hints) may have to look
-            // relays up before it sends anything.
-            let own = client.send_event(&sending).broadcast();
-            let all = client.send_event(&sending);
-            let (own, all) = tokio::join!(
-                tokio::time::timeout(Duration::from_secs(30), own),
-                tokio::time::timeout(Duration::from_secs(30), all)
-            );
-            let mut accepted: std::collections::HashSet<RelayUrl> = std::collections::HashSet::new();
-            for result in [own, all] {
-                match result {
-                    Ok(Ok(output)) => accepted.extend(output.success.into_keys()),
-                    Ok(Err(e)) => tracing::warn!("send failed: {e}"),
-                    Err(_) => tracing::warn!("send timed out"),
+        // Your own relays first, each on its own and at once.
+        for relay in self.write_relays().await {
+            let event = event.clone();
+            tokio::spawn(async move {
+                if let Err(e) = relay.send_event(&event).await {
+                    tracing::debug!("{} didn't take it: {e}", relay.url());
                 }
+            });
+        }
+        // Then the full routing (people mentioned, relay hints), which may
+        // have to look relays up, or wait its turn, before it sends anything.
+        // It doesn't wait for answers: that would hold the pool's lock (see
+        // `write_relays`) for as long as the slowest relay takes, and slow
+        // everything else the app asks of its relays meanwhile. The answers
+        // are heard below either way.
+        let (client, sending) = (self.client.clone(), event.clone());
+        tokio::spawn(async move {
+            let send = client.send_event(&sending).ack_policy(AckPolicy::none());
+            match tokio::time::timeout(Duration::from_secs(30), send).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => tracing::warn!("send failed: {e}"),
+                Err(_) => tracing::warn!("send timed out"),
             }
-            accepted.len()
         });
         let first = async {
             while let Some(n) = answers.next().await {
@@ -306,7 +340,6 @@ impl Core {
             std::future::pending::<()>().await
         };
         tokio::select! {
-            done = &mut everywhere => done.unwrap_or(0),
             _ = first => 1,
             _ = tokio::time::sleep(Duration::from_secs(15)) => 0,
         }

@@ -216,6 +216,10 @@ impl Config {
 
 pub struct Core {
     client: Client,
+    /// The relays you write to, as handles of their own: a post goes
+    /// straight to these, without asking the pool for them (see
+    /// `send_until_accepted`).
+    write_relays: std::sync::Mutex<Vec<Relay>>,
     blocked_relays: relays::BlockedRelays,
     store: Store,
     keyring: Arc<Keyring>,
@@ -353,6 +357,7 @@ impl Core {
         let (nspam_jobs, nspam_queue) = tokio::sync::mpsc::unbounded_channel();
         let core = Arc::new(Self {
             client,
+            write_relays: Default::default(),
             blocked_relays,
             store,
             keyring: Arc::new(keyring),
@@ -384,6 +389,7 @@ impl Core {
         tokio::spawn(trust::nspam_worker(Arc::downgrade(&core), nspam_queue));
         core.load_safelist().await;
         core.clone().spawn_notification_pump();
+        core.clone().spawn_write_relay_watch();
         // Again now that the database and settings files exist.
         restrict_permissions(&core.data_dir);
         Ok(core)
