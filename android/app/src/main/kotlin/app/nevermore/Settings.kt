@@ -364,7 +364,10 @@ private fun MediaPage() {
         Toggle("Play videos from people I follow automatically", "", Skin.autoplayVideos) { Skin.playVideos(context, it) }
         Toggle("Start videos muted (changes when you unmute one)", "", Skin.videoMuted) { Skin.muteVideos(context, it) }
         Toggle("Load pictures and media from people I don't follow", "", Skin.strangerMedia) { Skin.loadStrangers(context, it) }
-        Hint("Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically. These four are kept on this phone.")
+        session.prefs?.let { prefs ->
+            Toggle("Load pictures and media from people in my network", "", prefs.mediaFromNetwork) { on -> session.setPrefs { it.copy(mediaFromNetwork = on) } }
+        }
+        Hint("Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically. Your network adds the people they follow (unless several of them muted or reported the person). \"People I don't follow\" loads from everyone. The first four are kept on this phone.")
 
         Heading("Picture cache")
         var stored by remember { mutableStateOf("…") }

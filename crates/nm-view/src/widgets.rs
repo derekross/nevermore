@@ -41,15 +41,10 @@ pub fn snippet(e: &Event) -> String {
     nm_core::decks::clip(&t, 160)
 }
 
-/// You and the people you follow: their media and link previews load by
-/// themselves, as in the columns.
+/// You and the people you follow (and your network, if you chose that):
+/// their media and link previews load by themselves, as in the columns.
 pub async fn trusted_set(core: &Arc<Core>) -> std::collections::HashSet<PublicKey> {
-    let mut trusted = std::collections::HashSet::new();
-    if let Some(me) = core.account().await {
-        trusted.extend(core.follows(&me).await);
-        trusted.insert(me);
-    }
-    trusted
+    core.media_trusted().await
 }
 
 /// A note as the widgets draw it: author, plain text, first link, media.

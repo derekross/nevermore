@@ -160,8 +160,8 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
                         Modifier.size(72.dp).clip(CircleShape).background(Skin.raised).border(1.dp, Skin.line, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        // A stranger's picture isn't fetched until you follow them.
-                        if (who.picture.isNotEmpty() && (who.following || who.me)) {
+                        // A stranger's picture isn't fetched until you follow them, unless you load from everyone.
+                        if (who.picture.isNotEmpty() && (who.following || who.media || who.me || Skin.strangerMedia)) {
                             AsyncImage(who.picture, null, Modifier.size(72.dp), contentScale = ContentScale.Crop)
                         } else {
                             Text(who.name.take(1).uppercase(), style = MaterialTheme.typography.headlineSmall, color = Skin.muted)
@@ -272,7 +272,7 @@ private fun SearchScreen(entry: Entry) {
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
-                                    if (p.picture.isNotEmpty() && p.follow) AsyncImage(p.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    if (p.picture.isNotEmpty() && (p.follow || Skin.strangerMedia)) AsyncImage(p.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                     else Text(p.name.take(1).uppercase(), color = Skin.muted)
                                 }
                                 Column {

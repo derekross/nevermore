@@ -9,6 +9,7 @@
 //! Lists are edited one entry at a time; every other entry is kept.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use nm_store::nostr_database::NostrDatabase;
 use nostr_sdk::prelude::*;
@@ -456,5 +457,60 @@ impl Core {
                 let _ = self.client.remove_relay(&url).force().await;
             }
         }
+    }
+
+    /// Make every relay connection afresh. For after the device slept or the
+    /// app sat in the background: the connections it had are dead by then,
+    /// but nothing says so until a keep-alive goes unanswered (up to a
+    /// minute), and the retries after that back off further. Meanwhile
+    /// nothing new arrives and what's on screen is old. Each relay asks
+    /// again for what it was subscribed to once it's back.
+    pub async fn wake(self: &Arc<Self>) {
+        {
+            // Once is enough when two things notice at the same time.
+            let mut woke = self.woke.lock().expect("not poisoned");
+            if woke.is_some_and(|at| at.elapsed() < Duration::from_secs(20)) {
+                return;
+            }
+            *woke = Some(std::time::Instant::now());
+        }
+        let relays = self.client.relays().all().await;
+        let live: Vec<Relay> = relays
+            .into_values()
+            // Not the ones that were stopped on purpose.
+            .filter(|r| {
+                matches!(
+                    r.status(),
+                    RelayStatus::Connected | RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected
+                )
+            })
+            .collect();
+        tracing::info!("woke: reconnecting {} relays", live.len());
+        for relay in &live {
+            relay.disconnect();
+        }
+        // The old connection's task gets a moment to finish.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        for relay in &live {
+            relay.connect();
+        }
+    }
+
+    /// Notice that time jumped (the computer slept, or the phone froze the
+    /// app) and reconnect: no timer ran meanwhile, so the clock on the wall
+    /// is far ahead of where the last tick left it.
+    pub(crate) fn spawn_sleep_watch(self: Arc<Self>) {
+        tokio::spawn(async move {
+            let tick = Duration::from_secs(5);
+            let mut last = std::time::SystemTime::now();
+            loop {
+                tokio::time::sleep(tick).await;
+                let now = std::time::SystemTime::now();
+                if now.duration_since(last).is_ok_and(|gap| gap > Duration::from_secs(45)) {
+                    self.wake().await;
+                }
+                last = now;
+            }
+        });
     }
 }

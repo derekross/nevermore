@@ -982,7 +982,12 @@ Popup {
                             }
                         }
                     }
-                    Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically." }
+                    Toggle {
+                        text: "Load pictures and media from people in my network"
+                        checked: Actions.mediaFromNetwork
+                        onToggled: Actions.setMediaFromNetwork(checked)
+                    }
+                    Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically. Your network adds the people they follow (unless several of them muted or reported the person). \"People I don't follow\" above loads from everyone." }
 
                     // ---- Picture cache
                     SectionTitle { text: "Picture cache" }

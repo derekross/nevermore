@@ -20,6 +20,8 @@ pub struct Prefs {
     pub pow_badge_min: u8,
     /// Strangers' replies with that much proof of work aren't collapsed.
     pub pow_passes_trust: bool,
+    /// Pictures and media load from your network too, not only your follows.
+    pub media_from_network: bool,
     /// Notifications only from your network.
     pub network_notifications: bool,
     pub spam_filter: bool,
@@ -174,6 +176,7 @@ impl Mobile {
             pow_bits: p.pow_bits,
             pow_badge_min: p.pow_badge_min,
             pow_passes_trust: p.pow_passes_trust,
+            media_from_network: p.media_from_network,
             network_notifications: p.notifications_network_only,
             spam_filter: p.nspam_enabled,
             spam_percent: (p.nspam_threshold * 100.0).round().clamp(50.0, 99.0) as u8,
@@ -193,6 +196,7 @@ impl Mobile {
         p.pow_bits = to.pow_bits.min(32);
         p.pow_badge_min = to.pow_badge_min.min(64);
         p.pow_passes_trust = to.pow_passes_trust;
+        p.media_from_network = to.media_from_network;
         p.notifications_network_only = to.network_notifications;
         p.nspam_enabled = to.spam_filter;
         p.nspam_threshold = f32::from(to.spam_percent.clamp(50, 99)) / 100.0;
@@ -280,6 +284,12 @@ impl Mobile {
     }
 
     /// Use a relay again that was dropped for sending duplicates.
+    /// The app is back on screen after a while away: its relay connections
+    /// are made afresh, so what's shown catches up at once.
+    pub async fn wake(&self) {
+        self.core.wake().await;
+    }
+
     pub async fn forgive_relay(&self, url: String) {
         self.core.forgive_relay(&url).await;
     }

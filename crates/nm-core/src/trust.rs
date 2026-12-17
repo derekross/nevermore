@@ -78,6 +78,9 @@ pub struct PersonNote {
     pub count: u32,
 }
 
+/// The trust rank someone in your network needs for their media to load.
+const MEDIA_NETWORK_RANK: u8 = 5;
+
 impl Core {
     /// Rebuild the web of trust from the store, fetching what's missing:
     /// your follows' contact lists and their mutes and reports.
@@ -177,6 +180,32 @@ impl Core {
             graph.add_flags(&flags);
         }
         graph
+    }
+
+    /// Whose pictures and media load without asking: you and the people you
+    /// follow, and your wider network when you chose that (Settings › Media).
+    /// The rank asked of the network is the one columns ask of strangers.
+    pub async fn media_trusted(&self) -> std::collections::HashSet<PublicKey> {
+        let mut trusted = std::collections::HashSet::new();
+        let Some(me) = self.account().await else { return trusted };
+        trusted.extend(self.follows(&me).await);
+        trusted.insert(me);
+        if self.prefs.read().await.media_from_network {
+            trusted.extend(self.trust.read().await.graph.network(MEDIA_NETWORK_RANK));
+        }
+        trusted
+    }
+
+    /// The same question about one person (a profile's own picture).
+    pub async fn loads_media(&self, pk: &PublicKey) -> bool {
+        let score = self.trust.read().await.graph.score(pk);
+        match score.hop {
+            nm_trust::wot::Hop::Me | nm_trust::wot::Hop::Follow => true,
+            nm_trust::wot::Hop::FollowOfFollow => {
+                score.rank >= MEDIA_NETWORK_RANK && self.prefs.read().await.media_from_network
+            }
+            nm_trust::wot::Hop::Unknown => false,
+        }
     }
 
     /// Web-of-trust score for one key.

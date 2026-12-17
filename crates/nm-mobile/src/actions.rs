@@ -37,6 +37,9 @@ pub struct Person {
     pub nip05: String,
     /// You follow them.
     pub following: bool,
+    /// Their picture loads without asking (you, your follows, or your
+    /// network when you chose that).
+    pub media: bool,
     /// This is you.
     pub me: bool,
 }
@@ -89,6 +92,7 @@ impl Mobile {
             picture: web(meta.picture),
             nip05: meta.nip05.unwrap_or_default(),
             following,
+            media: self.core.loads_media(&pk).await,
             me: me == Some(pk),
         })
     }

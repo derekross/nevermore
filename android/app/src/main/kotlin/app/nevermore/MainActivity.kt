@@ -2,6 +2,7 @@ package app.nevermore
 
 import android.Manifest
 import android.os.Build
+import android.os.SystemClock
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
@@ -82,11 +83,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Engine.onScreen = true
+        // Back after a while: the relay connections have died quietly by
+        // now, so they're made afresh rather than left to notice in time.
+        if (leftAt != 0L && SystemClock.elapsedRealtime() - leftAt > 45_000) Engine.wake()
+        leftAt = 0L
     }
+
+    private var leftAt = 0L
 
     override fun onPause() {
         super.onPause()
         Engine.onScreen = false
+        leftAt = SystemClock.elapsedRealtime()
     }
 
     override fun onDestroy() {

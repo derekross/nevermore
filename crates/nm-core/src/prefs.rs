@@ -28,6 +28,9 @@ pub struct Prefs {
     /// Strangers' replies with at least `pow_badge_min` bits skip the
     /// out-of-network trust rule (still checked for spam). Off by default.
     pub pow_passes_trust: bool,
+    /// Pictures and media load by themselves from your network too (people
+    /// followed by people you follow), not only from people you follow.
+    pub media_from_network: bool,
     /// Collapse strangers' replies when nspam scores the author as spam.
     pub nspam_enabled: bool,
     /// Raw nspam score at or above which an author counts as spam.
@@ -101,6 +104,7 @@ impl Default for Prefs {
             notifications_network_only: false,
             pow_badge_min: 16,
             pow_passes_trust: false,
+            media_from_network: false,
             nspam_enabled: true,
             nspam_threshold: nm_trust::nspam::SPAM_THRESHOLD,
             zap_max_sats: 10_000,

@@ -48,6 +48,9 @@ pub mod qobject {
         #[qproperty(QString, nip05, READ, NOTIFY = changed)]
         #[qproperty(QString, website, READ, NOTIFY = changed)]
         #[qproperty(bool, followed, READ, NOTIFY = changed)]
+        /// Their picture and banner load without asking (you follow them, or
+        /// they're in your network and you chose to load from it).
+        #[qproperty(bool, loads_media, cxx_name = "loadsMedia", READ, NOTIFY = changed)]
         #[qproperty(bool, is_me, cxx_name = "isMe", READ, NOTIFY = changed)]
         /// Editable fields as JSON (your own profile), for the editor.
         #[qproperty(QString, fields_json, cxx_name = "fieldsJson", READ, NOTIFY = changed)]
@@ -200,6 +203,7 @@ pub struct ProfileRust {
     nip05: QString,
     website: QString,
     followed: bool,
+    loads_media: bool,
     is_me: bool,
     muted: bool,
     fields_json: QString,
@@ -401,7 +405,9 @@ impl qobject::Profile {
             let muted = core.mutes().await.people.contains(&pk);
             let theme = theme_json(core.profile_theme(&pk).await);
             let (chip, warn) = trust_chip(core.trust_card(&pk).await);
+            let loads_media = core.loads_media(&pk).await;
             let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().loads_media = loads_media;
                 this.as_mut().rust_mut().muted = muted;
                 this.as_mut().rust_mut().trust_chip = QString::from(&chip);
                 this.as_mut().rust_mut().trust_warn = warn;

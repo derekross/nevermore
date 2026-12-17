@@ -220,6 +220,8 @@ pub struct Core {
     /// straight to these, without asking the pool for them (see
     /// `send_until_accepted`).
     write_relays: std::sync::Mutex<Vec<Relay>>,
+    /// When the relay connections were last all made afresh (see `wake`).
+    woke: std::sync::Mutex<Option<std::time::Instant>>,
     blocked_relays: relays::BlockedRelays,
     store: Store,
     keyring: Arc<Keyring>,
@@ -358,6 +360,7 @@ impl Core {
         let core = Arc::new(Self {
             client,
             write_relays: Default::default(),
+            woke: Default::default(),
             blocked_relays,
             store,
             keyring: Arc::new(keyring),
@@ -390,6 +393,7 @@ impl Core {
         core.load_safelist().await;
         core.clone().spawn_notification_pump();
         core.clone().spawn_write_relay_watch();
+        core.clone().spawn_sleep_watch();
         // Again now that the database and settings files exist.
         restrict_permissions(&core.data_dir);
         Ok(core)

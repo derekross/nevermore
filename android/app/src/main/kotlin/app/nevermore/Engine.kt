@@ -14,6 +14,9 @@ import java.net.URI
 import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.nm_mobile.Mobile
@@ -37,6 +40,12 @@ object Engine {
     /** The app is on screen: no need to notify about what you can see. */
     @Volatile
     var onScreen = false
+
+    /** Back on screen after a while away: connect to the relays afresh. */
+    fun wake() {
+        val running = core ?: return
+        CoroutineScope(Dispatchers.Default).launch { runCatching { running.wake() } }
+    }
 
     suspend fun core(context: Context): Mobile = starting.withLock {
         core?.let { return it }

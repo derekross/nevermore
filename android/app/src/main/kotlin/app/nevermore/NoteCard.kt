@@ -92,8 +92,9 @@ private fun Avatar(row: NoteRow, onClick: () -> Unit) {
         Modifier.size(40.dp).clip(shape).clickable(onClick = onClick).background(Skin.raised).border(1.dp, Skin.line, shape),
         contentAlignment = Alignment.Center,
     ) {
-        // Pictures load only for you and people you follow, as on the desktop.
-        if (row.autoload && row.avatar.isNotEmpty()) {
+        // Pictures load only for you and people you follow, unless you chose
+        // to load them from everyone (Settings › Media), as on the desktop.
+        if ((row.autoload || Skin.strangerMedia) && row.avatar.isNotEmpty()) {
             AsyncImage(row.avatar, null, Modifier.size(40.dp), contentScale = ContentScale.Crop)
         } else {
             Text(row.author.take(1).uppercase(), color = Skin.muted, fontFamily = Skin.display)

@@ -88,12 +88,15 @@ pub async fn feed<S: Sink>(
     // as they land.
     let mut page = core.feed_page(&feed, None, 300).await;
     let rest = page.split_off(page.len().min(FIRST_PAINT));
-    let mut trusted: HashSet<PublicKey> = HashSet::new();
     // A pinned column trusts what that account follows.
-    if let Some(me) = pinned.or(core.account().await) {
-        trusted.extend(core.follows(&me).await);
-        trusted.insert(me);
-    }
+    let trusted: HashSet<PublicKey> = match pinned {
+        Some(account) => {
+            let mut theirs: HashSet<PublicKey> = core.follows(&account).await.into_iter().collect();
+            theirs.insert(account);
+            theirs
+        }
+        None => core.media_trusted().await,
+    };
     let first = judged_rows(&core, &kind, &page).await;
     // What's shown (and what rows are about), to look up deletions
     // of, and to drop when they're deleted.
@@ -207,11 +210,7 @@ pub async fn feed<S: Sink>(
                 let removed: HashSet<EventId> = page.iter().filter(|e| mutes.hides(e)).map(|e| e.id).collect();
                 let verdicts = verdicts(&core, &kind, &mutes, &page).await;
                 last_rejudge = Some(tokio::time::Instant::now());
-                let mut trusted: HashSet<PublicKey> = HashSet::new();
-                if let Some(me) = core.account().await {
-                    trusted.extend(core.follows(&me).await);
-                    trusted.insert(me);
-                }
+                let trusted = core.media_trusted().await;
                 if !sink.send(vec![Update::Trusted(trusted), Update::Remove(removed), Update::Rejudge(verdicts)]) {
                     break;
                 }

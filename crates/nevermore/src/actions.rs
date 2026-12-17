@@ -27,6 +27,8 @@ pub mod qobject {
         #[qproperty(i32, pow_badge_min, cxx_name = "powBadgeMin", READ, NOTIFY = prefs_changed)]
         /// Strangers' replies with enough proof of work skip the trust rule.
         #[qproperty(bool, pow_passes_trust, cxx_name = "powPassesTrust", READ, NOTIFY = prefs_changed)]
+        /// Pictures and media load from your network too, not only your follows.
+        #[qproperty(bool, media_from_network, cxx_name = "mediaFromNetwork", READ, NOTIFY = prefs_changed)]
         /// Assistant: "claude", "opencode", "off" or "" (whichever is installed).
         /// libmpv can play live streams in this build (and no proxy is set).
         #[qproperty(bool, mpv_available, cxx_name = "mpvAvailable", READ, NOTIFY = prefs_changed)]
@@ -402,6 +404,9 @@ pub mod qobject {
         #[cxx_name = "setPowPassesTrust"]
         fn set_pow_passes_trust(self: Pin<&mut Actions>, on: bool);
         #[qinvokable]
+        #[cxx_name = "setMediaFromNetwork"]
+        fn set_media_from_network(self: Pin<&mut Actions>, on: bool);
+        #[qinvokable]
         #[cxx_name = "setAssistantPrefs"]
         fn set_assistant_prefs(
             self: Pin<&mut Actions>,
@@ -463,6 +468,7 @@ pub struct ActionsRust {
     network_notifications: bool,
     pow_badge_min: i32,
     pow_passes_trust: bool,
+    media_from_network: bool,
     mpv_available: bool,
     ai_backend: QString,
     ai_model: QString,
@@ -627,6 +633,7 @@ impl qobject::Actions {
             r.network_notifications = prefs.notifications_network_only;
             r.pow_badge_min = prefs.pow_badge_min as i32;
             r.pow_passes_trust = prefs.pow_passes_trust;
+            r.media_from_network = prefs.media_from_network;
             r.mpv_available = crate::media_cache::mpv_available();
             r.ai_backend = QString::from(&prefs.ai_backend);
             r.ai_model = QString::from(&prefs.ai_model);
@@ -1919,6 +1926,22 @@ impl qobject::Actions {
             let _ = qt.queue(move |mut this| {
                 if result.is_ok() {
                     this.as_mut().rust_mut().pow_passes_trust = on;
+                }
+                this.prefs_changed();
+            });
+        });
+    }
+
+    pub fn set_media_from_network(self: Pin<&mut Self>, on: bool) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        app::spawn(async move {
+            let mut prefs = core.prefs().await;
+            prefs.media_from_network = on;
+            let result = core.set_prefs(prefs).await;
+            let _ = qt.queue(move |mut this| {
+                if result.is_ok() {
+                    this.as_mut().rust_mut().media_from_network = on;
                 }
                 this.prefs_changed();
             });

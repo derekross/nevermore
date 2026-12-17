@@ -354,7 +354,7 @@ fun Composer(screen: Screen.Write) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(Modifier.size(30.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
-                            if (m.picture.isNotEmpty() && m.follow) AsyncImage(m.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            if (m.picture.isNotEmpty() && (m.follow || Skin.strangerMedia)) AsyncImage(m.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Text(m.name.take(1).uppercase(), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
                         }
                         Text(m.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)

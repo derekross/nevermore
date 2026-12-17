@@ -21,7 +21,7 @@ Item {
     property bool bioOpen: false
 
     // Banner across the top; loads under the same rule as pictures.
-    readonly property bool showBanner: !compact && profile.banner.length > 0 && (profile.followed || profile.isMe || MediaPrefs.strangerMedia)
+    readonly property bool showBanner: !compact && profile.banner.length > 0 && (profile.followed || profile.loadsMedia || profile.isMe || MediaPrefs.strangerMedia)
     readonly property int bannerHeight: showBanner ? Math.round(Math.min(width / 3, 160)) : 0
 
     // Their Ditto profile theme, scoped to this header (Settings › Media).
@@ -39,7 +39,7 @@ Item {
         clip: true
         Image {
             anchors.fill: parent
-            visible: header.theme !== null && !!header.theme.background_url && (profile.followed || profile.isMe || MediaPrefs.strangerMedia)
+            visible: header.theme !== null && !!header.theme.background_url && (profile.followed || profile.loadsMedia || profile.isMe || MediaPrefs.strangerMedia)
             source: visible ? header.theme.background_url : ""
             fillMode: header.theme && header.theme.background_mode === "tile" ? Image.Tile : Image.PreserveAspectCrop
             asynchronous: true
@@ -100,7 +100,7 @@ Item {
                 // follow, or when you tap to load this one.
                 property string tappedFor: ""
                 readonly property bool canTap: !allowed && profile.picture.length > 0
-                allowed: profile.followed || profile.isMe || MediaPrefs.strangerMedia
+                allowed: profile.followed || profile.loadsMedia || profile.isMe || MediaPrefs.strangerMedia
                     || (tappedFor.length > 0 && tappedFor === profile.picture)
                 ToolTip.visible: canTap && avatarHover.hovered
                 ToolTip.text: "Load picture (contacts " + header.hostOf(profile.picture) + ")"

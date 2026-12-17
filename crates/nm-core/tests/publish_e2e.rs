@@ -250,3 +250,41 @@ async fn a_dead_relay_does_not_hold_up_a_post() {
     drop(silent);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// After the device slept, the connections are made afresh and what was
+/// subscribed to keeps arriving.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn waking_reconnects_and_subscriptions_carry_on() {
+    let relay = common::start_relay();
+    let friend = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nm-wake-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config =
+        Config { paths: Paths { data: dir.clone() }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    core.client().subscribe(Filter::new().author(friend.public_key()).kind(Kind::TextNote)).await.unwrap();
+
+    // The relay library compares whole seconds when deciding what to ask for
+    // again, so the subscription has to be at least a second old.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    core.wake().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let url = RelayUrl::parse(&relay.url).unwrap();
+    let status = core.client().relay(&url).await.unwrap().expect("still there").status();
+    assert_eq!(status, RelayStatus::Connected, "connected again");
+
+    let seeder = common::client(&relay.url).await;
+    let note = EventBuilder::new(Kind::TextNote, "while you were asleep").finalize(&friend).unwrap();
+    seeder.send_event(&note).await.unwrap();
+    let mut found = false;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if core.event(&note.id).await.is_some() {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "the subscription from before still delivers");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -98,6 +98,18 @@ impl Graph {
         &self.follows
     }
 
+    /// People your follows follow, with at least this rank (flags from your
+    /// follows count against it): your network beyond the people you follow.
+    pub fn network(&self, min_rank: u8) -> impl Iterator<Item = PublicKey> + '_ {
+        self.followed_by
+            .keys()
+            .filter(move |pk| {
+                let s = self.score(pk);
+                s.hop == Hop::FollowOfFollow && s.rank >= min_rank
+            })
+            .copied()
+    }
+
     pub fn score(&self, pk: &PublicKey) -> Score {
         let flagged_by = self.flagged_by.get(pk).copied().unwrap_or(0);
         if Some(*pk) == self.me {
@@ -125,6 +137,23 @@ mod tests {
             .tags(follows.iter().map(|p| Tag::public_key(*p)))
             .finalize(owner)
             .unwrap()
+    }
+
+    #[test]
+    fn the_network_is_who_your_follows_follow() {
+        let (me, a, b) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let (c, d, stranger) =
+            (Keys::generate().public_key(), Keys::generate().public_key(), Keys::generate().public_key());
+        let mine = contacts(&me, &[a.public_key(), b.public_key()]);
+        let theirs = vec![contacts(&a, &[c, d, b.public_key()]), contacts(&b, &[c])];
+        let g = Graph::build(me.public_key(), Some(&mine), &theirs);
+        let network: HashSet<PublicKey> = g.network(5).collect();
+        // Not you or the people you follow (they're trusted already), and
+        // not someone nobody you follow follows.
+        assert_eq!(network, HashSet::from([c, d]));
+        assert!(!network.contains(&stranger));
+        // A rank nobody two hops out can reach leaves it empty.
+        assert_eq!(g.network(100).count(), 0);
     }
 
     #[test]
