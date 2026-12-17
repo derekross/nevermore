@@ -982,10 +982,24 @@ Popup {
                             }
                         }
                     }
-                    Toggle {
-                        text: "Load pictures and media from people in my network"
-                        checked: Actions.mediaFromNetwork
-                        onToggled: Actions.setMediaFromNetwork(checked)
+                    // The same row as the ones above; this one is a synced preference.
+                    RowLayout {
+                        spacing: 8
+                        CheckBox {
+                            id: networkBox
+                            checked: Actions.mediaFromNetwork
+                            onToggled: Actions.setMediaFromNetwork(checked)
+                            Accessible.name: networkLabel.text
+                        }
+                        Text {
+                            id: networkLabel
+                            textFormat: Text.PlainText
+                            text: "Load pictures and media from people in my network"
+                            color: Skin.text
+                            font.family: Skin.bodyFont
+                            font.pixelSize: Skin.bodySize
+                            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { networkBox.toggle(); Actions.setMediaFromNetwork(networkBox.checked) } }
+                        }
                     }
                     Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically. Your network adds the people they follow (unless several of them muted or reported the person). \"People I don't follow\" above loads from everyone." }
 
