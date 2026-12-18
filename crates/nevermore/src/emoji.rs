@@ -1,8 +1,13 @@
-//! Emoji for the composer's picker: common Unicode emoji by group, with
+//! Emoji for the composer's picker: every standard emoji by group, with
 //! words to search by. (Custom NIP-30 emoji come from your emoji list.)
+//! The set and its names come from the `emojis` crate (Unicode's own list);
+//! `EXTRA` adds our own search words on top.
 
-/// (group, "emoji words; emoji words; …")
-const GROUPS: &[(&str, &str)] = &[
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// More words to find an emoji by: (ours, "emoji words; emoji words; …").
+const EXTRA: &[(&str, &str)] = &[
     (
         "Smileys",
         "😀 grin happy smile; 😃 smile happy; 😄 laugh smile; 😁 beam grin; 😆 laugh squint; 😅 sweat laugh relief; 🤣 rofl rolling laugh; 😂 joy tears laugh lol; 🙂 slight smile; 🙃 upside down; 😉 wink; 😊 blush smile; 😇 halo innocent angel; 🥰 love hearts adore; 😍 heart eyes love; 🤩 star struck wow; 😘 kiss blow; 😋 yum tasty; 😛 tongue; 😜 wink tongue crazy; 🤪 zany crazy; 😝 squint tongue; 🤑 money rich; 🤗 hug hugging; 🤭 oops giggle; 🤫 shush quiet secret; 🤔 think thinking hmm; 🫡 salute; 🤐 zipper mouth; 🤨 raised eyebrow skeptical; 😐 neutral meh; 😑 expressionless; 😶 no mouth speechless; 🫥 dotted invisible; 😏 smirk; 😒 unamused; 🙄 eye roll; 😬 grimace awkward; 😌 relieved; 😔 pensive sad; 😪 sleepy; 🤤 drool; 😴 sleep zzz; 😷 mask sick; 🤒 thermometer ill; 🤕 hurt bandage; 🤢 nausea sick; 🤮 vomit; 🥵 hot; 🥶 cold freezing; 🥴 woozy drunk; 😵 dizzy; 🤯 mind blown exploding; 🤠 cowboy; 🥳 party celebrate; 🥸 disguise; 😎 cool sunglasses; 🤓 nerd geek; 🧐 monocle curious; 😕 confused; 🫤 diagonal mouth unsure; 😟 worried; 🙁 frown; 😮 open mouth surprised; 😯 hushed; 😲 astonished shocked; 😳 flushed embarrassed; 🥺 pleading puppy eyes; 🥹 holding back tears; 😦 frowning; 😧 anguished; 😨 fearful scared; 😰 anxious sweat; 😥 sad relieved; 😢 cry tear sad; 😭 sob crying; 😱 scream fear; 😖 confounded; 😣 persevere; 😞 disappointed; 😓 downcast sweat; 😩 weary tired; 😫 tired; 🥱 yawn bored; 😤 triumph huff; 😡 angry rage; 😠 angry mad; 🤬 cursing swearing; 😈 devil smiling; 👿 devil angry imp; 💀 skull dead; ☠️ skull crossbones; 💩 poop; 🤡 clown; 👹 ogre; 👻 ghost boo; 👽 alien; 👾 space invader game; 🤖 robot bot; 😺 cat smile; 😹 cat joy; 😻 cat heart eyes; 🙈 see no evil monkey; 🙉 hear no evil; 🙊 speak no evil",
@@ -17,7 +22,7 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     (
         "People",
-        "👶 baby; 🧒 child; 👦 boy; 👧 girl; 🧑 person; 👨 man; 👩 woman; 🧓 older person; 👴 old man; 👵 old woman; 🧔 beard; 👮 police; 🕵️ detective; 💂 guard; 👷 construction worker; 🤴 prince; 👸 princess; 🧙 mage wizard; 🧚 fairy; 🧛 vampire; 🧜 merperson; 🧝 elf; 🧞 genie; 🧟 zombie; 🦸 superhero; 🦹 supervillain; 🥷 ninja; 🧑‍💻 technologist coder developer; 🧑‍🎤 singer; 🧑‍🎨 artist; 🧑‍🚀 astronaut; 🧑‍🍳 cook chef; 🧑‍🏫 teacher; 🧑‍🔬 scientist; 🙋 raising hand; 🙇 bow; 🤦 facepalm; 🤷 shrug; 💁 tipping hand; 🙅 no gesture; 🙆 ok gesture; 🧏 deaf; 💃 dance dancer; 🕺 man dancing; 👯 bunny ears party; 🧘 yoga meditate; 🏃 run running; 🚶 walk; 🧗 climb; 🏄 surf; 🚴 bike cycling; 🏋️ lift weights gym",
+        "👶 baby; 🧒 child; 👦 boy; 👧 girl; 🧑 person; 👨 man; 👩 woman; 🧓 older person; 👴 old man; 👵 old woman; 🧔 beard; 👮 police; 🕵️ detective; 💂 guard; 👷 construction worker; 🤴 prince; 👸 princess; 🧙 mage wizard; 🧚 fairy; 🧛 vampire; 🧜 merperson; 🧝 elf; 🧞 genie; 🧟 zombie; 🦸 superhero; 🦹 supervillain; 🥷 ninja; 🧑‍💻 technologist coder developer; 🧑‍🎤 singer; 🧑‍🎨 artist; 🧑‍🚀 astronaut; 🧑‍🍳 cook chef; 🧑‍🏫 teacher; 🧑‍🔬 scientist; 🫂 hug hugging people embrace; 🙋 raising hand; 🙇 bow; 🤦 facepalm; 🤷 shrug; 💁 tipping hand; 🙅 no gesture; 🙆 ok gesture; 🧏 deaf; 💃 dance dancer; 🕺 man dancing; 👯 bunny ears party; 🧘 yoga meditate; 🏃 run running; 🚶 walk; 🧗 climb; 🏄 surf; 🚴 bike cycling; 🏋️ lift weights gym",
     ),
     (
         "Animals",
@@ -53,19 +58,75 @@ const GROUPS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Emoji matching `query` (every word must match a name), or all of them
-/// grouped when the query is empty: [{group, items: [{e, n}]}].
-pub fn search(query: &str) -> serde_json::Value {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let mut out = Vec::new();
-    for (group, list) in GROUPS {
-        let items: Vec<serde_json::Value> = list
-            .split("; ")
-            .filter_map(|entry| {
-                let (e, names) = entry.split_once(' ')?;
-                let hit = words.iter().all(|w| names.split(' ').any(|n| n.starts_with(w.as_str())));
-                hit.then(|| serde_json::json!({ "e": e, "n": names.split(' ').next().unwrap_or("") }))
+struct Entry {
+    emoji: &'static str,
+    name: &'static str,
+    /// Lowercase words to match: its name, its shortcodes, and ours.
+    words: Vec<String>,
+}
+
+fn title(group: emojis::Group) -> &'static str {
+    use emojis::Group::*;
+    match group {
+        SmileysAndEmotion => "Smileys",
+        PeopleAndBody => "People",
+        AnimalsAndNature => "Animals & nature",
+        FoodAndDrink => "Food & drink",
+        TravelAndPlaces => "Travel & places",
+        Activities => "Activities",
+        Objects => "Objects",
+        Symbols => "Symbols",
+        Flags => "Flags",
+    }
+}
+
+fn split(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase)
+}
+
+/// Every emoji in Unicode's order, by group.
+fn all() -> &'static [(&'static str, Vec<Entry>)] {
+    static ALL: OnceLock<Vec<(&'static str, Vec<Entry>)>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut extra: HashMap<&str, &str> = HashMap::new();
+        for (_, list) in EXTRA {
+            for entry in list.split("; ") {
+                if let Some((e, words)) = entry.split_once(' ')
+                    && let Some(known) = emojis::get(e)
+                {
+                    extra.insert(known.as_str(), words);
+                }
+            }
+        }
+        emojis::Group::iter()
+            .map(|group| {
+                let entries = group
+                    .emojis()
+                    .map(|e| {
+                        let mut words: Vec<String> = split(e.name()).collect();
+                        words.extend(e.shortcodes().flat_map(split));
+                        words.extend(extra.get(e.as_str()).into_iter().flat_map(|w| split(w)));
+                        words.sort();
+                        words.dedup();
+                        Entry { emoji: e.as_str(), name: e.name(), words }
+                    })
+                    .collect();
+                (title(group), entries)
             })
+            .collect()
+    })
+}
+
+/// Emoji matching `query` (every word must start one of its words), or all
+/// of them grouped when the query is empty: [{group, items: [{e, n}]}].
+pub fn search(query: &str) -> serde_json::Value {
+    let asked: Vec<String> = split(query).collect();
+    let mut out = Vec::new();
+    for (group, entries) in all() {
+        let items: Vec<serde_json::Value> = entries
+            .iter()
+            .filter(|entry| asked.iter().all(|w| entry.words.iter().any(|n| n.starts_with(w.as_str()))))
+            .map(|entry| serde_json::json!({ "e": entry.emoji, "n": entry.name }))
             .collect();
         if !items.is_empty() {
             out.push(serde_json::json!({ "group": group, "items": items }));
@@ -76,25 +137,43 @@ pub fn search(query: &str) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn emoji_search() {
-        let all = super::search("");
-        assert!(all.as_array().unwrap().len() >= 10);
-        let fire = super::search("fire");
-        let hits: Vec<&str> = fire
+    fn hits(query: &str) -> Vec<String> {
+        super::search(query)
             .as_array()
             .unwrap()
             .iter()
-            .flat_map(|g| g["items"].as_array().unwrap())
-            .map(|i| i["e"].as_str().unwrap())
-            .collect();
-        assert!(hits.contains(&"🔥") && hits.contains(&"❤️‍🔥"));
-        assert!(super::search("zzzqqq").as_array().unwrap().is_empty());
-        // Every entry has an emoji and a name.
-        for g in super::GROUPS {
+            .flat_map(|g| g["items"].as_array().unwrap().clone())
+            .map(|i| i["e"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn emoji_search() {
+        let all = super::search("");
+        assert_eq!(all.as_array().unwrap().len(), 9);
+        // The whole standard set, not a selection.
+        assert!(hits("").len() > 1800, "{}", hits("").len());
+        let fire = hits("fire");
+        assert!(fire.iter().any(|e| e == "🔥") && fire.iter().any(|e| e == "❤️‍🔥"));
+        // By its own name, by part of a word, and by more than one word.
+        assert!(hits("hug").iter().any(|e| e == "🫂"));
+        assert!(hits("HUG").iter().any(|e| e == "🫂"));
+        assert_eq!(hits("people hug"), ["🫂"]);
+        // By a shortcode, and by a word of ours.
+        assert!(hits("thumbsup").iter().any(|e| e == "👍"));
+        assert!(hits("nostr").iter().any(|e| e == "💜"));
+        assert!(hits("raven").iter().any(|e| e == "🐦‍⬛"));
+        assert!(hits("zzzqqq").is_empty());
+    }
+
+    /// Every one of our own entries names an emoji that exists.
+    #[test]
+    fn extra_words_name_real_emoji() {
+        for g in super::EXTRA {
             for entry in g.1.split("; ") {
                 let (e, n) = entry.split_once(' ').unwrap_or_else(|| panic!("bad entry {entry:?}"));
-                assert!(!e.is_ascii() && !n.is_empty(), "{entry:?}");
+                assert!(!n.is_empty(), "{entry:?}");
+                assert!(emojis::get(e).is_some(), "not an emoji: {entry:?}");
             }
         }
     }

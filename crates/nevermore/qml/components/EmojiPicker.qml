@@ -51,6 +51,17 @@ Popup {
         return q.length > 0 ? all.filter(c => c.code.toLowerCase().indexOf(q) >= 0) : all
     }
 
+    // The groups as rows for the list: a title, then its emoji a row at a time.
+    readonly property int perRow: 8
+    readonly property var rows: {
+        const out = []
+        for (const g of groups) {
+            out.push({ title: g.group })
+            for (let i = 0; i < g.items.length; i += perRow) out.push({ items: g.items.slice(i, i + perRow) })
+        }
+        return out
+    }
+
     function refresh() { groups = JSON.parse(Actions.emojiJson(search.text)) }
     onOpened: { search.text = ""; refresh(); if (!standardOnly) Actions.loadCustomEmoji(); search.forceActiveFocus() }
 
@@ -112,15 +123,19 @@ Popup {
                 border.width: search.activeFocus ? 2 : 1; border.color: search.activeFocus ? Skin.link : Skin.line }
             Accessible.name: "Search emoji"
         }
-        Flickable {
+        // One row of the list at a time, so only what is on screen is drawn.
+        ListView {
+            id: body
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            contentHeight: body.implicitHeight
+            spacing: 2
+            reuseItems: true
+            boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
-            ColumnLayout {
-                id: body
-                width: parent.width
+            model: picker.rows
+            header: ColumnLayout {
+                width: body.width
                 spacing: 2
                 GroupTitle { text: "Recently used"; visible: search.text.length === 0 && picker.recent.length > 0 }
                 Flow {
@@ -147,32 +162,30 @@ Popup {
                         }
                     }
                 }
-                Repeater {
-                    model: picker.groups
-                    ColumnLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        spacing: 2
-                        GroupTitle { text: modelData.group }
-                        Flow {
-                            Layout.fillWidth: true
-                            Repeater {
-                                model: modelData.items
-                                Glyph {
-                                    required property var modelData
-                                    emoji: modelData.e; label: modelData.n
-                                    onClicked: picker.choose(modelData.e, "", "")
-                                }
-                            }
-                        }
-                    }
-                }
                 Text {
                     textFormat: Text.PlainText
                     visible: picker.groups.length === 0 && picker.custom.length === 0
                     text: "No emoji match “" + search.text + "”"
                     color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13
                     topPadding: 20
+                }
+            }
+            delegate: Item {
+                id: line
+                required property var modelData
+                width: body.width
+                height: modelData.title !== undefined ? heading.implicitHeight : 38
+                GroupTitle { id: heading; visible: line.modelData.title !== undefined; text: line.modelData.title || "" }
+                Row {
+                    visible: line.modelData.items !== undefined
+                    Repeater {
+                        model: line.modelData.items || []
+                        Glyph {
+                            required property var modelData
+                            emoji: modelData.e; label: modelData.n
+                            onClicked: picker.choose(modelData.e, "", "")
+                        }
+                    }
                 }
             }
         }
