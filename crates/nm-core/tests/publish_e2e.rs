@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use nm_core::pow::{MiningJob, pow_of};
@@ -286,5 +287,170 @@ async fn waking_reconnects_and_subscriptions_carry_on() {
         }
     }
     assert!(found, "the subscription from before still delivers");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A relay reached through a pipe that can go dead: connections made before
+/// `freeze` stay open but carry nothing more, as after a phone slept. With
+/// `down`, new connections are taken and ignored too (no network yet).
+struct Pipe {
+    url: String,
+    frozen_below: Arc<std::sync::atomic::AtomicU64>,
+    down: Arc<std::sync::atomic::AtomicBool>,
+    /// New connections are dropped at once (no route: fails straight away).
+    refuse: Arc<std::sync::atomic::AtomicBool>,
+    next: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Pipe {
+    async fn to(relay_url: &str) -> Self {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let target = relay_url.trim_start_matches("ws://").to_string();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let frozen_below = Arc::new(AtomicU64::new(0));
+        let down = Arc::new(AtomicBool::new(false));
+        let next = Arc::new(AtomicU64::new(1));
+        let refuse = Arc::new(AtomicBool::new(false));
+        let refusing = refuse.clone();
+        let (frozen, is_down, counter) = (frozen_below.clone(), down.clone(), next.clone());
+        tokio::spawn(async move {
+            loop {
+                let Ok((client, _)) = listener.accept().await else { break };
+                let n = counter.fetch_add(1, Ordering::SeqCst);
+                if refusing.load(Ordering::SeqCst) {
+                    drop(client);
+                    continue;
+                }
+                let (frozen, is_down, target) = (frozen.clone(), is_down.clone(), target.clone());
+                tokio::spawn(async move {
+                    let dead = move || n < frozen.load(Ordering::SeqCst);
+                    if is_down.load(Ordering::SeqCst) {
+                        // Held open, never answered.
+                        tokio::time::sleep(Duration::from_secs(600)).await;
+                        drop(client);
+                        return;
+                    }
+                    let Ok(server) = tokio::net::TcpStream::connect(&target).await else { return };
+                    let (mut cr, mut cw) = client.into_split();
+                    let (mut sr, mut sw) = server.into_split();
+                    let d = dead.clone();
+                    let up = tokio::spawn(async move {
+                        let mut buf = [0u8; 8192];
+                        while let Ok(n) = cr.read(&mut buf).await {
+                            if d() {
+                                tokio::time::sleep(Duration::from_secs(600)).await;
+                            }
+                            if n == 0 || sw.write_all(&buf[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    let mut buf = [0u8; 8192];
+                    while let Ok(n) = sr.read(&mut buf).await {
+                        if dead() {
+                            tokio::time::sleep(Duration::from_secs(600)).await;
+                        }
+                        if n == 0 || cw.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                    up.abort();
+                });
+            }
+        });
+        Self { url, frozen_below, down, refuse, next }
+    }
+
+    /// Every connection so far goes dead.
+    fn freeze(&self) {
+        use std::sync::atomic::Ordering;
+        self.frozen_below.store(self.next.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+}
+
+/// Starts a core that talks to a relay through a pipe, subscribed to a friend.
+async fn core_through_pipe(name: &str) -> (common::Relay, Pipe, Arc<Core>, Keys, std::path::PathBuf) {
+    let relay = common::start_relay();
+    let pipe = Pipe::to(&relay.url).await;
+    let friend = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nm-{name}-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config =
+        Config { paths: Paths { data: dir.clone() }, relays: vec![pipe.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    core.client().subscribe(Filter::new().author(friend.public_key()).kind(Kind::TextNote)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    (relay, pipe, core, friend, dir)
+}
+
+/// How long until a note posted now reaches the core.
+async fn arrives(core: &Arc<Core>, relay: &str, friend: &Keys, within: Duration) -> Option<Duration> {
+    let seeder = common::client(relay).await;
+    let note =
+        EventBuilder::new(Kind::TextNote, format!("news {}", Timestamp::now().as_secs())).finalize(friend).unwrap();
+    seeder.send_event(&note).await.unwrap();
+    let started = std::time::Instant::now();
+    while started.elapsed() < within {
+        if core.event(&note.id).await.is_some() {
+            return Some(started.elapsed());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
+}
+
+/// The real case: the connection is still "open" but dead, so nothing
+/// answers the goodbye either. New notes must still arrive in seconds.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn waking_from_a_dead_connection_is_quick() {
+    let (relay, pipe, core, friend, dir) = core_through_pipe("wake-dead").await;
+    pipe.freeze();
+    let started = std::time::Instant::now();
+    core.wake().await;
+    let took = arrives(&core, &relay.url, &friend, Duration::from_secs(90)).await;
+    eprintln!("dead connection: wake + arrival {:?} (arrival {took:?})", started.elapsed());
+    assert!(took.is_some_and(|t| t < Duration::from_secs(6)), "took {took:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The network isn't back yet when the app wakes: the first attempts go
+/// nowhere. Once it is back, catching up must not wait out a long retry.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn waking_before_the_network_is_back_is_quick() {
+    use std::sync::atomic::Ordering;
+    let (relay, pipe, core, friend, dir) = core_through_pipe("wake-nonet").await;
+    pipe.freeze();
+    pipe.down.store(true, Ordering::SeqCst);
+    core.wake().await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    pipe.down.store(false, Ordering::SeqCst);
+    let took = arrives(&core, &relay.url, &friend, Duration::from_secs(90)).await;
+    eprintln!("network back after 3s: arrival {took:?}");
+    assert!(took.is_some_and(|t| t < Duration::from_secs(8)), "took {took:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// No network for a good while after waking (every attempt fails at once),
+/// several things asking for a wake meanwhile. When it's back, so are we.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn waking_through_a_long_outage_still_comes_back() {
+    use std::sync::atomic::Ordering;
+    let (relay, pipe, core, friend, dir) = core_through_pipe("wake-outage").await;
+    pipe.freeze();
+    pipe.refuse.store(true, Ordering::SeqCst);
+    for _ in 0..5 {
+        core.wake().await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    pipe.refuse.store(false, Ordering::SeqCst);
+    // Nothing says the network is back: the relay has to get there itself.
+    let took = arrives(&core, &relay.url, &friend, Duration::from_secs(120)).await;
+    eprintln!("after a 25s outage: arrival {took:?}");
+    assert!(took.is_some_and(|t| t < Duration::from_secs(20)), "took {took:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

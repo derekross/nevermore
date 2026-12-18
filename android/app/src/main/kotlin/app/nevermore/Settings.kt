@@ -326,10 +326,20 @@ private fun PostingPage() {
         Hint("\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way.")
         val store = remember { context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE) }
         var notify by remember { mutableStateOf(store.getBoolean("on", true)) }
-        Toggle("Check for replies, mentions and zaps", "On this phone: about every 15 minutes while the app is closed. Nothing stays connected in between.", notify) {
+        Toggle("Notify me on this phone", "Checked about every 15 minutes while the app is closed. Nothing stays connected in between. Tap a notification to open that note.", notify) {
             notify = it
             store.edit().putBoolean("on", it).apply()
             if (it) NotifyWorker.schedule(context.applicationContext) else NotifyWorker.pause(context.applicationContext)
+        }
+        if (notify) {
+            for ((sort, name) in NotifyWorker.sorts) {
+                var wanted by remember(sort) { mutableStateOf(store.getBoolean("sort:$sort", true)) }
+                Toggle(name, "", wanted) {
+                    wanted = it
+                    store.edit().putBoolean("sort:$sort", it).apply()
+                }
+            }
+            Hint("Sound and vibration for each of these are in Android's settings for Nevermore.")
         }
         if (notify && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             Hint("Android isn't letting Nevermore show notifications. Allow them in the phone's settings for this app.")

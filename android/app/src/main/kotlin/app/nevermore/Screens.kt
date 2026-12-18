@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,16 @@ fun Shell() {
     val session = LocalSession.current
     val scope = rememberCoroutineScope()
     val onDeck = session.stack.isEmpty()
+    // A tapped notification opens its note, over whatever was showing.
+    val asked by Engine.asked.collectAsState()
+    LaunchedEffect(asked) {
+        asked?.let {
+            if ((session.stack.lastOrNull() as? Screen.Thread)?.id != it) session.open(Screen.Thread(it))
+            scope.launch { session.drawer.close() }
+            // Last: clearing it ends this effect.
+            Engine.asked.value = null
+        }
+    }
     BackHandler(session.drawer.isOpen) { scope.launch { session.drawer.close() } }
     ModalNavigationDrawer(
         drawerState = session.drawer,

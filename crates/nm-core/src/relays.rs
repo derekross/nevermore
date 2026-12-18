@@ -462,55 +462,138 @@ impl Core {
     /// Make every relay connection afresh. For after the device slept or the
     /// app sat in the background: the connections it had are dead by then,
     /// but nothing says so until a keep-alive goes unanswered (up to a
-    /// minute), and the retries after that back off further. Meanwhile
-    /// nothing new arrives and what's on screen is old. Each relay asks
-    /// again for what it was subscribed to once it's back.
+    /// minute). Meanwhile nothing new arrives and what's on screen is old.
+    /// Each relay asks again for what it was subscribed to once it's back.
     pub async fn wake(self: &Arc<Self>) {
-        {
-            // Once is enough when two things notice at the same time.
-            let mut woke = self.woke.lock().expect("not poisoned");
-            if woke.is_some_and(|at| at.elapsed() < Duration::from_secs(20)) {
-                return;
-            }
-            *woke = Some(std::time::Instant::now());
-        }
+        self.bring_back(true).await;
+    }
+
+    /// Bring back only the relays that aren't connected; the others are left
+    /// alone. For when someone asks for what's new and a relay is still out.
+    pub async fn nudge(self: &Arc<Self>) {
+        self.bring_back(false).await;
+    }
+
+    /// Returns once the relays are on their way; each is seen through to a
+    /// connection in the background.
+    async fn bring_back(self: &Arc<Self>, all: bool) {
         let relays = self.client.relays().all().await;
-        let live: Vec<Relay> = relays
-            .into_values()
-            // Not the ones that were stopped on purpose.
-            .filter(|r| {
-                matches!(
-                    r.status(),
-                    RelayStatus::Connected | RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected
-                )
-            })
-            .collect();
-        tracing::info!("woke: reconnecting {} relays", live.len());
-        for relay in &live {
-            relay.disconnect();
+        let mut count = 0;
+        for (url, relay) in relays {
+            let wanted = match relay.status() {
+                RelayStatus::Connected => all,
+                RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected => true,
+                // Stopped on purpose, or never started.
+                _ => false,
+            };
+            // One at a time for each relay, however many things noticed.
+            if !wanted || !self.waking.lock().expect("not poisoned").insert(url.clone()) {
+                continue;
+            }
+            count += 1;
+            let core = self.clone();
+            tokio::spawn(async move {
+                see_through(&relay).await;
+                core.waking.lock().expect("not poisoned").remove(&url);
+            });
         }
-        // The old connection's task gets a moment to finish.
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        for relay in &live {
-            relay.connect();
-        }
+        tracing::info!("woke: reconnecting {count} relays");
     }
 
     /// Notice that time jumped (the computer slept, or the phone froze the
     /// app) and reconnect: no timer ran meanwhile, so the clock on the wall
     /// is far ahead of where the last tick left it.
+    ///
+    /// It also looks after relays that have been out for a long while. One
+    /// can end up marked "disconnected" with nothing retrying it, and then
+    /// it stays out for good; so a relay out for over a minute gets a fresh
+    /// attempt, then another after twice as long, up to every ten minutes.
     pub(crate) fn spawn_sleep_watch(self: Arc<Self>) {
         tokio::spawn(async move {
             let tick = Duration::from_secs(5);
             let mut last = std::time::SystemTime::now();
+            // Relays that are out: when to try next, and how long to wait after that.
+            let mut out: std::collections::HashMap<RelayUrl, (std::time::Instant, Duration)> = Default::default();
             loop {
                 tokio::time::sleep(tick).await;
                 let now = std::time::SystemTime::now();
                 if now.duration_since(last).is_ok_and(|gap| gap > Duration::from_secs(45)) {
                     self.wake().await;
+                    out.clear();
                 }
                 last = now;
+
+                let relays = self.client.relays().all().await;
+                out.retain(|url, _| relays.contains_key(url));
+                for (url, relay) in relays {
+                    let is_out = matches!(
+                        relay.status(),
+                        RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected
+                    );
+                    if !is_out || self.waking.lock().expect("not poisoned").contains(&url) {
+                        out.remove(&url);
+                        continue;
+                    }
+                    let first = Duration::from_secs(75);
+                    let (due, wait) = out.entry(url).or_insert((std::time::Instant::now() + first, first));
+                    if std::time::Instant::now() >= *due {
+                        *wait = (*wait * 2).min(Duration::from_secs(600));
+                        *due = std::time::Instant::now() + *wait;
+                        tokio::spawn(async move { kick(&relay).await });
+                    }
+                }
             }
         });
+    }
+}
+
+/// Connect a relay afresh and stay with it until it is connected.
+///
+/// Right after a phone wakes the network often isn't back yet: the first
+/// attempt hangs or fails, and left to itself the relay would then wait ten
+/// seconds to a minute before trying again. So the attempts here come close
+/// together at first, then further apart, and after about a minute the
+/// relay's own retrying takes over.
+async fn see_through(relay: &Relay) {
+    for gap in [2u64, 2, 3, 3, 4, 5, 6, 7, 8, 10, 10] {
+        kick(relay).await;
+        let started = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let waited = started.elapsed();
+            match relay.status() {
+                RelayStatus::Connected => return,
+                // Someone stopped or removed it meanwhile.
+                RelayStatus::Banned | RelayStatus::Shutdown | RelayStatus::Sleeping => return,
+                // Failed already: the next try comes when this one's time is up.
+                RelayStatus::Disconnected if waited >= Duration::from_secs(gap) => break,
+                // Still trying: a slow network gets a fair while before it's cut short.
+                _ if waited >= Duration::from_secs(gap.max(6)) => break,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// One fresh connection attempt, made sure of.
+///
+/// Stopping a relay and starting it again can miss: its old task may not be
+/// gone yet, or it failed in the same instant and left the relay marked
+/// "disconnected" with nothing running, which nothing ever retries. So this
+/// watches the relay's count of attempts and goes again until one began.
+async fn kick(relay: &Relay) {
+    for _ in 0..3 {
+        let before = relay.stats().attempts();
+        relay.disconnect();
+        // The old connection's task gets a moment to finish.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        relay.connect();
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(1) {
+            if relay.stats().attempts() > before || relay.status() == RelayStatus::Connected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }

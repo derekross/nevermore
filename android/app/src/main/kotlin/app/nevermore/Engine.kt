@@ -41,6 +41,15 @@ object Engine {
     @Volatile
     var onScreen = false
 
+    /** A notification was tapped: the note to open, until a screen takes it. */
+    val asked = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** Asked for what's new: relays that aren't connected are tried again now. */
+    fun nudge() {
+        val running = core ?: return
+        CoroutineScope(Dispatchers.Default).launch { runCatching { running.nudge() } }
+    }
+
     /** Back on screen after a while away: connect to the relays afresh. */
     fun wake() {
         val running = core ?: return

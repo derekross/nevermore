@@ -290,6 +290,12 @@ impl Mobile {
         self.core.wake().await;
     }
 
+    /// Someone asked for what's new: any relay that isn't connected is
+    /// tried again now. The connected ones are left alone.
+    pub async fn nudge(&self) {
+        self.core.nudge().await;
+    }
+
     pub async fn forgive_relay(&self, url: String) {
         self.core.forgive_relay(&url).await;
     }

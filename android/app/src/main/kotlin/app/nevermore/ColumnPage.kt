@@ -16,6 +16,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
@@ -109,6 +111,20 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
         }
     }
     LaunchedEffect(nearEnd, rows.size) { if (nearEnd && rows.isNotEmpty()) live.loadOlder() }
+
+    // At the very top, new notes should show. Left alone, the list holds on
+    // to the note that was first and the new ones land out of sight above it.
+    var first by remember { mutableStateOf<String?>(null) }
+    val newest = rows.firstOrNull()?.key
+    LaunchedEffect(newest) {
+        val was = first
+        first = newest
+        if (was != null && newest != null && was != newest && header == null) {
+            val top = list.layoutInfo.visibleItemsInfo.firstOrNull()
+            // Scrolled down to read, you stay where you are.
+            if (top != null && top.key == was && top.offset >= 0) list.scrollToItem(0)
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), state = list) {
         if (header != null) item(key = "header") { header() }

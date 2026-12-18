@@ -48,6 +48,10 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         private const val CHANNEL = "activity"
+        private const val GROUP = "app.nevermore.activity"
+
+        /** The intent extra naming the note a notification opens. */
+        const val OPEN = "open"
 
         fun line(n: Notice): String = when {
             n.action.isNotEmpty() && n.text.isNotEmpty() -> "${n.who} ${n.action}: ${n.text}"
@@ -55,31 +59,79 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             else -> "${n.who}: ${n.text}"
         }
 
-        private fun show(context: Context, notices: List<Notice>) {
+        /** The sorts of notification, each with its own switch here and its own channel in Android's settings. */
+        val sorts = listOf(
+            "mention" to "Mentions",
+            "reply" to "Replies and comments",
+            "reaction" to "Reactions",
+            "repost" to "Reposts",
+            "zap" to "Zaps",
+        )
+
+        /** Is this sort switched on (Settings › Notifications)? */
+        fun wants(context: Context, sort: String): Boolean =
+            context.getSharedPreferences("notify", Context.MODE_PRIVATE).getBoolean("sort:$sort", true)
+
+        /** One notification for each thing that happened; tapping it opens that note. */
+        private fun show(context: Context, all: List<Notice>) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            val notices = all.filter { wants(context, it.sort) }
+            if (notices.isEmpty()) return
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Replies, mentions and reactions", NotificationManager.IMPORTANCE_DEFAULT),
-            )
-            val open = PendingIntent.getActivity(
+            // The single channel of earlier versions.
+            manager.deleteNotificationChannel(CHANNEL)
+            for ((sort, name) in sorts) {
+                manager.createNotificationChannel(NotificationChannel(sort, name, NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val shade = NotificationManagerCompat.from(context)
+            // Oldest first, so the newest ends up on top.
+            for (n in notices.sortedBy { it.at }) {
+                val open = PendingIntent.getActivity(
+                    context, n.id.hashCode(),
+                    Intent(context, MainActivity::class.java)
+                        .setAction(Intent.ACTION_VIEW)
+                        // Each its own, or Android would hand every tap the same note.
+                        .setData(android.net.Uri.parse("nevermore://note/${n.open}"))
+                        .putExtra(OPEN, n.open)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val said = line(n).removePrefix("${n.who}: ").removePrefix("${n.who} ")
+                val note = NotificationCompat.Builder(context, n.sort.takeIf { s -> sorts.any { it.first == s } } ?: "mention")
+                    .setSmallIcon(R.drawable.ic_notify)
+                    .setColor(0xFF9A5CFF.toInt())
+                    .setContentTitle(n.who)
+                    .setContentText(said)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(said))
+                    .setWhen(n.at.toLong() * 1000)
+                    .setShowWhen(true)
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .setGroup(GROUP)
+                    .build()
+                shade.notify(n.id.hashCode(), note)
+            }
+            // What Android folds them under when there are several.
+            val app = PendingIntent.getActivity(
                 context, 0,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val first = notices.first()
-            val title = if (notices.size == 1) first.who else "${notices.size} new on Nevermore"
-            val style = NotificationCompat.InboxStyle()
-            notices.take(6).forEach { style.addLine(line(it)) }
-            val note = NotificationCompat.Builder(context, CHANNEL)
+            val newest = notices.maxBy { it.at }
+            val summary = NotificationCompat.Builder(context, newest.sort.takeIf { s -> sorts.any { it.first == s } } ?: "mention")
                 .setSmallIcon(R.drawable.ic_notify)
                 .setColor(0xFF9A5CFF.toInt())
-                .setContentTitle(title)
-                .setContentText(if (notices.size == 1) line(first).removePrefix("${first.who}: ").removePrefix("${first.who} ") else line(first))
-                .setStyle(if (notices.size > 1) style else NotificationCompat.BigTextStyle().bigText(line(first)))
-                .setContentIntent(open)
+                .setContentTitle("Nevermore")
+                .setContentText(line(newest))
+                .setStyle(NotificationCompat.InboxStyle().also { style -> notices.take(6).forEach { style.addLine(line(it)) } })
+                .setContentIntent(app)
                 .setAutoCancel(true)
+                .setGroup(GROUP)
+                .setGroupSummary(true)
+                // The summary stays quiet: each one under it has already made its sound.
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                 .build()
-            NotificationManagerCompat.from(context).notify(1, note)
+            shade.notify(1, summary)
         }
 
         /** Stop checking, keeping where it had got to (turned off in settings). */
@@ -98,7 +150,8 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         /** Stop checking (signed out). */
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork("notify")
-            context.getSharedPreferences("notify", Context.MODE_PRIVATE).edit().clear().apply()
+            // Where it had got to goes; which sorts you want stays.
+            context.getSharedPreferences("notify", Context.MODE_PRIVATE).edit().remove("since").apply()
         }
 
         /** Debug: one check right now. */

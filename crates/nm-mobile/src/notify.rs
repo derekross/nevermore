@@ -17,6 +17,12 @@ pub struct Notice {
     pub action: String,
     pub text: String,
     pub at: u64,
+    /// Which sort it is, for the phone's own switches: "reply", "mention",
+    /// "reaction", "repost" or "zap".
+    pub sort: String,
+    /// The note to open for it: the reply or mention itself, or the note
+    /// that was liked, reposted or zapped.
+    pub open: String,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -48,6 +54,20 @@ impl Mobile {
             .iter()
             .filter(|r| r.hidden.is_none())
             .map(|r| Notice {
+                sort: match fresh.iter().find(|e| e.id == r.id).map(|e| e.kind) {
+                    Some(Kind::Reaction) => "reaction",
+                    Some(Kind::Repost | Kind::GenericRepost) => "repost",
+                    Some(Kind::ZapReceipt) => "zap",
+                    _ if r.reply_to.is_some() => "reply",
+                    _ => "mention",
+                }
+                .into(),
+                // What it was about when that's another note, else itself.
+                open: r
+                    .subject
+                    .or(r.context.as_ref().filter(|_| !r.action.is_empty()).map(|c| c.id))
+                    .unwrap_or(r.id)
+                    .to_hex(),
                 id: r.id.to_hex(),
                 who: name(&r.author),
                 action: r.action.clone(),

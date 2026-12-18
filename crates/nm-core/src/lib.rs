@@ -221,7 +221,8 @@ pub struct Core {
     /// `send_until_accepted`).
     write_relays: std::sync::Mutex<Vec<Relay>>,
     /// When the relay connections were last all made afresh (see `wake`).
-    woke: std::sync::Mutex<Option<std::time::Instant>>,
+    /// Relays being brought back right now, so a second wake leaves them be.
+    waking: std::sync::Mutex<std::collections::HashSet<RelayUrl>>,
     blocked_relays: relays::BlockedRelays,
     store: Store,
     keyring: Arc<Keyring>,
@@ -360,7 +361,7 @@ impl Core {
         let core = Arc::new(Self {
             client,
             write_relays: Default::default(),
-            woke: Default::default(),
+            waking: Default::default(),
             blocked_relays,
             store,
             keyring: Arc::new(keyring),

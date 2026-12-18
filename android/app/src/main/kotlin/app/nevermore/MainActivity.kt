@@ -1,5 +1,6 @@
 package app.nevermore
 
+import android.content.Intent
 import android.Manifest
 import android.os.Build
 import android.os.SystemClock
@@ -68,6 +69,8 @@ class MainActivity : ComponentActivity() {
         val link = intent.getStringExtra("bunker").takeIf { debug } ?: ""
         // Debug: am start … --ez check true runs the background check now.
         if (debug && intent.getBooleanExtra("check", false)) NotifyWorker.checkNow(applicationContext)
+        asked(intent)
+        watchNetwork()
         setContent {
             NevermoreTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -80,12 +83,52 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Tapping a notification while the app is open arrives here. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        asked(intent)
+    }
+
+    /** The note a tapped notification is about, for the screens to open. */
+    private fun asked(intent: Intent?) {
+        val id = intent?.getStringExtra(NotifyWorker.OPEN) ?: return
+        // Once: turning the phone shouldn't open it again.
+        intent.removeExtra(NotifyWorker.OPEN)
+        if (id.length == 64 && id.all { it in "0123456789abcdef" }) Engine.asked.value = id
+    }
+
+    /** Wi-Fi to mobile data and back: the old connections are dead, so make new ones. */
+    private fun watchNetwork() {
+        val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        runCatching {
+            manager.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                private var current: android.net.Network? = null
+                override fun onAvailable(network: android.net.Network) {
+                    val changed = current != null && current != network
+                    val back = current == null && lost
+                    current = network
+                    lost = false
+                    if (changed || back) { if (Engine.onScreen) Engine.wake() else networkChanged = true }
+                }
+                override fun onLost(network: android.net.Network) {
+                    if (current == network) { current = null; lost = true }
+                }
+                private var lost = false
+            }.also { network = it })
+        }
+    }
+
+    private var network: android.net.ConnectivityManager.NetworkCallback? = null
+    @Volatile private var networkChanged = false
+
     override fun onResume() {
         super.onResume()
         Engine.onScreen = true
         // Back after a while: the relay connections have died quietly by
         // now, so they're made afresh rather than left to notice in time.
-        if (leftAt != 0L && SystemClock.elapsedRealtime() - leftAt > 45_000) Engine.wake()
+        if (networkChanged || (leftAt != 0L && SystemClock.elapsedRealtime() - leftAt > 45_000)) Engine.wake()
+        networkChanged = false
         leftAt = 0L
     }
 
@@ -98,6 +141,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        network?.let { runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } }
         Engine.signer(this).detach()
         super.onDestroy()
     }

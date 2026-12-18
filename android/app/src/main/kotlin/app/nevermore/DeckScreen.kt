@@ -129,6 +129,8 @@ fun DeckScreen() {
                             val now = System.currentTimeMillis()
                             val twice = tapped.first == i && now - tapped.second < 400
                             tapped = i to now
+                            // Asking for the top is asking for what's new: a relay that dropped out is tried again.
+                            if (twice) Engine.nudge()
                             scope.launch {
                                 if (twice && !column.feed.startsWith("widget:")) open.of(column).list.animateScrollToItem(0)
                                 else pager.animateScrollToPage(i)
