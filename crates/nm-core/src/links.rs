@@ -25,6 +25,20 @@ pub struct LinkPreview {
     pub image: String,
     /// A YouTube video that can play in the app.
     pub youtube: bool,
+    /// A song or episode that can play in the app: its audio (https), from
+    /// a Wavlake or Fountain page. "" for none.
+    pub audio: String,
+}
+
+/// A page of one of the music and podcast services whose songs play in
+/// the app. Both are Nostr apps people share from, and both name the
+/// track's audio in the page (`og:audio`).
+pub fn music_site(url: &str) -> bool {
+    let Some(host) = nostr_sdk::prelude::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    ["wavlake.com", "fountain.fm"].iter().any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
 fn cache() -> &'static Mutex<HashMap<String, Option<LinkPreview>>> {
@@ -131,6 +145,29 @@ pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
         .filter(|u| u.scheme() == "https")
         .map(|u| u.to_string())
         .unwrap_or_default();
+    // A song or an episode: the audio the page names, if it's somewhere on
+    // the public web over https (the page chooses it; it's only fetched
+    // when you press play).
+    let audio = music_site(url)
+        .then(|| get(&["og:audio:secure_url", "og:audio", "og:audio:url"]))
+        .flatten()
+        .filter(|a| a.starts_with("https://") && crate::network::public_web(a))
+        .unwrap_or_default();
+    let title = get(&["og:title", "twitter:title"]).or(title_tag).unwrap_or_default();
+    // "Song • Artist • Listen on Fountain": the last part is an advert.
+    let title = if audio.is_empty() {
+        title
+    } else {
+        [" • Listen on Fountain", " • Watch on Fountain"]
+            .iter()
+            .find_map(|end| title.strip_suffix(end))
+            .map(str::to_string)
+            .unwrap_or(title)
+    };
+    let description = get(&["og:description", "twitter:description", "description"]).unwrap_or_default();
+    // (Wavlake's is the same line on every track.)
+    let description =
+        if !audio.is_empty() && description.starts_with("Play, boost") { String::new() } else { description };
     LinkPreview {
         url: url.to_string(),
         // Where the link really goes is always shown: a page chooses its own
@@ -141,10 +178,11 @@ pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
             (Some(name), None) => clip(&name, 40),
             (None, None) => String::new(),
         },
-        title: clip(&get(&["og:title", "twitter:title"]).or(title_tag).unwrap_or_default(), 200),
-        description: clip(&get(&["og:description", "twitter:description", "description"]).unwrap_or_default(), 300),
+        title: clip(&title, 200),
+        description: clip(&description, 300),
         image,
         youtube: youtube_id(url).is_some(),
+        audio,
     }
 }
 
@@ -227,6 +265,7 @@ async fn fetch_preview(url: &str) -> Option<LinkPreview> {
             description: o.author_name,
             image: if o.thumbnail_url.starts_with("https://") { o.thumbnail_url } else { String::new() },
             youtube: true,
+            audio: String::new(),
         });
     }
     let mut res = client.get(url).header("Accept", "text/html").send().await.ok()?.error_for_status().ok()?;
@@ -252,6 +291,34 @@ async fn fetch_preview(url: &str) -> Option<LinkPreview> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn songs_and_episodes_name_their_audio() {
+        let wavlake = r#"<head><meta property="og:title" content="ANAGOGE • EasyWiz"/>
+            <meta property="og:description" content="Play, boost, and more on Wavlake ⚡️🎵"/>
+            <meta property="og:image" content="https://cdn.example/cover.jpg"/>
+            <meta property="og:audio" content="https://op3.dev/e/https://cdn.example/track/1.mp3"/></head>"#;
+        let p = parse_page("https://wavlake.com/track/37e35624-0569-47e8-9ec7-264b626cbfed", wavlake);
+        assert_eq!(p.audio, "https://op3.dev/e/https://cdn.example/track/1.mp3");
+        assert_eq!(p.title, "ANAGOGE • EasyWiz");
+        assert_eq!(p.description, "");
+
+        let fountain = r#"<head><meta property="og:title" content="Haleen • Inner Stillness • Listen on Fountain"/>
+            <meta property="og:audio" content="https://feeds.fountain.fm/x/AUDIO.wav"/></head>"#;
+        let p = parse_page("https://fountain.fm/track/A2Jrqnmvt4grn9v0B00J", fountain);
+        assert_eq!(p.audio, "https://feeds.fountain.fm/x/AUDIO.wav");
+        assert_eq!(p.title, "Haleen • Inner Stillness");
+
+        // Any other site's page doesn't get a player, whatever it says.
+        let p = parse_page("https://evil.example/track/1", wavlake);
+        assert_eq!(p.audio, "");
+        // Nor does audio that isn't https, or is on a private network.
+        let plain = r#"<head><meta property="og:title" content="A • B"/><meta property="og:audio" content="http://cdn.example/1.mp3"/></head>"#;
+        assert_eq!(parse_page("https://wavlake.com/track/1", plain).audio, "");
+        let inside = r#"<head><meta property="og:title" content="A • B"/><meta property="og:audio" content="https://192.168.1.1/1.mp3"/></head>"#;
+        assert_eq!(parse_page("https://wavlake.com/track/1", inside).audio, "");
+        assert!(music_site("https://play.fountain.fm/episode/x") && !music_site("https://notwavlake.com/track/1"));
+    }
 
     #[test]
     fn youtube_links() {

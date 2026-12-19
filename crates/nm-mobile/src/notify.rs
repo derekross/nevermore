@@ -116,6 +116,8 @@ pub struct Preview {
     pub description: String,
     /// "" for none.
     pub image: String,
+    /// A song or episode (Wavlake, Fountain) that can play here: its audio. "" for none.
+    pub audio: String,
 }
 
 /// A Lightning invoice found in a note.
@@ -140,6 +142,7 @@ impl Mobile {
             title: p.title,
             description: p.description,
             image: p.image,
+            audio: p.audio,
         })
     }
 

@@ -17,6 +17,8 @@ pub mod qobject {
         #[qproperty(QString, description, READ, NOTIFY = changed)]
         #[qproperty(QString, image, READ, NOTIFY = changed)]
         #[qproperty(bool, youtube, READ, NOTIFY = changed)]
+        /// A song or episode (Wavlake, Fountain) that plays in the card: its audio.
+        #[qproperty(QString, audio, READ, NOTIFY = changed)]
         /// "", "loading", "ready", "none" (no preview available).
         #[qproperty(QString, state, READ, NOTIFY = changed)]
         /// A playable stream for a YouTube link, once resolved.
@@ -55,6 +57,7 @@ pub struct LinkPreviewRust {
     description: QString,
     image: QString,
     youtube: bool,
+    audio: QString,
     state: QString,
     stream: QString,
     error: QString,
@@ -101,6 +104,7 @@ impl qobject::LinkPreview {
                             r.description = QString::from(&p.description);
                             r.image = QString::from(&p.image);
                             r.youtube = p.youtube;
+                            r.audio = QString::from(&p.audio);
                             r.state = QString::from("ready");
                         }
                         None => r.state = QString::from("none"),

@@ -1,5 +1,10 @@
 package app.nevermore
 
+import androidx.compose.foundation.layout.height
+import kotlinx.coroutines.delay
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.size
 import android.content.Intent
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -272,6 +277,7 @@ fun LinkCard(url: String) {
     }
     val p: Preview = preview ?: return
     if (p.title.isEmpty() && p.image.isEmpty()) return
+    if (p.audio.isNotEmpty()) return SongCard(p)
     Column(
         Modifier.fillMaxWidth().border(1.dp, Skin.line).clickable {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url))) }
@@ -282,6 +288,112 @@ fun LinkCard(url: String) {
             if (p.site.isNotEmpty()) Text(p.site, color = Skin.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             if (p.title.isNotEmpty()) Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (p.description.isNotEmpty()) Text(p.description, color = Skin.muted, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun clock(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/**
+ * A song or an episode from Wavlake or Fountain: its cover, a play button
+ * and where it has got to. Nothing is fetched until you press play, and
+ * only one thing plays at a time. Its title opens it where it came from.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+private fun SongCard(p: Preview) {
+    val context = LocalContext.current
+    val me = remember(p.audio) { Any() }
+    var player by remember(p.audio) { mutableStateOf<ExoPlayer?>(null) }
+    var playing by remember(p.audio) { mutableStateOf(false) }
+    var waiting by remember(p.audio) { mutableStateOf(false) }
+    var failed by remember(p.audio) { mutableStateOf(false) }
+    var at by remember(p.audio) { mutableStateOf(0L) }
+    var length by remember(p.audio) { mutableStateOf(0L) }
+    val toggle = {
+        val now = player
+        if (now == null) {
+            failed = false
+            player = ExoPlayer.Builder(context).apply {
+                // With your proxy covering everything, audio goes through it too.
+                Engine.web?.let { setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(it))) }
+            }.build().apply {
+                setMediaItem(MediaItem.fromUri(p.audio))
+                addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) nowPlaying = me }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        waiting = state == Player.STATE_BUFFERING
+                        // At the end: back to the start, ready to play again.
+                        if (state == Player.STATE_ENDED) { pause(); seekTo(0) }
+                    }
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }
+                })
+                prepare()
+                playWhenReady = true
+            }
+        } else if (now.isPlaying) now.pause() else { failed = false; if (now.playerError != null) now.prepare(); now.play() }
+    }
+    // Something else started: this one waits.
+    LaunchedEffect(nowPlaying) { if (nowPlaying != null && nowPlaying !== me) player?.pause() }
+    // Where it has got to, while it plays.
+    LaunchedEffect(player, playing) {
+        while (true) {
+            player?.let { at = it.currentPosition; length = it.duration.takeIf { d -> d > 0 } ?: 0L }
+            if (!playing) break
+            delay(500)
+        }
+    }
+    // Left the app, or the note scrolled away: it stops and lets go.
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner, p.audio) {
+        val watch = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) player?.pause()
+        }
+        owner.lifecycle.addObserver(watch)
+        onDispose {
+            owner.lifecycle.removeObserver(watch)
+            if (nowPlaying === me) nowPlaying = null
+            player?.release()
+            player = null
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().border(1.dp, Skin.line).padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(84.dp).background(Skin.raised)
+                .clickable(onClickLabel = if (playing) "pause" else "play", role = androidx.compose.ui.semantics.Role.Button, onClick = toggle)
+                .semantics { contentDescription = (if (playing) "Pause " else "Play ") + p.title },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (p.image.isNotEmpty()) AsyncImage(p.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.65f), androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+                Text(if (waiting) "…" else if (playing) "❚❚" else "▶", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "open it") {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url))) }
+                },
+            ) {
+                if (p.site.isNotEmpty()) Text(p.site + "  ↗", color = Skin.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (failed) Text("This didn't play. Tap its title to open it there.", color = Skin.danger, style = MaterialTheme.typography.labelSmall)
+            if (player != null && !failed) {
+                androidx.compose.material3.Slider(
+                    value = if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f,
+                    onValueChange = { to -> if (length > 0) { at = (to * length).toLong(); player?.seekTo(at) } },
+                    enabled = length > 0,
+                    modifier = Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = "Position in the song" },
+                )
+                Text(clock(at) + if (length > 0) " / " + clock(length) else "", color = Skin.muted, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
