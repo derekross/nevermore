@@ -32,6 +32,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The "Reply" and "Mark as read" buttons on a notification. -->
+        <receiver android:name=".NotifyActions" android:exported="false" />
         <service android:name=".RoomService" android:exported="false"
             android:foregroundServiceType="mediaPlayback|microphone" />
     </application>

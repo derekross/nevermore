@@ -9,15 +9,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import uniffi.nm_mobile.Notice
 import java.util.concurrent.TimeUnit
 
@@ -50,6 +53,9 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private const val CHANNEL = "activity"
         private const val GROUP = "app.nevermore.activity"
 
+        /** The heading Android folds the others under. */
+        private const val SUMMARY = 1
+
         /** The intent extra naming the note a notification opens. */
         const val OPEN = "open"
 
@@ -72,7 +78,94 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         fun wants(context: Context, sort: String): Boolean =
             context.getSharedPreferences("notify", Context.MODE_PRIVATE).getBoolean("sort:$sort", true)
 
-        /** One notification for each thing that happened; tapping it opens that note. */
+        /** One notification as it's drawn: enough to draw it again after a reply from the shade. */
+        data class Card(val id: String, val who: String, val said: String, val sort: String, val open: String, val at: Long) {
+            /** Its number in the shade. */
+            val number get() = id.hashCode()
+
+            /** Replies and mentions can be answered; a like or a zap has nothing to answer. */
+            val answerable get() = sort == "reply" || sort == "mention"
+
+            fun data(): Data = workDataOf("id" to id, "who" to who, "said" to said, "sort" to sort, "open" to open, "at" to at)
+
+            companion object {
+                fun from(data: Data): Card? {
+                    return Card(
+                        data.getString("id") ?: return null, data.getString("who") ?: "", data.getString("said") ?: "",
+                        data.getString("sort") ?: "mention", data.getString("open") ?: return null, data.getLong("at", 0),
+                    )
+                }
+            }
+        }
+
+        /**
+         * Put one notification in the shade (or redraw it). Tapping opens its
+         * note; "Reply" answers it from the shade; "Mark as read" clears it.
+         * `status`: a line about a reply from the shade ("Sending…", or why it
+         * failed), shown under what was said. `quiet`: a redraw makes no sound.
+         * `leaveAfter`: milliseconds until Android takes it away (0 = it stays).
+         */
+        fun post(context: Context, card: Card, status: String? = null, quiet: Boolean = false, leaveAfter: Long = 0) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            val open = PendingIntent.getActivity(
+                context, card.number,
+                Intent(context, MainActivity::class.java)
+                    .setAction(Intent.ACTION_VIEW)
+                    // Each its own, or Android would hand every tap the same note.
+                    .setData(android.net.Uri.parse("nevermore://note/${card.open}"))
+                    .putExtra(OPEN, card.open)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val words = if (status == null) card.said else "${card.said}\n\n$status"
+            val note = NotificationCompat.Builder(context, card.sort.takeIf { s -> sorts.any { it.first == s } } ?: "mention")
+                .setSmallIcon(R.drawable.ic_notify)
+                .setColor(0xFF9A5CFF.toInt())
+                .setContentTitle(card.who)
+                .setContentText(status ?: card.said)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(words))
+                .setWhen(card.at * 1000)
+                .setShowWhen(true)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(quiet)
+                .setGroup(GROUP)
+            if (leaveAfter > 0) note.setTimeoutAfter(leaveAfter)
+            if (card.answerable && leaveAfter == 0L) {
+                val box = RemoteInput.Builder(NotifyActions.TEXT).setLabel("Reply to ${card.who}").build()
+                note.addAction(
+                    NotificationCompat.Action.Builder(0, "Reply", NotifyActions.intent(context, NotifyActions.REPLY, card))
+                        .addRemoteInput(box)
+                        .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                        .setShowsUserInterface(false)
+                        .build(),
+                )
+            }
+            note.addAction(
+                NotificationCompat.Action.Builder(0, "Mark as read", NotifyActions.intent(context, NotifyActions.READ, card))
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                    .setShowsUserInterface(false)
+                    .build(),
+            )
+            NotificationManagerCompat.from(context).notify(card.number, note.build())
+        }
+
+        /** Take one notification out of the shade, and the heading over them once it's the last. */
+        fun clear(context: Context, number: Int) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.cancel(number)
+            val left = manager.activeNotifications.count { it.id != number && it.id != SUMMARY && it.notification.group == GROUP }
+            if (left == 0) manager.cancel(SUMMARY)
+        }
+
+        /** Take them all out. */
+        fun clearAll(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications.filter { it.notification.group == GROUP }.forEach { manager.cancel(it.id) }
+            manager.cancel(SUMMARY)
+        }
+
+        /** One notification for each thing that happened. */
         private fun show(context: Context, all: List<Notice>) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
             val notices = all.filter { wants(context, it.sort) }
@@ -83,34 +176,12 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             for ((sort, name) in sorts) {
                 manager.createNotificationChannel(NotificationChannel(sort, name, NotificationManager.IMPORTANCE_DEFAULT))
             }
-            val shade = NotificationManagerCompat.from(context)
             // Oldest first, so the newest ends up on top.
             for (n in notices.sortedBy { it.at }) {
-                val open = PendingIntent.getActivity(
-                    context, n.id.hashCode(),
-                    Intent(context, MainActivity::class.java)
-                        .setAction(Intent.ACTION_VIEW)
-                        // Each its own, or Android would hand every tap the same note.
-                        .setData(android.net.Uri.parse("nevermore://note/${n.open}"))
-                        .putExtra(OPEN, n.open)
-                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
                 val said = line(n).removePrefix("${n.who}: ").removePrefix("${n.who} ")
-                val note = NotificationCompat.Builder(context, n.sort.takeIf { s -> sorts.any { it.first == s } } ?: "mention")
-                    .setSmallIcon(R.drawable.ic_notify)
-                    .setColor(0xFF9A5CFF.toInt())
-                    .setContentTitle(n.who)
-                    .setContentText(said)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(said))
-                    .setWhen(n.at.toLong() * 1000)
-                    .setShowWhen(true)
-                    .setContentIntent(open)
-                    .setAutoCancel(true)
-                    .setGroup(GROUP)
-                    .build()
-                shade.notify(n.id.hashCode(), note)
+                post(context, Card(n.id, n.who, said, n.sort, n.open, n.at.toLong()))
             }
+            val shade = NotificationManagerCompat.from(context)
             // What Android folds them under when there are several.
             val app = PendingIntent.getActivity(
                 context, 0,
@@ -126,12 +197,13 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .setStyle(NotificationCompat.InboxStyle().also { style -> notices.take(6).forEach { style.addLine(line(it)) } })
                 .setContentIntent(app)
                 .setAutoCancel(true)
+                .addAction(0, "Mark all as read", NotifyActions.intent(context, NotifyActions.READ_ALL, null))
                 .setGroup(GROUP)
                 .setGroupSummary(true)
                 // The summary stays quiet: each one under it has already made its sound.
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                 .build()
-            shade.notify(1, summary)
+            shade.notify(SUMMARY, summary)
         }
 
         /** Stop checking, keeping where it had got to (turned off in settings). */

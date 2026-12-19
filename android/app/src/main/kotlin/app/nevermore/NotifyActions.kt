@@ -1,0 +1,125 @@
+package app.nevermore
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.RemoteInput
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import kotlinx.coroutines.delay
+import uniffi.nm_mobile.Extras
+
+/**
+ * The buttons on a notification: "Reply" (typed in the shade, or spoken to
+ * a watch) and "Mark as read". Neither opens the app.
+ */
+class NotifyActions : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val card = intent.getBundleExtra(CARD)?.let { b ->
+            NotifyWorker.Companion.Card(
+                b.getString("id") ?: return@let null, b.getString("who") ?: "", b.getString("said") ?: "",
+                b.getString("sort") ?: "mention", b.getString("open") ?: return@let null, b.getLong("at"),
+            )
+        }
+        when (intent.action) {
+            READ_ALL -> NotifyWorker.clearAll(context)
+            READ -> card?.let { NotifyWorker.clear(context, it.number) }
+            REPLY -> {
+                card ?: return
+                val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(TEXT)?.toString()?.trim().orEmpty()
+                if (text.isEmpty()) {
+                    // Nothing typed: put it back as it was (this also stops Android's spinner).
+                    NotifyWorker.post(context, card, quiet = true)
+                    return
+                }
+                // Redrawing it is what tells Android the reply was taken.
+                NotifyWorker.post(context, card, "Sending your reply…", quiet = true)
+                val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                val work = OneTimeWorkRequestBuilder<ReplyWorker>()
+                    .setConstraints(online)
+                    .setInputData(androidx.work.Data.Builder().putAll(card.data()).putString(TEXT, text).build())
+                    .build()
+                WorkManager.getInstance(context).enqueue(work)
+            }
+        }
+    }
+
+    companion object {
+        const val READ = "app.nevermore.notify.READ"
+        const val READ_ALL = "app.nevermore.notify.READ_ALL"
+        const val REPLY = "app.nevermore.notify.REPLY"
+        const val TEXT = "text"
+        private const val CARD = "card"
+
+        /** What a button sends. `card`: the notification it's on (none for "Mark all as read"). */
+        fun intent(context: Context, action: String, card: NotifyWorker.Companion.Card?): PendingIntent {
+            val intent = Intent(context, NotifyActions::class.java).setAction(action)
+            if (card != null) {
+                // Each its own, or Android would hand every button the same notification.
+                intent.setData(Uri.parse("nevermore://notice/${card.id}"))
+                intent.putExtra(CARD, android.os.Bundle().apply {
+                    putString("id", card.id); putString("who", card.who); putString("said", card.said)
+                    putString("sort", card.sort); putString("open", card.open); putLong("at", card.at)
+                })
+            }
+            // Android writes what was typed into the reply's intent, so that one must be changeable.
+            val open = if (action == REPLY && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+            return PendingIntent.getBroadcast(context, card?.number ?: 0, intent, open or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+    }
+}
+
+/**
+ * Sends a reply typed in the shade. It signs and publishes like any other
+ * reply (your usual proof of work included), so it can take a moment; the
+ * notification says so, and goes once the reply is out.
+ */
+class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val context = applicationContext
+        val card = NotifyWorker.Companion.Card.from(inputData) ?: return Result.success()
+        val text = inputData.getString(NotifyActions.TEXT) ?: return Result.success()
+        try {
+            val core = Engine.core(context)
+            if (core.account() == null && core.restoreSession() == null) throw IllegalStateException("signed out")
+            // Relays that dropped while the app was away are tried again first.
+            runCatching { core.nudge() }
+            val sent = core.reply(card.id, text, emptyList(), Extras(null, emptyList(), -1))
+            // Signed and saved by now. No relay took it: the app has been in the
+            // background and its connections may be dead without knowing it.
+            // Connect afresh and send it again, a few times.
+            var out = sent.acceptedBy > 0u
+            var tries = 0
+            while (!out && tries++ < 4) {
+                runCatching { core.wake() }
+                delay(4_000)
+                // "2 of 3 relays took it"
+                out = runCatching { core.broadcast(sent.id) }.getOrNull()?.substringBefore(' ')?.toIntOrNull()?.let { it > 0 } == true
+            }
+            if (out) {
+                // Not taken away by us: Android keeps a notification you've just
+                // answered on show if the app removes it. It says what you sent,
+                // then goes by itself.
+                NotifyWorker.post(context, card, "You replied: $text", quiet = true, leaveAfter = 6_000)
+            } else {
+                NotifyWorker.post(
+                    context, card,
+                    "Your reply is written but hasn't reached a relay: “$text”. It's on your profile in Nevermore; “Broadcast to my relays” in its menu sends it.",
+                    quiet = true,
+                )
+            }
+        } catch (e: Exception) {
+            // Your words aren't lost: they're shown, and Reply is still there.
+            NotifyWorker.post(context, card, "Your reply wasn't sent: “$text”. Tap to open Nevermore and send it there.", quiet = true)
+        }
+        return Result.success()
+    }
+}
