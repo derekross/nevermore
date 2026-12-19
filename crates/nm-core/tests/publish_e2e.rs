@@ -85,6 +85,57 @@ async fn publish_note_reply_reaction_repost() {
 
 /// A sensitive change (renaming yourself) waits for confirmation: declined,
 /// nothing is signed or sent; confirmed, it publishes. A plain note never asks.
+/// A note you see through a repost is on screen but not in the store (the
+/// repost carries it), and one a relay has is not in the store either:
+/// replying, reacting and reposting still work.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn acting_on_a_note_that_is_not_in_the_store() {
+    let relay = common::start_relay();
+    let me = Keys::generate();
+    let friend = Keys::generate();
+    let other = Keys::generate();
+
+    // Carried by a repost, and on no relay at all.
+    let carried = EventBuilder::new(Kind::TextNote, "seen through a repost").finalize(&other).unwrap();
+    let repost = EventBuilder::new(Kind::Repost, carried.as_json())
+        .tag(Tag::event(carried.id))
+        .tag(Tag::public_key(other.public_key()))
+        .finalize(&friend)
+        .unwrap();
+    // On the relay only.
+    let distant = EventBuilder::new(Kind::TextNote, "only on a relay").finalize(&other).unwrap();
+    let seeder = common::client(&relay.url).await;
+    seeder.send_event(&repost).await.unwrap();
+    seeder.send_event(&distant).await.unwrap();
+
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    let dir = std::env::temp_dir().join(format!("nm-publish-e2e-unstored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config =
+        Config { paths: Paths { data: dir.clone() }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    common::sign_in(&core, &link).await;
+
+    // Only the repost reaches the store (as a feed would bring it).
+    core.client().fetch_events(Filter::new().id(repost.id)).timeout(Duration::from_secs(5)).await.unwrap();
+    assert!(core.event(&carried.id).await.is_none() && core.event(&distant.id).await.is_none());
+
+    core.react(&carried.id, "+").await.expect("react to a note carried by a repost");
+    assert!(core.event(&carried.id).await.is_some(), "kept once found");
+    core.reply(&carried.id, "nice", &[], PowChoice::Off, MiningJob::new()).await.expect("reply to it");
+    core.repost(&carried.id).await.expect("repost it");
+
+    core.react(&distant.id, "+").await.expect("react to a note only a relay has");
+
+    // One nobody has is still an error.
+    let nowhere = EventBuilder::new(Kind::TextNote, "nowhere").finalize(&other).unwrap();
+    assert!(core.react(&nowhere.id, "+").await.is_err());
+
+    core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs nak; run with --ignored"]
 async fn sensitive_changes_wait_for_confirmation() {

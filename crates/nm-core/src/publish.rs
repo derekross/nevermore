@@ -401,6 +401,29 @@ impl Core {
         self.store.event_by_id(id).await.ok().flatten()
     }
 
+    /// An event to act on (reply to, react to, repost). A note can be on
+    /// screen without being in the store: a repost carries its original
+    /// inside it, and that is what the column shows. So: the store, then a
+    /// repost we hold that carries it (kept from then on), then relays.
+    pub async fn wanted(self: &Arc<Self>, id: &EventId) -> Option<Event> {
+        if let Some(found) = self.event(id).await {
+            return Some(found);
+        }
+        let reposts = Filter::new().kinds([Kind::Repost, Kind::GenericRepost]).event(*id);
+        for repost in
+            self.store.query(reposts).await.map(|found| found.into_iter().collect::<Vec<_>>()).unwrap_or_default()
+        {
+            if let Ok(inner) = Event::from_json(&repost.content)
+                && inner.id == *id
+                && inner.verify().is_ok()
+            {
+                let _ = self.store.save_event(&inner).await;
+                return Some(inner);
+            }
+        }
+        self.fetch_by_ids(&[*id], &[]).await.into_iter().find(|e| e.id == *id)
+    }
+
     /// A new short note.
     pub async fn post_note(
         self: &Arc<Self>,
@@ -455,8 +478,12 @@ impl Core {
     }
 
     /// A NIP-22 comment on `parent`, rooted where its thread is rooted.
-    pub(crate) async fn comment_builder(&self, parent: &EventId, content: &str) -> Result<EventBuilder, CoreError> {
-        let parent = self.event(parent).await.ok_or(CoreError::NotFound)?;
+    pub(crate) async fn comment_builder(
+        self: &Arc<Self>,
+        parent: &EventId,
+        content: &str,
+    ) -> Result<EventBuilder, CoreError> {
+        let parent = self.wanted(parent).await.ok_or(CoreError::NotFound)?;
         let target = |e: &Event| CommentTarget::event(e.id, e.kind, Some(e.pubkey), None);
         // The thread's root: a comment's root scope, a kind 1 reply's NIP-10
         // root, or the parent itself.
@@ -529,14 +556,14 @@ impl Core {
 
     /// React to an event ("+" is a like).
     pub async fn react(self: &Arc<Self>, target: &EventId, reaction: &str) -> Result<Published, CoreError> {
-        let target = self.event(target).await.ok_or(CoreError::NotFound)?;
+        let target = self.wanted(target).await.ok_or(CoreError::NotFound)?;
         let builder = ReactionBuilder::new(ReactionTarget::new(&target, None), reaction).into_event_builder();
         self.publish(builder, PowChoice::Off, MiningJob::new()).await
     }
 
     /// Repost an event (kind 6 for notes, 16 for anything else).
     pub async fn repost(self: &Arc<Self>, target: &EventId) -> Result<Published, CoreError> {
-        let target = self.event(target).await.ok_or(CoreError::NotFound)?;
+        let target = self.wanted(target).await.ok_or(CoreError::NotFound)?;
         let builder = RepostBuilder::new(&target).into_event_builder();
         self.publish(builder, PowChoice::Off, MiningJob::new()).await
     }
