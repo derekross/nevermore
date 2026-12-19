@@ -12,6 +12,11 @@ pub struct Who {
     pub pubkey: String,
     pub name: String,
     pub picture: String,
+    /// Their picture loads by itself: you, someone you follow, or your
+    /// network if you chose that. A stranger's picture is fetched from a
+    /// server of their choosing, which tells them where you are and when
+    /// you looked.
+    pub media: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -61,6 +66,7 @@ impl Mobile {
         let pks: Vec<PublicKey> =
             list.iter().flat_map(|c| c.people.iter()).filter_map(|h| PublicKey::from_hex(h).ok()).collect();
         let who = nm_view::widgets::people(&self.core, &pks).await;
+        let trusted = self.core.media_trusted().await;
         let person = |hex: &String| {
             let found = PublicKey::from_hex(hex).ok().and_then(|pk| who.get(&pk).cloned().map(|w| (pk, w)));
             match found {
@@ -68,8 +74,14 @@ impl Mobile {
                     pubkey: hex.clone(),
                     name: if name.is_empty() { nm_view::rows::short_npub(&pk) } else { name },
                     picture,
+                    media: trusted.contains(&pk),
                 },
-                None => Who { pubkey: hex.clone(), name: hex.chars().take(8).collect(), picture: String::new() },
+                None => Who {
+                    pubkey: hex.clone(),
+                    name: hex.chars().take(8).collect(),
+                    picture: String::new(),
+                    media: false,
+                },
             }
         };
         list.into_iter()

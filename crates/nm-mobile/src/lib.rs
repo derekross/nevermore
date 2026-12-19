@@ -122,6 +122,9 @@ impl Mobile {
         secrets: Arc<dyn SecretStore>,
     ) -> Result<Arc<Self>, MobileError> {
         nm_core::install_tls_provider();
+        // Message attachments you open are decrypted into a folder of the
+        // app's own, emptied at each start and at sign-out.
+        nm_core::dms::keep_opened_files_in(PathBuf::from(&data_dir).join("opened-files"));
         let mut config = Config::new(Paths { data: PathBuf::from(data_dir) });
         if !relays.is_empty() {
             config.relays = relays;
@@ -146,6 +149,12 @@ impl Mobile {
     /// The account from last time, if its signer still answers.
     pub async fn restore_session(&self) -> Result<Option<String>, MobileError> {
         Ok(self.core.restore_session().await.map_err(failed)?.map(|pk| pk.to_hex()))
+    }
+
+    /// The same for background work (a notification check, a reply from
+    /// the shade): the signer is reconnected and nothing else is fetched.
+    pub async fn restore_session_quietly(&self) -> Result<Option<String>, MobileError> {
+        Ok(self.core.restore_session_quietly().await.map_err(failed)?.map(|pk| pk.to_hex()))
     }
 
     /// Sign in with a `bunker://` link. Returns the account's public key (hex).

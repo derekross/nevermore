@@ -62,12 +62,24 @@ impl Uploaded {
     }
 }
 
+/// What a file is, by how it starts (JPEG, PNG or WebP): a name or a
+/// declared type can be wrong, and a mislabelled photo kept its metadata.
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
 /// Remove metadata (EXIF incl. GPS, XMP, comments) from JPEG, PNG and WebP.
-/// Other files pass through unchanged.
+/// Other files pass through unchanged (the phone turns its other photo
+/// formats into JPEG before they get here; video is not touched).
 pub fn strip_metadata(bytes: Vec<u8>, mime: &str) -> Vec<u8> {
     use img_parts::{ImageEXIF, ImageICC};
     let input = bytes::Bytes::from(bytes.clone());
-    let out = match mime {
+    let out = match sniff(&bytes).unwrap_or(mime) {
         "image/jpeg" => img_parts::jpeg::Jpeg::from_bytes(input).ok().map(|mut j| {
             j.set_exif(None);
             j.segments_mut().retain(|s| !matches!(s.marker(), 0xE1 | 0xFE)); // APP1 (EXIF/XMP), comments
@@ -99,6 +111,8 @@ pub fn mime_for(name: &str) -> String {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "avif" => "image/avif",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
         "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
         "mov" => "video/quicktime",

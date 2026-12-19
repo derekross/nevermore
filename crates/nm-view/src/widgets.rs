@@ -80,12 +80,16 @@ pub async fn compute(core: &Arc<Core>, kind: &str, utc_offset: i64) -> Result<Va
             let s = core.suggest_people(12).await;
             let pks: Vec<PublicKey> = s.iter().filter_map(|x| PublicKey::from_hex(&x.pubkey).ok()).collect();
             let who = people(core, &pks).await;
+            // Suggestions are people you don't follow: their pictures load
+            // only if your network's do (Settings › Media).
+            let trusted = trusted_set(core).await;
             Ok(json!(
                 s.iter()
                     .zip(&pks)
                     .map(|(x, pk)| {
                         let mut p = person(&who, pk);
                         p["followed_by"] = json!(x.followed_by);
+                        p["media"] = json!(trusted.contains(pk));
                         p
                     })
                     .collect::<Vec<_>>()

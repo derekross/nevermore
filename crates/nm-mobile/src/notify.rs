@@ -28,18 +28,28 @@ pub struct Notice {
 #[uniffi::export(async_runtime = "tokio")]
 impl Mobile {
     /// Replies, mentions, likes, reposts and zaps for the account after
-    /// `since`, newest first. Asks the relays and waits up to `wait_secs`
-    /// for answers. Leaves out what the Notifications column would hide or
-    /// collapse (muted people, spam), and your own events.
+    /// `since`, newest first. Asks the relays once for what's new and is
+    /// done when they've answered, or after `wait_secs` at most. Leaves
+    /// out what the Notifications column would hide or collapse (muted
+    /// people, spam), and your own events.
     pub async fn new_notifications(&self, since: u64, wait_secs: u32) -> Result<Vec<Notice>, MobileError> {
         let core = &self.core;
-        let me = core.account().await.ok_or_else(|| MobileError::Failed("Not signed in".into()))?;
+        if core.account().await.is_none() {
+            return Err(MobileError::Failed("Not signed in".into()));
+        }
         let kind = FeedKind::Notifications;
-        let feed = core.open_feed(kind.clone()).await.map_err(failed)?;
-        tokio::time::sleep(Duration::from_secs(u64::from(wait_secs.min(60)))).await;
-        let page = core.feed_page(&feed, None, 100).await;
-        core.close_feed(&feed).await;
-        let fresh: Vec<Event> = page.into_iter().filter(|e| e.created_at.as_secs() > since && e.pubkey != me).collect();
+        // The app may be resting (off screen, disconnected): connect for
+        // this one question. Whoever called decides whether to rest again.
+        // (`nudge` wakes a resting core, and otherwise only brings back
+        // relays that are out: good connections are left alone.)
+        core.nudge().await;
+        if !core.connected_within(Duration::from_secs(10)).await {
+            return Err(MobileError::Failed("No relay answered".into()));
+        }
+        // The first relay is up; the others get a moment to follow.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let wait = Duration::from_secs(u64::from(wait_secs.clamp(3, 60)));
+        let fresh: Vec<Event> = core.notifications_since(Timestamp::from(since), wait).await;
         let rows = nm_view::column::judged_rows(core, &kind, &fresh).await;
         let authors: Vec<PublicKey> = rows.iter().map(|r| r.author).collect();
         let profiles = core.ensure_profiles(&authors).await;

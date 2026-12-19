@@ -290,6 +290,22 @@ impl Mobile {
         self.core.wake().await;
     }
 
+    /// The app has left the screen: disconnect from the relays until
+    /// `wake`, so nothing is fetched for a screen nobody is looking at.
+    pub async fn rest(&self) {
+        self.core.rest().await;
+    }
+
+    /// The app left the screen (true) or is back on it (false): while
+    /// away, connections that die are not remade until something asks.
+    pub fn set_away(&self, away: bool) {
+        self.core.set_away(away);
+    }
+
+    pub fn resting(&self) -> bool {
+        self.core.resting()
+    }
+
     /// Someone asked for what's new: any relay that isn't connected is
     /// tried again now. The connected ones are left alone.
     pub async fn nudge(&self) {

@@ -735,9 +735,33 @@ fn decrypt_file(key: &[u8], nonce: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// A folder only you can open, in memory where the system has one.
+/// Where opened message files go when the app says (see `keep_opened_files_in`).
+static OPENED_FILES: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Keep opened (decrypted) message files in `dir`, emptied now and at
+/// sign-out. For the phone: an Android app has no runtime or temp folder
+/// it can write to, so attachments couldn't be opened at all there, and
+/// nothing would have cleaned them up either.
+pub fn keep_opened_files_in(dir: std::path::PathBuf) {
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = OPENED_FILES.set(dir);
+}
+
+/// Delete the opened message files (the app's own folder only).
+pub fn forget_opened_files() {
+    if let Some(dir) = OPENED_FILES.get() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 fn private_files_dir() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("nevermore-files");
+    let dir = match OPENED_FILES.get() {
+        Some(dir) => dir.clone(),
+        None => std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("nevermore-files"),
+    };
     std::fs::create_dir_all(&dir).ok()?;
     #[cfg(unix)]
     {

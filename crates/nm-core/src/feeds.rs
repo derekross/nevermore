@@ -195,6 +195,27 @@ pub fn resolve_link(link: &str) -> Option<LinkTarget> {
 
 /// NIP-A0 voice notes: a root message and a reply (NIP-22 shaped).
 /// What counts as a notification: things that tag you.
+impl Core {
+    /// What happened to the account after `since`, asked of the relays
+    /// once: one request for only what's new, answered and done, with no
+    /// subscription left open. For the phone's background check, which
+    /// used to open the whole Notifications column (a week of it, every
+    /// quarter of an hour) and wait a fixed time for it to fill.
+    pub async fn notifications_since(self: &Arc<Self>, since: Timestamp, wait: Duration) -> Vec<Event> {
+        let Some(account) = self.account().await else { return Vec::new() };
+        // One second back: `since` is the newest already seen, and a relay
+        // may hold another from that same second.
+        let filter = notification_filter(account).since(Timestamp::from(since.as_secs().saturating_sub(1))).limit(100);
+        match self.client.fetch_events(filter).timeout(wait).await {
+            Ok(events) => events.into_iter().filter(|e| e.created_at > since && e.pubkey != account).collect(),
+            Err(e) => {
+                tracing::debug!("checking for notifications failed: {e}");
+                Vec::new()
+            }
+        }
+    }
+}
+
 fn notification_filter(account: PublicKey) -> Filter {
     Filter::new().pubkey(account).kinds([
         Kind::TextNote,
@@ -862,12 +883,47 @@ pub fn display_name(profile: &Event) -> Option<String> {
     meta.display_name
         .filter(|s| !s.trim().is_empty())
         .or(meta.name.filter(|s| !s.trim().is_empty()))
-        .map(|s| s.trim().chars().take(64).collect())
+        .map(|s| plain_name(&s))
+        .filter(|s| !s.is_empty())
+}
+
+/// A name as it is shown: on one line, without the invisible characters
+/// that reorder text or hide in it. Names are set by their owners and are
+/// placed inside our own sentences ("… reposted", "Zap …"), where a
+/// right-to-left override or a zero-width character lets one name pass
+/// for another or rearrange the line around it.
+fn plain_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in name.chars() {
+        let invisible = matches!(
+            c,
+            '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{061c}'
+        );
+        if c.is_whitespace() || c == '\u{2028}' || c == '\u{2029}' {
+            gap = !out.is_empty();
+        } else if !c.is_control() && !invisible {
+            if gap {
+                out.push(' ');
+                gap = false;
+            }
+            out.push(c);
+        }
+    }
+    out.chars().take(64).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_lose_their_invisible_characters() {
+        // A right-to-left override, a zero-width space and a line break.
+        assert_eq!(plain_name("  Ed\u{202e}gar\u{200b} \n Poe "), "Edgar Poe");
+        assert_eq!(plain_name("\u{202e}\u{200b}"), "");
+        assert_eq!(plain_name("حسن"), "حسن");
+    }
 
     #[test]
     fn resolves_links_and_refuses_secret_keys() {

@@ -67,6 +67,7 @@ impl Mobile {
         let m = self.core.mutes().await;
         let pks: Vec<PublicKey> = m.people.iter().copied().collect();
         let who = nm_view::widgets::people(&self.core, &pks).await;
+        let trusted = self.core.media_trusted().await;
         let mut people: Vec<Who> = pks
             .iter()
             .map(|pk| {
@@ -75,6 +76,7 @@ impl Mobile {
                     pubkey: pk.to_hex(),
                     name: if name.is_empty() { nm_view::rows::short_npub(pk) } else { name },
                     picture,
+                    media: trusted.contains(pk),
                 }
             })
             .collect();

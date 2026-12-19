@@ -223,6 +223,12 @@ pub struct Core {
     /// When the relay connections were last all made afresh (see `wake`).
     /// Relays being brought back right now, so a second wake leaves them be.
     waking: std::sync::Mutex<std::collections::HashSet<RelayUrl>>,
+    /// The relays `rest` disconnected, for `wake` to bring back. Not empty:
+    /// the app is resting (off screen), and nothing reconnects by itself.
+    rested: std::sync::Mutex<std::collections::HashSet<RelayUrl>>,
+    /// The phone's app is off the screen: dead connections are left dead
+    /// until it comes back or something asks for the relays.
+    away: std::sync::atomic::AtomicBool,
     blocked_relays: relays::BlockedRelays,
     store: Store,
     keyring: Arc<Keyring>,
@@ -362,6 +368,8 @@ impl Core {
             client,
             write_relays: Default::default(),
             waking: Default::default(),
+            rested: Default::default(),
+            away: Default::default(),
             blocked_relays,
             store,
             keyring: Arc::new(keyring),
@@ -475,6 +483,7 @@ impl Core {
         let mut accounts = self.accounts.write().await;
         accounts.remove(&account);
         accounts.save(&self.store).await?;
+        crate::dms::forget_opened_files();
         // Its wallet goes with it (each account has its own).
         let _ = self.keyring.delete(&nm_keyring::Secret::WalletConnection { account: account.to_hex() });
         let _ = self.events.send(CoreEvent::SignedOut);
@@ -482,6 +491,26 @@ impl Core {
     }
 
     pub(crate) async fn signed_in(self: &Arc<Self>, signer: RemoteSigner) -> PublicKey {
+        self.signed_in_as(signer, true).await
+    }
+
+    /// Reconnect the last account's signer and nothing more: its lists and
+    /// its network aren't fetched again. For the phone's background work (a
+    /// check for notifications, a reply from the shade), which runs every
+    /// few minutes and must stay cheap. Lists can't be edited in a session
+    /// started this way; opening the app restores the session in full.
+    pub async fn restore_session_quietly(self: &Arc<Self>) -> Result<Option<PublicKey>, CoreError> {
+        if let Some(account) = self.account().await {
+            return Ok(Some(account));
+        }
+        let Some(active) = self.accounts.read().await.active() else { return Ok(None) };
+        match nm_signer::restore(&active, &self.keyring, nm_signer::DEFAULT_TIMEOUT, self.device_signer()).await? {
+            Some(signer) => Ok(Some(self.signed_in_as(signer, false).await)),
+            None => Ok(None),
+        }
+    }
+
+    async fn signed_in_as(self: &Arc<Self>, signer: RemoteSigner, refresh: bool) -> PublicKey {
         let account = signer.account();
         // A new session: no list may be edited until this account's are in.
         *self.lists_loaded.write().await = None;
@@ -497,8 +526,10 @@ impl Core {
         }
         let _ = self.events.send(CoreEvent::SignedIn(account));
         // Fetch the account's own profile, follows and relay lists in the background.
-        let core = self.clone();
-        tokio::spawn(async move { core.refresh_account(account).await });
+        if refresh {
+            let core = self.clone();
+            tokio::spawn(async move { core.refresh_account(account).await });
+        }
         account
     }
 

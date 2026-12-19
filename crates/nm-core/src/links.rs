@@ -133,7 +133,14 @@ pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
         .unwrap_or_default();
     LinkPreview {
         url: url.to_string(),
-        site: get(&["og:site_name"]).or(host).unwrap_or_default(),
+        // Where the link really goes is always shown: a page chooses its own
+        // "site name", and could call itself anything.
+        site: match (get(&["og:site_name"]), host) {
+            (Some(name), Some(host)) if !name.eq_ignore_ascii_case(&host) => format!("{} · {host}", clip(&name, 40)),
+            (_, Some(host)) => host,
+            (Some(name), None) => clip(&name, 40),
+            (None, None) => String::new(),
+        },
         title: clip(&get(&["og:title", "twitter:title"]).or(title_tag).unwrap_or_default(), 200),
         description: clip(&get(&["og:description", "twitter:description", "description"]).unwrap_or_default(), 300),
         image,
@@ -268,7 +275,10 @@ mod tests {
         assert_eq!(p.title, "Nostr & you");
         assert_eq!(p.description, "A protocol.");
         assert_eq!(p.image, "https://example.com/img/card.png");
-        assert_eq!(p.site, "Example");
+        // The page's own name for itself, and always where it really is.
+        assert_eq!(p.site, "Example · example.com");
+        let liar = parse_page("https://evil.example/", r#"<meta property="og:site_name" content="mybank.com">"#);
+        assert_eq!(liar.site, "mybank.com · evil.example");
         let bare = parse_page("https://www.plain.org/", "<title>Just a title</title>");
         assert_eq!((bare.title.as_str(), bare.site.as_str()), ("Just a title", "plain.org"));
         // Plain-http images are dropped.

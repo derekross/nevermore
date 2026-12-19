@@ -465,25 +465,88 @@ impl Core {
     /// minute). Meanwhile nothing new arrives and what's on screen is old.
     /// Each relay asks again for what it was subscribed to once it's back.
     pub async fn wake(self: &Arc<Self>) {
-        self.bring_back(true).await;
+        let rested = std::mem::take(&mut *self.rested.lock().expect("not poisoned"));
+        self.bring_back(true, &rested).await;
+    }
+
+    /// Disconnect from every relay and stay that way until `wake`. For a
+    /// phone whose app has left the screen: connections kept open there
+    /// cost battery and data for notes nobody is looking at. Subscriptions
+    /// are remembered and asked for again on `wake`.
+    pub async fn rest(self: &Arc<Self>) {
+        let relays = self.client.relays().all().await;
+        let mut rested = Vec::new();
+        for (url, relay) in relays {
+            if matches!(
+                relay.status(),
+                RelayStatus::Connected | RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected
+            ) {
+                rested.push(url);
+            }
+        }
+        // Marked first: nothing may bring one back between here and the last disconnect.
+        self.rested.lock().expect("not poisoned").extend(rested.iter().cloned());
+        for url in &rested {
+            if let Ok(Some(relay)) = self.client.relay(url).await {
+                relay.disconnect();
+            }
+        }
+        tracing::info!("resting: disconnected from {} relays", rested.len());
+    }
+
+    /// The phone's app left the screen (true) or came back (false). While
+    /// it's away nothing reconnects by itself: Android freezes the app and
+    /// closes its connections within seconds, and thaws it now and then;
+    /// making every connection afresh at each thaw, for a screen nobody is
+    /// looking at, is what cost battery and data.
+    pub fn set_away(&self, away: bool) {
+        self.away.store(away, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Is the app resting (`rest` was called and `wake` hasn't been since)?
+    pub fn resting(&self) -> bool {
+        !self.rested.lock().expect("not poisoned").is_empty()
+    }
+
+    /// Wait until a relay is connected, up to `within`. True if one is.
+    pub async fn connected_within(&self, within: Duration) -> bool {
+        let started = std::time::Instant::now();
+        loop {
+            let relays = self.client.relays().all().await;
+            if relays.values().any(|r| r.status() == RelayStatus::Connected) {
+                return true;
+            }
+            if started.elapsed() >= within {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
     }
 
     /// Bring back only the relays that aren't connected; the others are left
     /// alone. For when someone asks for what's new and a relay is still out.
     pub async fn nudge(self: &Arc<Self>) {
-        self.bring_back(false).await;
+        if self.resting() {
+            // Someone is asking for what's new: that is being on screen.
+            return self.wake().await;
+        }
+        self.bring_back(false, &Default::default()).await;
     }
 
     /// Returns once the relays are on their way; each is seen through to a
     /// connection in the background.
-    async fn bring_back(self: &Arc<Self>, all: bool) {
+    /// `rested`: relays `rest` disconnected, to be connected again.
+    async fn bring_back(self: &Arc<Self>, all: bool, rested: &std::collections::HashSet<RelayUrl>) {
         let relays = self.client.relays().all().await;
         let mut count = 0;
         for (url, relay) in relays {
             let wanted = match relay.status() {
                 RelayStatus::Connected => all,
                 RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected => true,
-                // Stopped on purpose, or never started.
+                // Stopped by `rest`, which has just been called off. A relay
+                // stopped for another reason stays stopped.
+                RelayStatus::Terminated => rested.contains(&url),
+                // Banned, shut down, or never started.
                 _ => false,
             };
             // One at a time for each relay, however many things noticed.
@@ -517,6 +580,14 @@ impl Core {
             loop {
                 tokio::time::sleep(tick).await;
                 let now = std::time::SystemTime::now();
+                // Resting: the app is off screen and chose to be disconnected.
+                // Whoever needs the relays next (the app coming back, the
+                // background check) wakes them itself.
+                if self.resting() || self.away.load(std::sync::atomic::Ordering::Relaxed) {
+                    last = now;
+                    out.clear();
+                    continue;
+                }
                 if now.duration_since(last).is_ok_and(|gap| gap > Duration::from_secs(45)) {
                     self.wake().await;
                     out.clear();
@@ -564,7 +635,8 @@ async fn see_through(relay: &Relay) {
             match relay.status() {
                 RelayStatus::Connected => return,
                 // Someone stopped or removed it meanwhile.
-                RelayStatus::Banned | RelayStatus::Shutdown | RelayStatus::Sleeping => return,
+                // (Terminated: `rest` disconnected it while this was trying.)
+                RelayStatus::Banned | RelayStatus::Shutdown | RelayStatus::Sleeping | RelayStatus::Terminated => return,
                 // Failed already: the next try comes when this one's time is up.
                 RelayStatus::Disconnected if waited >= Duration::from_secs(gap) => break,
                 // Still trying: a slow network gets a fair while before it's cut short.

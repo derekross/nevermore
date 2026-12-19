@@ -341,6 +341,72 @@ async fn waking_reconnects_and_subscriptions_carry_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Resting (the phone's app off screen) disconnects and stays that way;
+/// waking brings the relay and its subscription back; and the background
+/// check's "what's new since" asks once and gets only what's newer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn resting_stays_disconnected_until_woken() {
+    let relay = common::start_relay();
+    let me = Keys::generate();
+    let friend = Keys::generate();
+    let (_bunker, link) = common::start_signer(&me, &relay.url);
+    let dir = std::env::temp_dir().join(format!("nm-rest-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config =
+        Config { paths: Paths { data: dir.clone() }, relays: vec![relay.url.clone()], discovery_relays: vec![] };
+    let core = Core::start(config, Keyring::in_memory()).await.unwrap();
+    common::sign_in(&core, &link).await;
+    core.client().subscribe(Filter::new().author(friend.public_key()).kind(Kind::TextNote)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let url = RelayUrl::parse(&relay.url).unwrap();
+    let status = || async { core.client().relay(&url).await.unwrap().expect("still there").status() };
+
+    core.rest().await;
+    assert!(core.resting());
+    // Longer than the watch's tick, which must leave a resting relay alone.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_ne!(status().await, RelayStatus::Connected, "still disconnected while resting");
+
+    // Things that happen meanwhile: a note from a friend, and two mentions.
+    let seeder = common::client(&relay.url).await;
+    let note = EventBuilder::new(Kind::TextNote, "while you rested").finalize(&friend).unwrap();
+    seeder.send_event(&note).await.unwrap();
+    let old = EventBuilder::new(Kind::TextNote, "an old mention")
+        .tag(Tag::public_key(me.public_key()))
+        .custom_created_at(Timestamp::from(Timestamp::now().as_secs() - 3600))
+        .finalize(&friend)
+        .unwrap();
+    let new = EventBuilder::new(Kind::TextNote, "a new mention")
+        .tag(Tag::public_key(me.public_key()))
+        .finalize(&friend)
+        .unwrap();
+    seeder.send_event(&old).await.unwrap();
+    seeder.send_event(&new).await.unwrap();
+
+    // Asking for what's new wakes it.
+    core.nudge().await;
+    assert!(!core.resting());
+    assert!(core.connected_within(Duration::from_secs(10)).await, "connected again");
+    let since = Timestamp::from(Timestamp::now().as_secs() - 600);
+    let found = core.notifications_since(since, Duration::from_secs(5)).await;
+    let ids: Vec<EventId> = found.iter().map(|e| e.id).collect();
+    assert!(ids.contains(&new.id), "the new mention is found");
+    assert!(!ids.contains(&old.id), "the one from before `since` is not");
+
+    let mut arrived = false;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if core.event(&note.id).await.is_some() {
+            arrived = true;
+            break;
+        }
+    }
+    assert!(arrived, "the subscription from before resting delivers what was missed");
+    core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A relay reached through a pipe that can go dead: connections made before
 /// `freeze` stay open but carry nothing more, as after a phone slept. With
 /// `down`, new connections are taken and ignored too (no network yet).
