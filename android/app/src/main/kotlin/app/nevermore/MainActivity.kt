@@ -71,17 +71,40 @@ class MainActivity : ComponentActivity() {
         if (debug && intent.getBooleanExtra("check", false)) NotifyWorker.checkNow(applicationContext)
         asked(intent)
         watchNetwork()
+        // Recordings from a composer that was left (or an app that was
+        // closed) mid-way: nothing refers to them at a fresh start.
+        if (savedInstanceState == null) {
+            Thread {
+                runCatching { cacheDir.listFiles { f -> f.name.startsWith("voice-") && f.name.endsWith(".m4a") }?.forEach { it.delete() } }
+            }.start()
+        }
         setContent {
             NevermoreTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     App(signer, link, onSignedIn = {
                         NotifyWorker.schedule(applicationContext)
-                        if (Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        // Asked once, after saying what for (see NotifyAsk).
+                        wantsNotifyAsk.value = Build.VERSION.SDK_INT >= 33 &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                            !getSharedPreferences("private", MODE_PRIVATE).getBoolean("asked-notify", false)
                     })
+                    val asking by wantsNotifyAsk
+                    if (asking) {
+                        val answered = { getSharedPreferences("private", MODE_PRIVATE).edit().putBoolean("asked-notify", true).apply(); wantsNotifyAsk.value = false }
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = answered,
+                            title = { Text("Notifications?") },
+                            text = { Text("Nevermore can tell you about replies, mentions, zaps and messages. It checks about every 15 minutes, so they aren't instant. You choose which kinds in Settings › Posting & alerts.") },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = { answered(); askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Turn on") } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = answered) { Text("Not now") } },
+                        )
+                    }
                 }
             }
         }
     }
+
+    private val wantsNotifyAsk = androidx.compose.runtime.mutableStateOf(false)
 
     /** Tapping a notification while the app is open arrives here. */
     override fun onNewIntent(intent: Intent) {
@@ -95,6 +118,8 @@ class MainActivity : ComponentActivity() {
         val id = intent?.getStringExtra(NotifyWorker.OPEN) ?: return
         // Once: turning the phone shouldn't open it again.
         intent.removeExtra(NotifyWorker.OPEN)
+        // From one of our own notifications, not another app's intent.
+        if (intent.getStringExtra("token") != Engine.token(this)) return
         if (id.length == 64 && id.all { it in "0123456789abcdef" }) Engine.asked.value = id
     }
 
@@ -251,6 +276,7 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var waiting by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var error by remember { mutableStateOf("") }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
@@ -258,11 +284,7 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
     ) {
         // The link to a remote signer carries a secret: this screen stays out
         // of screenshots, screen recordings and the recent-apps picture.
-        val window = (LocalContext.current as? android.app.Activity)?.window
-        androidx.compose.runtime.DisposableEffect(window) {
-            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-            onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-        }
+        KeptPrivate()
         val context = LocalContext.current
         Text("Nevermore", style = MaterialTheme.typography.headlineSmall)
         Text(
@@ -296,11 +318,13 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
                 onClick = {
                     busy = true
                     error = ""
-                    scope.launch {
+                    waiting = scope.launch {
                         try {
                             // The signer app opens; this waits off the main thread.
                             val account = withContext(Dispatchers.IO) { signer.askForAccount(app) }
                             done(core.signInWithPhoneSigner(account))
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             error = e.said("Sign-in failed")
                             busy = false
@@ -324,9 +348,11 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
             enabled = !busy && link.isNotBlank(),
             onClick = {
                 busy = true
-                scope.launch {
+                waiting = scope.launch {
                     try {
                         done(core.signInWithBunker(link.trim()))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         error = e.said("Sign-in failed")
                         busy = false
@@ -334,5 +360,11 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
                 }
             },
         ) { Text(if (busy) "Signing in…" else "Sign in") }
+        if (busy) {
+            // A signer can take minutes to answer (it may be waiting for you
+            // to approve on another device), or never: there's a way out.
+            Text("Waiting for your signer. If it's asking you to approve, answer it there.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            androidx.compose.material3.TextButton(onClick = { waiting?.cancel(); waiting = null; busy = false }) { Text("Cancel") }
+        }
     }
 }

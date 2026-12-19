@@ -122,6 +122,7 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     // Each its own, or Android would hand every tap the same note.
                     .setData(android.net.Uri.parse("nevermore://note/${card.open}"))
                     .putExtra(OPEN, card.open)
+                    .putExtra("token", Engine.token(context))
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )

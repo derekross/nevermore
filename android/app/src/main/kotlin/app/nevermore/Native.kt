@@ -13,8 +13,19 @@ object Native {
     external fun init(context: Context): Boolean
 }
 
-/** What went wrong, in the core's own words. */
+/** Something that went wrong, said in words meant to be read. */
+class Said(val words: String) : Exception(words)
+
+/**
+ * What went wrong: in the core's words or the app's own, otherwise
+ * `fallback`. Anything else's message ("java.net.SocketException: …") is
+ * for the log, not for the screen.
+ */
 fun Throwable.said(fallback: String): String = when (this) {
     is uniffi.nm_mobile.MobileException.Failed -> v1
-    else -> message ?: fallback
+    is Said -> words
+    else -> {
+        android.util.Log.w("nevermore", fallback, this)
+        fallback
+    }
 }

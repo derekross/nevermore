@@ -68,8 +68,14 @@ fun age(postedAt: ULong): String {
 
 @Composable
 private fun noteText(pieces: List<Piece>, session: Session): AnnotatedString {
-    val link = SpanStyle(color = Skin.link)
-    val mention = SpanStyle(color = Skin.link, fontWeight = FontWeight.SemiBold)
+    val colour = Skin.link
+    // Built once for a note (and again if the theme changes), not at every redraw.
+    return remember(pieces, colour, session) { styled(pieces, session, colour) }
+}
+
+private fun styled(pieces: List<Piece>, session: Session, colour: androidx.compose.ui.graphics.Color): AnnotatedString {
+    val link = SpanStyle(color = colour)
+    val mention = SpanStyle(color = colour, fontWeight = FontWeight.SemiBold)
     return buildAnnotatedString {
         for (piece in pieces) when (piece) {
             is Piece.Text -> append(piece.text)
@@ -244,7 +250,7 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                 // Kinds beyond notes are drawn as a card.
                 if (row.card.isNotEmpty()) KindCard(row.card, row.autoload, if (live) row.id else "")
                 if (row.autoload || loadMedia || Skin.strangerMedia) {
-                    Pictures(row.images)
+                    Pictures(row.images, row.shapes)
                     // The first link's card, when there's no picture or video saying it already.
                     if (row.link.isNotEmpty() && row.images.isEmpty() && row.videos.isEmpty() && row.card.isEmpty()) LinkCard(row.link)
                 } else if (row.images.isNotEmpty()) {

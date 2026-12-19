@@ -1,5 +1,6 @@
 package app.nevermore
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
 import android.content.Context
 import android.os.Build
@@ -48,7 +49,8 @@ class Look(
     /** This skin with your accent colour (links a little lighter, as on the desktop). */
     fun accented(c: Color) = Look(
         bg, raised, line, text, muted,
-        link = lerp(c, Color.White, 0.3f), accent = c, onAccent = if (c.luminance() > 0.25f) Color(0xFF08070B) else Color.White,
+        link = lerp(c, Color.White, 0.3f), accent = c, // (0.18 is where dark text and white text contrast equally.)
+        onAccent = if (c.luminance() > 0.18f) Color(0xFF08070B) else Color.White,
         danger = danger, display = display, body = body, radius = radius, dark = dark,
     )
 }
@@ -259,4 +261,26 @@ fun NevermoreTheme(content: @Composable () -> Unit) {
 }
 
 /** For fields you write sentences in: the keyboard starts each one with a capital. */
+/**
+ * Work that repeats for as long as a screen is open, but only while the app
+ * is on screen: it stops when you leave and starts again when you're back.
+ */
+@Composable
+fun WhileShown(vararg keys: Any?, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.LaunchedEffect(owner, *keys) {
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED, block)
+    }
+}
+
+/** While this is shown, the screen stays out of screenshots, recordings and the recent-apps picture. */
+@Composable
+fun KeptPrivate() {
+    val window = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window
+    androidx.compose.runtime.DisposableEffect(window) {
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
 val Prose = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences)

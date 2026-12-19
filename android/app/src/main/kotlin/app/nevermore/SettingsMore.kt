@@ -1,5 +1,6 @@
 package app.nevermore
 
+import androidx.compose.material3.OutlinedButton
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.border
@@ -62,8 +63,13 @@ internal fun RelaysPage() {
     var error by remember { mutableStateOf("") }
     var round by remember { mutableIntStateOf(0) }
     LaunchedEffect(round) { lists = runCatching { session.core.relayLists() }.getOrNull() ?: lists }
-    val edit: (String, String, Boolean) -> Unit = { list, url, add ->
+    val edit: (String, String, Boolean) -> Unit = edit@{ list, url, add ->
         error = ""
+        val host = url.substringAfter("://").substringBefore('/').substringBefore(':')
+        if (add && url.startsWith("ws://", ignoreCase = true) && !host.endsWith(".onion") && !BuildConfig.DEBUG) {
+            error = "$url is not encrypted (ws://): anyone on the network between you and it could read and change what's sent. Use its wss:// address."
+            return@edit
+        }
         session.scope.launch {
             runCatching { session.core.editRelayList(list, url, add) }.onFailure { error = it.said("That change didn't go through") }
             round++
@@ -173,8 +179,22 @@ internal fun RelaysPage() {
                 "onion" -> ".onion relays through ${p.runningAddress}"
                 else -> "no proxy"
             }
-            if (saved || p.mode != p.running || (p.mode != "off" && p.address != p.runningAddress)) Hint("Saved. Close and reopen Nevermore to use it (in use now: $now).")
-            else Hint("In use now: $now.")
+            if (p.mode != p.running || (p.mode != "off" && p.address != p.runningAddress)) {
+                val context = LocalContext.current
+                Text(
+                    "Saved, but not in use yet: connections still go by $now until Nevermore restarts.",
+                    color = Skin.danger, style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(onClick = {
+                    // A fresh start of the whole app: the proxy is read once, when the core starts.
+                    val again = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                        ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    if (again != null) {
+                        context.startActivity(again)
+                        Runtime.getRuntime().exit(0)
+                    }
+                }) { Text("Restart now") }
+            } else Hint("In use now: $now.")
         }
     }
 }
@@ -194,12 +214,25 @@ internal fun WalletPage() {
                 Text("A wallet is connected" + (w.alias?.let { " ($it)" } ?: "") + ".", style = MaterialTheme.typography.bodyLarge)
                 w.balanceSats?.let { Text("Balance: $it sats") }
                 Text("Zapped today: ${w.spentToday} sats", color = Skin.muted)
-                TextButton(onClick = {
-                    session.scope.launch {
-                        runCatching { session.core.disconnectWallet() }
-                        wallet = session.core.wallet()
-                    }
-                }) { Text("Disconnect wallet", color = Skin.danger) }
+                var leaving by remember { mutableStateOf(false) }
+                TextButton(onClick = { leaving = true }) { Text("Disconnect wallet", color = Skin.danger) }
+                if (leaving) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { leaving = false },
+                        title = { Text("Disconnect this wallet?") },
+                        text = { Text("Nevermore forgets the connection: to zap again you'll paste a connection string from your wallet. Your wallet and its balance aren't touched.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                leaving = false
+                                session.scope.launch {
+                                    runCatching { session.core.disconnectWallet() }
+                                    wallet = session.core.wallet()
+                                }
+                            }) { Text("Disconnect", color = Skin.danger) }
+                        },
+                        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Keep it") } },
+                    )
+                }
             }
         }
         val prefs = session.prefs

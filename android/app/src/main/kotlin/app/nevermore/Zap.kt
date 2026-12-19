@@ -35,6 +35,8 @@ fun WalletConnect(done: (Wallet) -> Unit) {
     var uri by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    // The string can spend from your wallet.
+    KeptPrivate()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             "Zaps are paid by a wallet you connect. In your wallet, make a connection for Nevermore (Nostr Wallet Connect) with a spending limit, and paste its string here. It's kept in this phone's secure storage.",

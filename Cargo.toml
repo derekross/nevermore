@@ -32,3 +32,21 @@ dirs = "7"
 [profile.release]
 lto = "thin"
 strip = "debuginfo"
+
+# The phone's core. Smaller rather than fastest: the library is most of the
+# app's download. What has to be fast (hashing for proof of work, signatures,
+# encryption, audio) keeps full optimisation.
+[profile.mobile]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+[profile.mobile.package.sha2]
+opt-level = 3
+[profile.mobile.package.secp256k1-sys]
+opt-level = 3
+[profile.mobile.package.chacha20]
+opt-level = 3
+[profile.mobile.package.nostr]
+opt-level = 3

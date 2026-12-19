@@ -132,6 +132,8 @@ impl Mobile {
         }
         let keyring = Keyring::platform(Arc::new(Secrets(secrets)));
         let core = Core::start(config, keyring).await.map_err(failed)?;
+        // A phone remakes its connections every time you come back to it.
+        core.set_lean(true);
         let (synced, _) = tokio::sync::watch::channel(0u64);
         let (count, mut events) = (synced.clone(), core.subscribe());
         tokio::spawn(async move {

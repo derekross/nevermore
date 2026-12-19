@@ -41,6 +41,20 @@ object Engine {
     @Volatile
     var onScreen = false
 
+    /**
+     * A number only this app knows, carried by its notifications: the
+     * screen opens a note for a tap that has it, not for any app that
+     * starts Nevermore with a note's id.
+     */
+    fun token(context: Context): String {
+        val kept = context.applicationContext.getSharedPreferences("private", Context.MODE_PRIVATE)
+        kept.getString("token", null)?.let { return it }
+        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        val made = bytes.joinToString("") { "%02x".format(it) }
+        kept.edit().putString("token", made).apply()
+        return made
+    }
+
     /** The phone has no network: what's on screen is what was saved. */
     val offline = kotlinx.coroutines.flow.MutableStateFlow(false)
 
@@ -92,7 +106,7 @@ object Engine {
     private suspend fun start(context: Context): Mobile = starting.withLock {
         core?.let { return it }
         val app = context.applicationContext
-        Native.init(app)
+        if (!Native.init(app)) throw Said("Nevermore couldn't set up secure connections on this phone. Close it and open it again; if that doesn't help, reinstall it.")
         val data = File(app.filesDir, "nevermore").apply { mkdirs() }
         // Debug builds can be pointed at a test relay (see MainActivity).
         val relays = if (BuildConfig.DEBUG) listOfNotNull(app.getSharedPreferences("debug", Context.MODE_PRIVATE).getString("relay", null)) else emptyList()

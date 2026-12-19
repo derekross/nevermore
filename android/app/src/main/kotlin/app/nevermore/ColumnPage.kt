@@ -1,5 +1,6 @@
 package app.nevermore
 
+import uniffi.nm_mobile.NoteRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,7 +63,7 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
                 // their names, then their quotes): read once per burst.
                 for (tick in changed) {
                     delay(60)
-                    _snapshot.value = opened.snapshot()
+                    _snapshot.value = kept(_snapshot.value, opened.snapshot())
                 }
             } catch (e: Exception) {
                 _snapshot.value = Snapshot(false, e.said("Couldn't open this column"), emptyList(), true)
@@ -70,7 +71,35 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
         }
     }
 
-    fun loadOlder() = column?.loadOlder()
+    /**
+     * The column as it now is, made of the rows it already had wherever
+     * they're unchanged. Each change in the core sends every row again; a
+     * card is only drawn again when its row is a different object, so
+     * without this one new like redrew every note on screen.
+     */
+    private fun kept(old: Snapshot?, new: Snapshot): Snapshot {
+        old ?: return new
+        val before = HashMap<String, NoteRow>(old.rows.size * 2)
+        for (row in old.rows) before[row.key] = row
+        var changed = old.rows.size != new.rows.size
+        val rows = new.rows.mapIndexed { i, row ->
+            val was = before[row.key]
+            if (was != null && was == row) {
+                if (!changed && old.rows[i] !== was) changed = true
+                was
+            } else {
+                changed = true
+                row
+            }
+        }
+        // Nothing at all changed: nothing is told.
+        if (!changed && old.loading == new.loading && old.status == new.status && old.olderDone == new.olderDone) return old
+        return Snapshot(new.loading, new.status, rows, new.olderDone)
+    }
+
+    // Off the main thread: it waits for the column's lock, which the core
+    // holds while it takes in a page of notes.
+    fun loadOlder() { scope.launch { column?.loadOlder() } }
     fun wantCounts(id: String, fresh: Boolean = false) = column?.wantCounts(id, fresh)
     fun close() {
         column?.stop()

@@ -229,6 +229,8 @@ pub struct Core {
     /// The phone's app is off the screen: dead connections are left dead
     /// until it comes back or something asks for the relays.
     away: std::sync::atomic::AtomicBool,
+    /// On a phone: feeds ask relays for fewer notes at a time.
+    lean: std::sync::atomic::AtomicBool,
     blocked_relays: relays::BlockedRelays,
     store: Store,
     keyring: Arc<Keyring>,
@@ -370,6 +372,7 @@ impl Core {
             waking: Default::default(),
             rested: Default::default(),
             away: Default::default(),
+            lean: Default::default(),
             blocked_relays,
             store,
             keyring: Arc::new(keyring),

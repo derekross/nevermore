@@ -59,7 +59,7 @@ import uniffi.nm_mobile.Preview
 
 /** A note's pictures: tap one to see it full screen. */
 @Composable
-fun Pictures(urls: List<String>) {
+fun Pictures(urls: List<String>, shapes: List<Float> = emptyList()) {
     val context = LocalContext.current
     var viewing by remember { mutableStateOf(-1) }
     for ((i, url) in urls.take(4).withIndex()) {
@@ -71,8 +71,13 @@ fun Pictures(urls: List<String>) {
                     ImageRequest.Builder(context).data(url).decoderFactory(BitmapFactoryDecoder.Factory()).memoryCacheKeyExtra("still", "1").build()
                 } else url,
                 if (urls.size > 1) "Picture ${i + 1} of ${urls.size.coerceAtMost(4)}" else "Picture",
-                Modifier.fillMaxWidth().heightIn(max = 420.dp).border(1.dp, Skin.line).clickable(onClickLabel = "view it larger") { viewing = i },
-                contentScale = ContentScale.FillWidth,
+                // A picture whose size the note states gets its room before it
+                // loads: the notes below it don't jump when it arrives. (Never
+                // taller than a little over square, as before.)
+                (shapes.getOrNull(i)?.takeIf { it > 0f }?.let { Modifier.fillMaxWidth().aspectRatio(it.coerceAtLeast(0.8f)) }
+                    ?: Modifier.fillMaxWidth().heightIn(max = 420.dp))
+                    .border(1.dp, Skin.line).clickable(onClickLabel = "view it larger") { viewing = i },
+                contentScale = if ((shapes.getOrNull(i) ?: 0f) > 0f) ContentScale.Crop else ContentScale.FillWidth,
             )
             if (still) Text("GIF", Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
         }

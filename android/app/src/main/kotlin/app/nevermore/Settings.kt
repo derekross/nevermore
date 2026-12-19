@@ -1,5 +1,6 @@
 package app.nevermore
 
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import android.Manifest
@@ -355,6 +356,7 @@ private fun PostingPage() {
         }
         if (notify && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             Hint("Android isn't letting Nevermore show notifications. Allow them in the phone's settings for this app.")
+            OutlinedButton(onClick = { context.openAppSettings() }) { Text("Open the phone's settings") }
         }
     }
 }

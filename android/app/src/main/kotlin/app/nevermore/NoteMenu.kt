@@ -39,6 +39,16 @@ import uniffi.nm_mobile.NoteRow
 
 fun Context.say(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
+/** Open Android's settings page for this app (where a refused permission is allowed again). */
+fun Context.openAppSettings() {
+    runCatching {
+        startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
 fun Context.copy(text: String, said: String = "Copied") {
     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Nevermore", text))
     say(said)
@@ -55,6 +65,7 @@ fun NoteMenu(row: NoteRow, refresh: () -> Unit) {
     val session = LocalSession.current
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
+    var muting by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
     var json by remember { mutableStateOf("") }
@@ -103,7 +114,7 @@ fun NoteMenu(row: NoteRow, refresh: () -> Unit) {
             if (mine) {
                 DropdownMenuItem(text = { Text("Delete…", color = Skin.danger) }, onClick = { open = false; deleting = true })
             } else {
-                DropdownMenuItem(text = { Text("Mute ${row.author}", color = Skin.danger) }, onClick = { run("Muted ${row.author}") { session.core.setMuted("person", row.pubkey, true); refresh() } })
+                DropdownMenuItem(text = { Text("Mute ${row.author}", color = Skin.danger) }, onClick = { open = false; muting = true })
                 DropdownMenuItem(text = { Text("Report…", color = Skin.danger) }, onClick = { open = false; reporting = true })
             }
             DropdownMenuItem(text = { Text("Mute this thread", color = Skin.danger) }, onClick = { run("Thread muted") { session.core.setMuted("thread", row.id, true); refresh() } })
@@ -113,6 +124,15 @@ fun NoteMenu(row: NoteRow, refresh: () -> Unit) {
         }
     }
 
+    if (muting) {
+        AlertDialog(
+            onDismissRequest = { muting = false },
+            title = { Text("Mute ${row.author}?") },
+            text = { Text("Their notes, replies and notifications are hidden everywhere in Nevermore. You can unmute them in Settings › Muted.") },
+            confirmButton = { TextButton(onClick = { muting = false; run("Muted ${row.author}") { session.core.setMuted("person", row.pubkey, true); refresh() } }) { Text("Mute", color = Skin.danger) } },
+            dismissButton = { TextButton(onClick = { muting = false }) { Text("Cancel") } },
+        )
+    }
     if (deleting) {
         AlertDialog(
             onDismissRequest = { deleting = false },

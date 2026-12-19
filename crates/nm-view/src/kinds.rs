@@ -64,6 +64,24 @@ pub fn share_address(e: &Event) -> String {
     Nip19Coordinate::new(coordinate(e), relays).to_bech32().unwrap_or_default()
 }
 
+/// The shape of each picture or video an `imeta` tag gives a size for:
+/// (url, width / height). A list can leave the right room for a picture
+/// before it loads, so the notes below it don't jump when it arrives.
+pub fn imeta_shapes(e: &Event) -> Vec<(String, f32)> {
+    tags(e, "imeta")
+        .filter_map(|t| {
+            let field = |k: &str| t.iter().skip(1).find_map(|f| f.strip_prefix(k).map(|v| v.trim().to_string()));
+            let url = field("url ")?;
+            let dim = field("dim ")?;
+            let (w, h) = dim.split_once('x')?;
+            let (w, h) = (w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?);
+            // Sizes are whatever the author's app wrote: only believable ones.
+            (w >= 1.0 && h >= 1.0 && w <= 100_000.0 && h <= 100_000.0).then(|| (url, w / h))
+        })
+        .take(16)
+        .collect()
+}
+
 pub fn imeta_media(e: &Event) -> (Vec<String>, Vec<String>) {
     let (mut images, mut videos) = (Vec::new(), Vec::new());
     for t in tags(e, "imeta") {
@@ -451,6 +469,21 @@ mod tests {
         assert_eq!(c["waveform"].as_array().unwrap().len(), 64);
         let bare = card(&ev(1244, "javascript:alert(1)", &[])).unwrap();
         assert!(bare.get("audio").is_none(), "only web audio");
+    }
+
+    #[test]
+    fn picture_shapes_come_from_believable_sizes() {
+        let e = ev(
+            1,
+            "",
+            &[
+                &["imeta", "url https://x.test/a.jpg", "dim 1200x800"],
+                &["imeta", "url https://x.test/b.jpg", "dim 0x800"],
+                &["imeta", "url https://x.test/c.jpg", "dim wide"],
+                &["imeta", "url https://x.test/d.jpg"],
+            ],
+        );
+        assert_eq!(imeta_shapes(&e), vec![("https://x.test/a.jpg".to_string(), 1.5)]);
     }
 
     #[test]

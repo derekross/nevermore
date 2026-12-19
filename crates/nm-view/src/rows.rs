@@ -39,6 +39,8 @@ pub struct Row {
     pub card: String,
     /// Media from imeta tags (pictures and video kinds): (images, videos).
     pub media: (Vec<String>, Vec<String>),
+    /// Pictures whose size the note states: (url, width / height).
+    pub shapes: Vec<(String, f32)>,
     /// A reaction with a custom emoji (NIP-30): its image URL.
     pub reaction_image: Option<String>,
     /// Columns sorted by engagement or trust: higher shows first (0 for
@@ -121,6 +123,7 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             kind: repost.kind.as_u16(),
             card: String::new(),
             media: Default::default(),
+            shapes: Vec::new(),
             reaction_image: None,
             rank: 0,
         },
@@ -242,6 +245,7 @@ pub fn deleted_placeholder(id: EventId, author: PublicKey, created_at: Timestamp
         kind: 1,
         card: String::new(),
         media: Default::default(),
+        shapes: Vec::new(),
         reaction_image: None,
         rank: 0,
     }
@@ -332,6 +336,7 @@ pub fn row(event: &Event) -> Row {
         kind: event.kind.as_u16(),
         card,
         media,
+        shapes: crate::kinds::imeta_shapes(event),
         reaction_image: if event.kind == Kind::Reaction { reaction_image(event) } else { None },
         rank: 0,
     }

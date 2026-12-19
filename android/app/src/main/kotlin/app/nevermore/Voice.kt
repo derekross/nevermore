@@ -85,8 +85,9 @@ fun VoiceTab(modifier: Modifier, enabled: Boolean, recording: Recording?, set: (
             error = "Couldn't start recording."
         }
     }
+    var refused by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) start() else error = "Nevermore needs the microphone to record a voice note."
+        if (granted) start() else { error = "Nevermore needs the microphone to record a voice note. Allow it in the phone's settings for this app."; refused = true }
     }
     // The clock, and the limit.
     LaunchedEffect(recorder) {
@@ -115,6 +116,7 @@ fun VoiceTab(modifier: Modifier, enabled: Boolean, recording: Recording?, set: (
             color = if (recorder != null) Skin.danger else Skin.text,
         )
         if (error.isNotEmpty()) Text(error, color = Skin.danger)
+        if (refused) OutlinedButton(onClick = { context.openAppSettings() }) { Text("Open the phone's settings") }
         when {
             recorder != null -> Button(onClick = { stop() }) { Text("Stop") }
             recording != null -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -250,7 +250,7 @@ fun RoomPanel(address: String) {
     LaunchedEffect(room) { if (room.state.value == null || room.state.value?.state == "idle") runCatching { room.session.preview() } }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) session.scope.launch { room.session.setSpeaking(true) }
-        else error = "Nevermore needs the microphone to let you speak. Allow it in the phone's settings for this app."
+        else { error = "Nevermore needs the microphone to let you speak. Allow it in the phone's settings for this app."; context.openAppSettings() }
     }
     val s = state
     Column(Modifier.fillMaxWidth().background(Skin.raised).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -98,7 +98,7 @@ fun pickedFile(context: Context, uri: Uri, limit: Int): Picked? {
             }
         } else {
             context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
-        } ?: throw IllegalStateException("That picture couldn't be read.")
+        } ?: throw Said("That picture couldn't be read.")
         val out = java.io.ByteArrayOutputStream()
         bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
         bitmap.recycle()
@@ -131,7 +131,7 @@ fun MessagesScreen() {
     var requests by remember { mutableStateOf(false) }
     // New messages are fetched now and then; the list itself re-reads the
     // phone's store, which costs nothing.
-    LaunchedEffect(Unit) {
+    WhileShown {
         while (true) {
             syncing = true
             runCatching { session.core.syncMessages() }
@@ -139,7 +139,7 @@ fun MessagesScreen() {
             delay(45_000)
         }
     }
-    LaunchedEffect(Unit) {
+    WhileShown {
         while (true) {
             chats = runCatching { session.core.conversations() }.getOrNull() ?: chats
             delay(3000)
@@ -203,7 +203,7 @@ fun ChatScreen(id: String, name: String) {
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val list = rememberLazyListState()
-    LaunchedEffect(id) {
+    WhileShown(id) {
         while (true) {
             val now = runCatching { session.core.messages(id, 300u) }.getOrNull()
             if (now != null && now.size != messages.size) {
@@ -228,7 +228,7 @@ fun ChatScreen(id: String, name: String) {
             try {
                 if (file != null) {
                     val got = withContext(Dispatchers.IO) { pickedFile(context, file, DM_FILE_LIMIT) }
-                        ?: throw IllegalStateException("That file is over ${DM_FILE_LIMIT / (1024 * 1024)} MB: too big to send in a message.")
+                        ?: throw Said("That file is over ${DM_FILE_LIMIT / (1024 * 1024)} MB: too big to send in a message.")
                     session.core.sendMessageFile(id, got.bytes, "file.${got.ext}")
                     picked = null
                 }

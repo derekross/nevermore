@@ -65,13 +65,18 @@ fun StreamScreen(address: String) {
             stream = session.core.stream(address)
         } catch (e: Exception) {
             error = e.said("Couldn't open that stream")
-            return@LaunchedEffect
         }
-        // Ask the stream's relays once; after that read what arrives.
-        var fresh = true
+    }
+    // The chat is read while the stream is on screen (the sound of one
+    // playing in the background doesn't need it).
+    var asked by remember(address) { mutableStateOf(false) }
+    WhileShown(address) {
         while (true) {
+            if (stream == null) { delay(300); if (error.isNotEmpty()) return@WhileShown; continue }
+            // Ask the stream's relays once; after that read what arrives.
+            val fresh = !asked
+            asked = true
             val now = runCatching { session.core.streamChat(address, fresh) }.getOrNull()
-            fresh = false
             if (now != null && (now.size != chat.size || now.lastOrNull()?.id != chat.lastOrNull()?.id || now.map { it.name } != chat.map { it.name })) {
                 val atEnd = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= chat.size - 2 } ?: true
                 chat = now

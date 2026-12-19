@@ -12,8 +12,9 @@ export CMAKE_TOOLCHAIN_FILE_aarch64_linux_android=$here/cmake/aarch64-linux-andr
 export CMAKE_TOOLCHAIN_FILE_x86_64_linux_android=$here/cmake/x86_64-linux-android.cmake
 
 cd "$root"
+# The "mobile" profile (Cargo.toml): built for size, with what must be fast left fast.
 cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o "$here/app/src/main/jniLibs" \
-    build -p nm-mobile --release --locked
+    build -p nm-mobile --profile mobile --locked
 
 # The Kotlin side is generated from the library itself.
 cargo build -p nm-mobile --locked

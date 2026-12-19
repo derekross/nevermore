@@ -196,6 +196,20 @@ pub fn resolve_link(link: &str) -> Option<LinkTarget> {
 /// NIP-A0 voice notes: a root message and a reply (NIP-22 shaped).
 /// What counts as a notification: things that tag you.
 impl Core {
+    /// Feeds ask for fewer notes at a time (a phone: see `live_limit`).
+    pub fn set_lean(&self, lean: bool) {
+        self.lean.store(lean, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many notes a column's subscription asks each relay for. A relay
+    /// sends that many again every time the connection is remade, and a
+    /// phone remakes its connections each time you come back to the app:
+    /// there, a smaller first page (older ones load as you scroll) is a
+    /// third of the data.
+    fn live_limit(&self) -> usize {
+        if self.lean.load(std::sync::atomic::Ordering::Relaxed) { 150 } else { 500 }
+    }
+
     /// What happened to the account after `since`, asked of the relays
     /// once: one request for only what's new, answered and done, with no
     /// subscription left open. For the phone's background check, which
@@ -586,7 +600,7 @@ impl Core {
         let pinned: Vec<(Filter, Vec<RelayUrl>)> = spec_sources
             .into_iter()
             .filter(|(_, relays)| !relays.is_empty())
-            .map(|(f, relays)| (f.limit(500), relays))
+            .map(|(f, relays)| (f.limit(self.live_limit()), relays))
             .collect();
         let live: Vec<Filter> = filters
             .into_iter()
@@ -594,7 +608,7 @@ impl Core {
             .filter(|(i, _)| !pinned_at.contains(i))
             .map(|(_, f)| f)
             .map(|f| {
-                let f = f.limit(500);
+                let f = f.limit(self.live_limit());
                 match since {
                     Some(t) => f.since(t),
                     None => f,

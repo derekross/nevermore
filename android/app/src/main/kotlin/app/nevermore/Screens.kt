@@ -1,5 +1,6 @@
 package app.nevermore
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,7 +89,9 @@ fun Shell() {
         drawerContent = { Menu() },
     ) {
         Box(Modifier.fillMaxSize()) {
-            DeckScreen()
+            // Kept (its place in each column, its open feeds) but not drawn
+            // while a screen covers it.
+            Box(Modifier.fillMaxSize().drawWithContent { if (onDeck) drawContent() }) { DeckScreen() }
             if (onDeck) {
                 FloatingActionButton(
                     onClick = { session.open(Screen.Write(null)) },
@@ -157,13 +160,24 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
     var unfollowing by remember { mutableStateOf(false) }
     var zapping by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    LaunchedEffect(pubkey) { person = runCatching { session.core.person(pubkey) }.getOrNull() }
+    var failed by remember { mutableStateOf(false) }
+    var asked by remember { mutableStateOf(0) }
+    LaunchedEffect(pubkey, asked) {
+        failed = false
+        person = runCatching { session.core.person(pubkey) }.onFailure { failed = true }.getOrNull() ?: person
+    }
     // The usual tabs at once; the ones this person has content for when their relays answer.
     var tabs by remember { mutableStateOf(session.core.usualProfileTabs(pubkey)) }
     var tab by remember { mutableStateOf("notes") }
     LaunchedEffect(pubkey) { runCatching { session.core.profileTabs(pubkey) }.onSuccess { if (it.isNotEmpty()) tabs = it } }
     Titled(person?.name ?: "Profile") {
         val header: @Composable () -> Unit = header@{
+            if (person == null && failed) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This profile didn't load.", color = Skin.muted)
+                    OutlinedButton(onClick = { asked++ }) { Text("Try again") }
+                }
+            }
             val who = person ?: return@header
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
