@@ -29,8 +29,8 @@ android {
         applicationId = "app.nevermore"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.11"
+        versionCode = 7
+        versionName = "1.0.12"
     }
     signingConfigs {
         secret("storeFile", "NM_KEYSTORE")?.let { store ->
