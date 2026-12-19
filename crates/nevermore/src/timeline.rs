@@ -627,9 +627,7 @@ impl qobject::Timeline {
             ROLE_AUTOLOAD => QVariant::from(&self.trusted.contains(&r.author)),
             ROLE_PUBKEY => s(&r.author.to_hex()),
             ROLE_HIDDEN => s(r.hidden.as_deref().unwrap_or("")),
-            ROLE_LINK => {
-                s(&r.content.as_ref().and_then(|c| crate::content::links(c).into_iter().next()).unwrap_or_default())
-            }
+            ROLE_LINK => s(&r.content.as_ref().and_then(crate::content::card_link).unwrap_or_default()),
             ROLE_INVOICES => {
                 let mut list = cxx_qt_lib::QStringList::default();
                 for inv in r.content.iter().flat_map(|c| c.invoices.iter()) {

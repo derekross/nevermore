@@ -288,6 +288,14 @@ pub fn links(c: &Content) -> Vec<String> {
         .collect()
 }
 
+/// The link that gets the note's preview card: a song or an episode if the
+/// note has one (its card is a player, and people often put the song after
+/// another link or a picture), otherwise the first link.
+pub fn card_link(c: &Content) -> Option<String> {
+    let all = links(c);
+    all.iter().find(|u| nm_core::links::song_link(u)).cloned().or_else(|| all.into_iter().next())
+}
+
 pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show_images: bool) -> String {
     let mut out = String::new();
     for seg in segs {

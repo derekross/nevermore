@@ -46,6 +46,16 @@ fn cache() -> &'static Mutex<HashMap<String, Option<LinkPreview>>> {
     C.get_or_init(Default::default)
 }
 
+/// A link to one song or one episode on a music site (not an album, a show
+/// or an artist): the kind of link whose card is a player.
+pub fn song_link(url: &str) -> bool {
+    music_site(url)
+        && nostr_sdk::prelude::Url::parse(url)
+            .ok()
+            .and_then(|u| u.path_segments().and_then(|mut s| s.next().map(str::to_string)))
+            .is_some_and(|first| first == "track" || first == "episode")
+}
+
 /// The video id of a YouTube watch/short/youtu.be link.
 pub fn youtube_id(url: &str) -> Option<String> {
     let u = nostr_sdk::prelude::Url::parse(url).ok()?;
@@ -318,6 +328,8 @@ mod tests {
         let inside = r#"<head><meta property="og:title" content="A • B"/><meta property="og:audio" content="https://192.168.1.1/1.mp3"/></head>"#;
         assert_eq!(parse_page("https://wavlake.com/track/1", inside).audio, "");
         assert!(music_site("https://play.fountain.fm/episode/x") && !music_site("https://notwavlake.com/track/1"));
+        assert!(song_link("https://www.fountain.fm/track/abc") && song_link("https://wavlake.com/track/1?x=1"));
+        assert!(!song_link("https://fountain.fm/show/abc") && !song_link("https://wavlake.com/album/1"));
     }
 
     #[test]

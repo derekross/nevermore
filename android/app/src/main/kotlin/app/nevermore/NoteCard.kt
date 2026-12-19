@@ -252,7 +252,8 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                 if (row.autoload || loadMedia || Skin.strangerMedia) {
                     Pictures(row.images, row.shapes)
                     // The first link's card, when there's no picture or video saying it already.
-                    if (row.link.isNotEmpty() && row.images.isEmpty() && row.videos.isEmpty() && row.card.isEmpty()) LinkCard(row.link)
+                    // (A song or an episode always gets its card: it's a player.)
+                    if (row.link.isNotEmpty() && row.card.isEmpty() && (row.linkPlays || (row.images.isEmpty() && row.videos.isEmpty()))) LinkCard(row.link)
                 } else if (row.images.isNotEmpty()) {
                     val n = row.images.size
                     // Loading a stranger's picture tells their server you're here: it's your call.

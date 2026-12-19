@@ -139,6 +139,9 @@ pub struct NoteRow {
     pub card: String,
     /// The first web link in the text ("" for none), for a preview card.
     pub link: String,
+    /// That link is a song or an episode: its card is a player, shown even
+    /// beside the note's pictures.
+    pub link_plays: bool,
     pub counts: Option<Counts>,
 }
 
@@ -202,6 +205,7 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         .iter()
         .map(|url| r.shapes.iter().find(|(u, _)| u == url).map(|(_, shape)| *shape).unwrap_or(0.0))
         .collect();
+    let link = content.and_then(content::card_link);
     NoteRow {
         key: r.id.to_hex(),
         id: if r.action == rows::DELETED { String::new() } else { r.target().to_hex() },
@@ -227,7 +231,8 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         context: r.context.as_ref().map(|c| inner(state, &c.id, &c.found)),
         kind: r.kind,
         card: r.card.clone(),
-        link: content.and_then(|c| content::links(c).into_iter().next()).unwrap_or_default(),
+        link_plays: link.as_deref().is_some_and(nm_core::links::song_link),
+        link: link.unwrap_or_default(),
         counts: state.stats(&r.target()).map(|e| Counts {
             replies: e.replies,
             reposts: e.reposts,

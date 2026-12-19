@@ -61,7 +61,7 @@ pub fn note_card(
         "by": person(who, &e.pubkey),
         "images": c.images,
         "videos": c.videos,
-        "link": crate::content::links(&c).into_iter().next().unwrap_or_default(),
+        "link": crate::content::card_link(&c).unwrap_or_default(),
         "trusted": trusted.contains(&e.pubkey),
     })
 }
