@@ -155,7 +155,9 @@ fun StreamScreen(address: String) {
                 }
                 if (detail.isNotEmpty()) Text("  ·  ${detail.joinToString(" · ")}", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
                 Box(Modifier.weight(1f))
-                Text("⚡ Zap", Modifier.clickable { session.open(Screen.Profile(s.hostPubkey)) }.padding(6.dp), color = Skin.link, style = MaterialTheme.typography.labelLarge)
+                var zapping by remember { mutableStateOf(false) }
+                Text("⚡ Zap", Modifier.clickable { zapping = true }.padding(horizontal = 10.dp, vertical = 12.dp), color = Skin.link, style = MaterialTheme.typography.labelLarge)
+                if (zapping) ZapDialog(s.hostPubkey, s.host, null, { zapping = false })
             }
             if (s.publishedBy.isNotEmpty()) Text("Published by ${s.publishedBy}, who names ${s.host} as host. ${s.host} hasn't confirmed it.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
             if (s.summary.isNotEmpty()) Text(s.summary, color = Skin.muted, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -183,7 +185,7 @@ fun StreamScreen(address: String) {
             }
         }
         if (s.status != "ended") Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it.take(500) }, Modifier.weight(1f), placeholder = { Text("Say something") }, maxLines = 3)
+            OutlinedTextField(text, { text = it.take(500) }, Modifier.weight(1f), placeholder = { Text("Say something") }, maxLines = 3, keyboardOptions = Prose)
             TextButton(enabled = text.isNotBlank() && !sending, onClick = {
                 sending = true
                 session.scope.launch {

@@ -31,6 +31,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -73,6 +75,8 @@ fun DeckEditor() {
     // What's being named: "deck:new", "deck:<id>" or "column:<id>".
     var naming by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
+    // The column being asked about before it is removed.
+    var removing by remember { mutableStateOf("") }
     // The column whose menu is open, and the form: "new" or a column's id.
     var menuFor by remember { mutableStateOf("") }
     var forming by remember { mutableStateOf("") }
@@ -158,9 +162,9 @@ fun DeckEditor() {
                                 if (column.waiting.isNotEmpty()) DropdownMenuItem({ Text("See the update") }, { menuFor = ""; updating = column.id })
                             }
                         }
-                        TextButton(enabled = !busy && i > 0, onClick = { edit(DeckEdit.MoveColumn(column.id, -1)) }) { Icon(Glyph.up, Skin.link, 18.dp) }
-                        TextButton(enabled = !busy && i < deck.columns.size - 1, onClick = { edit(DeckEdit.MoveColumn(column.id, 1)) }) { Icon(Glyph.down, Skin.link, 18.dp) }
-                        TextButton(enabled = !busy, onClick = { edit(DeckEdit.RemoveColumn(column.id)) }) { Text("✕", color = Skin.danger) }
+                        TextButton(enabled = !busy && i > 0, onClick = { edit(DeckEdit.MoveColumn(column.id, -1)) }, modifier = Modifier.semantics { contentDescription = "Move ${column.title} up" }) { Icon(Glyph.up, Skin.link, 18.dp) }
+                        TextButton(enabled = !busy && i < deck.columns.size - 1, onClick = { edit(DeckEdit.MoveColumn(column.id, 1)) }, modifier = Modifier.semantics { contentDescription = "Move ${column.title} down" }) { Icon(Glyph.down, Skin.link, 18.dp) }
+                        TextButton(enabled = !busy, onClick = { removing = column.id }, modifier = Modifier.semantics { contentDescription = "Remove ${column.title}" }) { Text("✕", color = Skin.danger) }
                     }
                 }
                 TextButton(enabled = !busy, onClick = { adding = true }) { Text("+ Add a column") }
@@ -257,6 +261,15 @@ fun DeckEditor() {
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { naming = "" }) { Text("Cancel") } },
+        )
+    }
+    deck?.columns?.find { it.id == removing }?.let { column ->
+        AlertDialog(
+            onDismissRequest = { removing = "" },
+            title = { Text("Remove ${column.title}?") },
+            text = { Text("The column goes from this deck on all your devices. Its notes aren't touched, but the column would have to be built again.") },
+            confirmButton = { TextButton(onClick = { removing = ""; edit(DeckEdit.RemoveColumn(column.id)) }) { Text("Remove", color = Skin.danger) } },
+            dismissButton = { TextButton(onClick = { removing = "" }) { Text("Keep") } },
         )
     }
     if (deleting && deck != null) {

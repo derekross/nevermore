@@ -20,13 +20,24 @@
     </queries>
     <application
         android:label="Nevermore"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- Nothing is backed up or copied to a new phone: the store's key
+             stays in this phone's keystore, so a restored copy could never be
+             opened (and stopped the app from starting). Decks and settings
+             come back from your relays when you sign in.
+             Dark mode, a keyboard being plugged in, the text size changing:
+             the screens redraw themselves rather than the app starting over
+             and losing the thread you had open and what you were typing. -->
         <!-- A stream keeps playing in a small window when you leave; turning the
              phone (full screen) mustn't restart the app or the player. -->
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|fontScale|density|locale|layoutDirection">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

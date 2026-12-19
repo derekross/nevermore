@@ -177,8 +177,15 @@ fun Composer(screen: Screen.Write) {
     }
     // Leaving with text keeps it as a draft, with an encrypted copy on your
     // relays for your other devices. Leaving it empty drops the draft.
+    // What Close would lose: a poll, an event or a recording isn't kept as
+    // a draft (only a note is), so leaving one asks first. "discard": the
+    // note's Discard button, which asks too.
+    var confirming by remember { mutableStateOf("") }
+    val unkept = question.isNotBlank() || options.any { it.isNotBlank() } || title.isNotBlank() || about.isNotBlank() || voice != null
     val leave = {
-        if (tab == 0 && text.text.isNotBlank()) {
+        // Whichever tab is showing: a note you typed and then left for the
+        // Poll tab is still a note worth keeping.
+        if (text.text.isNotBlank()) {
             val draft = asDraft()
             session.scope.launch { runCatching { session.core.keepNoteDraft(draft) } }
         } else if (draftId.isNotEmpty()) {
@@ -192,7 +199,25 @@ fun Composer(screen: Screen.Write) {
         if (d.isNotEmpty()) session.scope.launch { runCatching { session.core.deleteNoteDraft(d) } }
         session.back()
     }
-    BackHandler(!busy) { leave() }
+    BackHandler(!busy) { if (unkept) confirming = "leave" else leave() }
+    if (confirming.isNotEmpty()) {
+        val throwing = confirming == "discard"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirming = "" },
+            title = { Text(if (throwing) "Discard this draft?" else "Leave without posting?") },
+            text = {
+                Text(
+                    if (throwing) "What you wrote is deleted, here and on your other devices."
+                    else "A poll, an event or a recording isn't kept as a draft: it would be lost." +
+                        if (text.text.isNotBlank()) " The note you typed is kept." else "",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirming = ""; if (throwing) discard() else leave() }) { Text(if (throwing) "Discard" else "Leave", color = Skin.danger) }
+            },
+            dismissButton = { TextButton(onClick = { confirming = "" }) { Text("Keep writing") } },
+        )
+    }
 
     // People to suggest for the "@name" being typed.
     val asking = MENTIONING.find(text.text.take(text.selection.end))?.groupValues?.get(1) ?: ""
@@ -210,14 +235,10 @@ fun Composer(screen: Screen.Write) {
             uploading++
             session.scope.launch {
                 try {
-                    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"
-                    val bytes = withContext(Dispatchers.IO) {
-                        val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0
-                        if (size > LARGEST_UPLOAD) null else context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    }
-                    if (bytes == null) error = "That file is too large to upload from the phone (100 MB at most)."
-                    else media.add(session.core.upload(bytes, "upload.$ext"))
+                    // Stops at the limit: a file's size isn't always known beforehand.
+                    val got = withContext(Dispatchers.IO) { pickedFile(context, uri, LARGEST_UPLOAD.toInt()) }
+                    if (got == null) error = "That file is too large to upload from the phone (100 MB at most)."
+                    else media.add(session.core.upload(got.bytes, "upload.${got.ext}"))
                 } catch (e: Exception) {
                     error = e.said("The upload didn't go through")
                 } finally {
@@ -268,7 +289,8 @@ fun Composer(screen: Screen.Write) {
                         session.core.postCalendarEvent(title.trim(), about.trim(), allDay, at(starts), at(ends), TimeZone.getDefault().id, where.trim())
                     }
                 }
-                session.back()
+                // Only if this is still the screen on top: you may have left while it was sending.
+                if (session.stack.lastOrNull()?.screen === screen) session.back()
             } catch (e: Exception) {
                 error = e.said("Couldn't post")
                 busy = false
@@ -276,15 +298,21 @@ fun Composer(screen: Screen.Write) {
         }
     }
 
+    // Sending waits for your signer, which can take a while (it may be asking
+    // you to approve). After a few seconds that is said, and you can leave:
+    // the post goes out when it's signed.
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) { slow = false; if (busy) { delay(5000); slow = true } }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { leave() }, enabled = !busy) { Text("Close", color = Skin.muted) }
+            if (busy && slow) TextButton(onClick = { session.back() }) { Text("Leave it sending", color = Skin.muted) }
+            else TextButton(onClick = { if (unkept) confirming = "leave" else leave() }, enabled = !busy) { Text("Close", color = Skin.muted) }
             // Close keeps what you wrote as a draft; this throws it away.
             if (tab == 0 && (text.text.isNotBlank() || draftId.isNotEmpty())) {
-                TextButton(onClick = { discard() }, enabled = !busy) { Text("Discard", color = Skin.danger) }
+                TextButton(onClick = { confirming = "discard" }, enabled = !busy) { Text("Discard", color = Skin.danger) }
             }
             Box(Modifier.weight(1f))
-            if (tabs.size == 4 && others > 0 && text.text.isBlank()) {
+            if (screen.to == null && screen.quote == null && others > 0 && text.text.isBlank()) {
                 TextButton(onClick = { sheet = "drafts" }, enabled = !busy) { Text("Drafts · $others") }
             }
             Button(enabled = ready, onClick = send) {
@@ -301,6 +329,12 @@ fun Composer(screen: Screen.Write) {
                     },
                 )
             }
+        }
+        if (busy && slow) {
+            Text(
+                "Waiting for your signer. If it's asking you to approve, answer it there. You can leave this screen: it's posted once it's signed.",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Skin.muted, style = MaterialTheme.typography.labelMedium,
+            )
         }
         if (tabs.isNotEmpty()) {
             PrimaryScrollableTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0), containerColor = Skin.bg, divider = {}, edgePadding = 0.dp, minTabWidth = 64.dp) {
@@ -336,6 +370,7 @@ fun Composer(screen: Screen.Write) {
                     placeholder = { Text(if (screen.to != null) "Your reply" else if (screen.quote != null) "Say something about it" else "What's on your mind?") },
                     enabled = !busy,
                     textStyle = MaterialTheme.typography.bodyLarge,
+                    keyboardOptions = Prose,
                 )
                 // Who "@…" might be.
                 for (m in suggestions) {
@@ -386,7 +421,7 @@ fun Composer(screen: Screen.Write) {
                         reason, { reason = it.take(200) },
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                         label = { Text("Content warning: what readers see before they reveal it") },
-                        singleLine = true, enabled = !busy,
+                        singleLine = true, enabled = !busy, keyboardOptions = Prose,
                     )
                 }
                 HorizontalDivider()
@@ -414,10 +449,10 @@ fun Composer(screen: Screen.Write) {
                 }
             }
             1 -> Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth().heightIn(min = 90.dp), label = { Text("Your question") }, enabled = !busy)
+                OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth().heightIn(min = 90.dp), label = { Text("Your question") }, enabled = !busy, keyboardOptions = Prose)
                 options.forEachIndexed { i, option ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(option, { options[i] = it.take(200) }, Modifier.weight(1f), label = { Text("Option ${i + 1}") }, singleLine = true, enabled = !busy)
+                        OutlinedTextField(option, { options[i] = it.take(200) }, Modifier.weight(1f), label = { Text("Option ${i + 1}") }, singleLine = true, enabled = !busy, keyboardOptions = Prose)
                         if (options.size > 2) TextButton(onClick = { options.removeAt(i) }, enabled = !busy) { Text("✕", color = Skin.muted) }
                     }
                 }
@@ -440,15 +475,15 @@ fun Composer(screen: Screen.Write) {
             }
             3 -> VoiceTab(Modifier.fillMaxWidth().weight(1f), !busy, voice) { voice = it }
             else -> Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("What's happening") }, singleLine = true, enabled = !busy)
+                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("What's happening") }, singleLine = true, enabled = !busy, keyboardOptions = Prose)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Switch(allDay, { allDay = it }, enabled = !busy)
                     Text("All day")
                 }
                 When("Starts", starts, allDay, !busy) { starts = it }
                 When("Ends (optional)", ends, allDay, !busy) { ends = it }
-                OutlinedTextField(where, { where = it }, Modifier.fillMaxWidth(), label = { Text("Where") }, singleLine = true, enabled = !busy)
-                OutlinedTextField(about, { about = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Details") }, enabled = !busy)
+                OutlinedTextField(where, { where = it }, Modifier.fillMaxWidth(), label = { Text("Where") }, singleLine = true, enabled = !busy, keyboardOptions = Prose)
+                OutlinedTextField(about, { about = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Details") }, enabled = !busy, keyboardOptions = Prose)
             }
         }
     }

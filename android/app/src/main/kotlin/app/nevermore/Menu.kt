@@ -138,13 +138,23 @@ fun Menu() {
         }
     }
 
-    if (leaving) {
-        AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text("Sign out?") },
-            text = { Text("Your decks stay synced to your account. You'll need your signer to sign in again.") },
-            confirmButton = { TextButton(onClick = { leaving = false; session.signOut() }) { Text("Sign out", color = Skin.danger) } },
-            dismissButton = { TextButton(onClick = { leaving = false }) { Text("Stay") } },
-        )
-    }
+    if (leaving) SignOutDialog { leaving = false }
+}
+
+/** Asks before signing out, and says what goes with it. */
+@Composable
+fun SignOutDialog(close: () -> Unit) {
+    val session = LocalSession.current
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Sign out?") },
+        text = {
+            Text(
+                "Your decks stay synced to your account. You'll need your signer to sign in again, " +
+                    "and this account's wallet connection is forgotten: you'd connect the wallet again too.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { close(); session.signOut() }) { Text("Sign out", color = Skin.danger) } },
+        dismissButton = { TextButton(onClick = close) { Text("Stay") } },
+    )
 }

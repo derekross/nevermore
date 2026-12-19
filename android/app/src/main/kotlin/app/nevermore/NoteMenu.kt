@@ -134,7 +134,7 @@ fun NoteMenu(row: NoteRow, refresh: () -> Unit) {
                     for ((key, label) in REPORTS) {
                         Text(label, Modifier.clickable { kind = key }.padding(vertical = 6.dp), color = if (kind == key) Skin.link else Skin.text)
                     }
-                    OutlinedTextField(reason, { reason = it.take(300) }, label = { Text("Anything to add (optional)") })
+                    OutlinedTextField(reason, { reason = it.take(300) }, label = { Text("Anything to add (optional)") }, keyboardOptions = Prose)
                 }
             },
             confirmButton = { TextButton(onClick = { reporting = false; run("Reported") { session.core.report(row.pubkey, row.id, kind, reason.trim()) } }) { Text("Report", color = Skin.danger) } },

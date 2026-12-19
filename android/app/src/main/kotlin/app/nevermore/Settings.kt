@@ -1,5 +1,7 @@
 package app.nevermore
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.foundation.border
@@ -32,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,12 +95,17 @@ internal fun Choice(label: String, on: Boolean, pick: () -> Unit) = Text(
 
 @Composable
 internal fun Toggle(label: String, hint: String, on: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // One control: the label names the switch for a screen reader, and
+    // tapping anywhere on the row flips it.
+    Row(
+        Modifier.toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = set),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             if (hint.isNotEmpty()) Hint(hint)
         }
-        Switch(on, set, enabled = enabled)
+        Switch(on, null, enabled = enabled)
     }
 }
 
@@ -132,8 +141,9 @@ internal fun Entry(text: String, action: String = "Remove", danger: Boolean = tr
 internal fun AddBox(placeholder: String, add: (String) -> Unit) {
     var typed by remember { mutableStateOf("") }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(typed, { typed = it.trim() }, Modifier.weight(1f), placeholder = { Text(placeholder) }, singleLine = true)
-        TextButton(enabled = typed.isNotEmpty(), onClick = { add(typed); typed = "" }) { Text("Add") }
+        // Trimmed when it's added: trimming at every key made a phrase with a space impossible to type.
+        OutlinedTextField(typed, { typed = it }, Modifier.weight(1f), placeholder = { Text(placeholder) }, singleLine = true)
+        TextButton(enabled = typed.isNotBlank(), onClick = { add(typed.trim()); typed = "" }, modifier = Modifier.semantics { contentDescription = "Add $placeholder" }) { Text("Add") }
     }
 }
 
@@ -241,16 +251,18 @@ private fun AccountPage() {
         ) { on -> session.setPrefs { it.copy(syncSettings = on) } }
 
         Heading("Accounts")
+        var leaving by remember { mutableStateOf(false) }
         for (a in accounts) {
             Row(Modifier.fillMaxWidth().border(1.dp, if (a.active) Skin.accent else Skin.line).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(a.name.ifEmpty { "Unnamed" } + if (a.active) "  ·  active" else "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(a.npub.take(14) + "…" + a.npub.takeLast(6), color = Skin.muted, style = MaterialTheme.typography.labelSmall)
                 }
-                if (a.active) TextButton(onClick = { session.signOut() }) { Text("Sign out", color = Skin.danger) }
+                if (a.active) TextButton(onClick = { leaving = true }) { Text("Sign out", color = Skin.danger) }
                 else TextButton(onClick = { session.switchTo(a.pubkey) }) { Text("Switch") }
             }
         }
+        if (leaving) SignOutDialog { leaving = false }
         TextButton(onClick = { session.addAccount() }) { Text("Add another account") }
         Hint("Each account signs through its own signer connection, kept in this phone's keystore. Each keeps its own decks, messages and wallet.")
     }
@@ -399,7 +411,7 @@ private fun MediaPage() {
         Hint("Profile pictures, custom emoji and post pictures are kept on this phone so they don't download again each time. They're in the app's private storage; Android removes them first when the phone runs short of space.")
 
         Heading("Media servers (Blossom)")
-        Hint("Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload.")
+        Hint("Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload; videos are uploaded as they are.")
         val s = servers
         if (error.isNotEmpty()) Text(error, color = Skin.danger)
         if (s != null) {

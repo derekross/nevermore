@@ -61,6 +61,16 @@ class SignerApp(private val context: Context) : PhoneSigner {
         return context.packageManager.queryIntentActivities(intent, 0).isNotEmpty()
     }
 
+    /** The signer apps on this phone: package and name, for you to pick from. */
+    fun apps(): List<Pair<String, String>> {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:"))
+        val packages = context.packageManager
+        return packages.queryIntentActivities(intent, 0)
+            .mapNotNull { it.activityInfo }
+            .distinctBy { it.packageName }
+            .map { it.packageName to it.loadLabel(packages).toString() }
+    }
+
     private fun fail(why: String): Nothing = throw MobileException.Failed(why)
 
     /** Open the signer app and wait for its answer. */
@@ -90,14 +100,22 @@ class SignerApp(private val context: Context) : PhoneSigner {
      * Ask who you are. Opens the signer app, which also learns which
      * requests you'd like it to answer without asking each time.
      */
-    fun askForAccount(): String = asking.withLock {
+    fun askForAccount(which: String): String = asking.withLock {
+        // Asked of one app, by name, and that is the app remembered. Leaving
+        // it to Android (any app can say it handles "nostrsigner:") and then
+        // believing whatever package name came back let another app put
+        // itself in the middle, seeing what's sent to be encrypted.
+        val chosen = which.takeIf { app -> apps().any { it.first == app } } ?: fail("That signer app isn't installed")
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:")).apply {
+            `package` = chosen
             putExtra("type", "get_public_key")
             putExtra("permissions", PERMISSIONS)
         }
         val data = open(intent)
         val account = data.getStringExtra("result") ?: fail("The signer app didn't give a public key")
-        signerPackage = data.getStringExtra("package") ?: fail("The signer app didn't say which app it is")
+        val said = data.getStringExtra("package")
+        if (said != null && said != chosen) fail("The signer app answered as a different app. Sign-in stopped.")
+        signerPackage = chosen
         account
     }
 

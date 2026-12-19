@@ -187,6 +187,7 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
                             busy = true
                             session.scope.launch {
                                 runCatching { session.core.setFollowing(pubkey, !who.following) }
+                                    .onFailure { context.say(it.said(if (who.following) "Couldn't unfollow" else "Couldn't follow")) }
                                 person = runCatching { session.core.person(pubkey) }.getOrNull() ?: person
                                 busy = false
                             }

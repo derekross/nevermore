@@ -414,8 +414,8 @@ fun NewRoomScreen() {
         HorizontalDivider()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (error.isNotEmpty()) Text(error, color = Skin.danger)
-            OutlinedTextField(title, { title = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("What's the room about?") }, singleLine = true)
-            OutlinedTextField(summary, { summary = it.take(400) }, Modifier.fillMaxWidth(), label = { Text("A line more (optional)") }, maxLines = 3)
+            OutlinedTextField(title, { title = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("What's the room about?") }, singleLine = true, keyboardOptions = Prose)
+            OutlinedTextField(summary, { summary = it.take(400) }, Modifier.fillMaxWidth(), label = { Text("A line more (optional)") }, maxLines = 3, keyboardOptions = Prose)
             OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("Hashtags (optional)") }, singleLine = true)
             Text("When", color = Skin.muted, style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

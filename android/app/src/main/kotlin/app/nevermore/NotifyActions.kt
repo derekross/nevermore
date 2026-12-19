@@ -70,8 +70,14 @@ class NotifyActions : BroadcastReceiver() {
                     putString("sort", card.sort); putString("open", card.open); putLong("at", card.at)
                 })
             }
-            // Android writes what was typed into the reply's intent, so that one must be changeable.
-            val open = if (action == REPLY && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+            // Android writes what was typed into the reply's intent, so that one
+            // must be changeable: said outright from Android 12, and simply not
+            // marked unchangeable before it (marking it so lost the reply there).
+            val open = when {
+                action != REPLY -> PendingIntent.FLAG_IMMUTABLE
+                Build.VERSION.SDK_INT >= 31 -> PendingIntent.FLAG_MUTABLE
+                else -> 0
+            }
             return PendingIntent.getBroadcast(context, card?.number ?: 0, intent, open or PendingIntent.FLAG_UPDATE_CURRENT)
         }
     }
@@ -89,7 +95,7 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val text = inputData.getString(NotifyActions.TEXT) ?: return Result.success()
         try {
             val core = Engine.core(context)
-            if (core.account() == null && core.restoreSession() == null) throw IllegalStateException("signed out")
+            if (core.account() == null && core.restoreSessionQuietly() == null) throw IllegalStateException("signed out")
             // Relays that dropped while the app was away are tried again first.
             runCatching { core.nudge() }
             val sent = core.reply(card.id, text, emptyList(), Extras(null, emptyList(), -1))
@@ -120,6 +126,8 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             // Your words aren't lost: they're shown, and Reply is still there.
             NotifyWorker.post(context, card, "Your reply wasn't sent: “$text”. Tap to open Nevermore and send it there.", quiet = true)
         }
+        // It connected to send; off screen, it disconnects again.
+        Engine.restIfAway()
         return Result.success()
     }
 }

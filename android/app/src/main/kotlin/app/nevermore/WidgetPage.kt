@@ -107,7 +107,7 @@ fun WidgetPage(kind: String) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Face(p, true)
+                            Face(p, p.optBoolean("media") || Skin.strangerMedia)
                             Column {
                                 Text(p.optString("name"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val n = p.optInt("followed_by")

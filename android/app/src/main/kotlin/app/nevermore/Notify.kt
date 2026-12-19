@@ -26,25 +26,33 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Checks for replies, mentions, likes, reposts and zaps about every 15
- * minutes while the app is closed, and only when there's a network. No
- * connection is kept open in between, which is what spares the battery.
+ * minutes while the app is closed, and only when there's a network. Each
+ * check connects, asks the relays once for what's new since the last one,
+ * and disconnects again: no connection is kept open in between, which is
+ * what spares the battery.
  */
 class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val context = applicationContext
         val seen = context.getSharedPreferences("notify", Context.MODE_PRIVATE)
         return try {
+            // On screen: the app shows what's new itself.
+            if (Engine.onScreen) return Result.success()
             val core = Engine.core(context)
-            if (core.account() == null && core.restoreSession() == null) return Result.success()
+            // The signer only, not the account's lists and network again.
+            if (core.account() == null && core.restoreSessionQuietly() == null) return Result.success()
             val now = System.currentTimeMillis() / 1000
             // The first check starts from now: no flood of old news.
             val since = seen.getLong("since", now)
             val notices = core.newNotifications(since.toULong(), 20u)
             seen.edit().putLong("since", notices.maxOfOrNull { it.at.toLong() } ?: since).apply()
             if (notices.isNotEmpty() && !Engine.onScreen) show(context, notices)
+            // The check connected to ask; it disconnects again when done.
+            Engine.restIfAway()
             Result.success()
         } catch (e: Exception) {
             // The signer or the network wasn't there: the next round tries again.
+            Engine.restIfAway()
             Result.success()
         }
     }
@@ -138,6 +146,8 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         .addRemoteInput(box)
                         .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                         .setShowsUserInterface(false)
+                        // A reply is a public post in your name: a locked phone asks to be unlocked first.
+                        .setAuthenticationRequired(true)
                         .build(),
                 )
             }
@@ -226,9 +236,9 @@ class NotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             context.getSharedPreferences("notify", Context.MODE_PRIVATE).edit().remove("since").apply()
         }
 
-        /** Debug: one check right now. */
+        /** Debug: one check in a few seconds (time to leave the screen: on it, a check does nothing). */
         fun checkNow(context: Context) {
-            WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<NotifyWorker>().build())
+            WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<NotifyWorker>().setInitialDelay(8, TimeUnit.SECONDS).build())
         }
     }
 }

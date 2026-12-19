@@ -70,8 +70,8 @@ fun Pictures(urls: List<String>) {
                 if (still) remember(url) {
                     ImageRequest.Builder(context).data(url).decoderFactory(BitmapFactoryDecoder.Factory()).memoryCacheKeyExtra("still", "1").build()
                 } else url,
-                null,
-                Modifier.fillMaxWidth().heightIn(max = 420.dp).border(1.dp, Skin.line).clickable { viewing = i },
+                if (urls.size > 1) "Picture ${i + 1} of ${urls.size.coerceAtMost(4)}" else "Picture",
+                Modifier.fillMaxWidth().heightIn(max = 420.dp).border(1.dp, Skin.line).clickable(onClickLabel = "view it larger") { viewing = i },
                 contentScale = ContentScale.FillWidth,
             )
             if (still) Text("GIF", Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
@@ -181,6 +181,17 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
     }
     // Another video started: this one waits.
     if (inNote) LaunchedEffect(nowPlaying) { if (nowPlaying != null && nowPlaying !== me) player.pause() }
+    // Left the app: a video in a note stops (a stream carries on in its small window).
+    if (inNote) {
+        val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        DisposableEffect(owner, player) {
+            val watch = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause()
+            }
+            owner.lifecycle.addObserver(watch)
+            onDispose { owner.lifecycle.removeObserver(watch) }
+        }
+    }
     // Scrolled away or closed: the player lets go of the network and the decoder.
     DisposableEffect(url) {
         stream?.playing = true

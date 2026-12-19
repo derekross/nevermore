@@ -37,6 +37,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.Context
+import android.net.Uri
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,10 +59,59 @@ import uniffi.nm_mobile.ChatMessage
 import uniffi.nm_mobile.Who
 import java.io.File
 
+/** The most a message's file may weigh: it is read whole, encrypted and uploaded. */
+const val DM_FILE_LIMIT = 50 * 1024 * 1024
+
+/** A picked file's bytes, or null if it is over `limit`: never more than that is read into memory. */
+fun readUpTo(context: Context, uri: Uri, limit: Int): ByteArray? =
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val block = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(block)
+            if (n < 0) break
+            if (out.size() + n > limit) return null
+            out.write(block, 0, n)
+        }
+        out.toByteArray()
+    }
+
+/** A picked file ready to send: its bytes and the extension to name it with. */
+class Picked(val bytes: ByteArray, val ext: String)
+
+/**
+ * A picked photo or video, read for uploading; null if it is over `limit`.
+ *
+ * The core removes metadata (where and when a photo was taken, the camera)
+ * from JPEG, PNG and WebP. A phone's other photo formats (HEIC, HEIF,
+ * AVIF) it can't clean, so those become JPEG here, which carries none of
+ * it over. Video is sent as it is.
+ */
+fun pickedFile(context: Context, uri: Uri, limit: Int): Picked? {
+    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+    val cleanable = mime in setOf("image/jpeg", "image/png", "image/webp", "image/gif")
+    if (mime.startsWith("image/") && !cleanable) {
+        val bitmap = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            // (Turned the right way up as it's read.)
+            android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+        } ?: throw IllegalStateException("That picture couldn't be read.")
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+        bitmap.recycle()
+        return if (out.size() > limit) null else Picked(out.toByteArray(), "jpg")
+    }
+    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"
+    return readUpTo(context, uri, limit)?.let { Picked(it, ext) }
+}
+
 @Composable
 private fun Face(who: Who?, size: Int = 44) {
     Box(Modifier.size(size.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
-        if (who != null && who.picture.isNotEmpty()) AsyncImage(who.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (who != null && who.picture.isNotEmpty() && (who.media || Skin.strangerMedia)) AsyncImage(who.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text((who?.name ?: "?").take(1).uppercase(), color = Skin.muted)
     }
 }
@@ -162,28 +216,37 @@ fun ChatScreen(id: String, name: String) {
             delay(2500)
         }
     }
-    val send: (suspend () -> Unit) -> Unit = { work ->
+    // A picture or video you picked: it waits here until you press Send.
+    var picked by remember { mutableStateOf<Uri?>(null) }
+    // What was typed and picked is cleared only once it has gone: a send
+    // that fails leaves both where they were.
+    val send: () -> Unit = {
+        val (body, file) = text.trim() to picked
         sending = true
         error = ""
         session.scope.launch {
             try {
-                work()
+                if (file != null) {
+                    val got = withContext(Dispatchers.IO) { pickedFile(context, file, DM_FILE_LIMIT) }
+                        ?: throw IllegalStateException("That file is over ${DM_FILE_LIMIT / (1024 * 1024)} MB: too big to send in a message.")
+                    session.core.sendMessageFile(id, got.bytes, "file.${got.ext}")
+                    picked = null
+                }
+                if (body.isNotEmpty()) {
+                    session.core.sendMessage(id, body)
+                    text = ""
+                }
                 messages = session.core.messages(id, 300u)
                 if (messages.isNotEmpty()) list.scrollToItem(messages.size - 1)
+            } catch (e: IllegalStateException) {
+                error = e.message ?: "That message didn't go out"
             } catch (e: Exception) {
-                error = e.said("That message didn't go out")
+                error = e.said("That message didn't go out. It's still here: try Send again.")
             }
             sending = false
         }
     }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) send {
-            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"
-            val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } } ?: return@send
-            session.core.sendMessageFile(id, bytes, "file.$ext")
-        }
-    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) picked = uri }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onClick = { session.back() })
@@ -204,14 +267,24 @@ fun ChatScreen(id: String, name: String) {
         }
         if (error.isNotEmpty()) Text(error, Modifier.padding(horizontal = 16.dp), color = Skin.danger, style = MaterialTheme.typography.labelMedium)
         HorizontalDivider()
+        picked?.let { file ->
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AsyncImage(file, "The picture you picked", Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
+                Text("Goes with your message when you press Send.", Modifier.weight(1f), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                TextButton(enabled = !sending, onClick = { picked = null }) { Text("Remove") }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = !sending, onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }) { Text("＋") }
-            OutlinedTextField(text, { text = it }, Modifier.weight(1f).heightIn(max = 140.dp), placeholder = { Text("Message") }, enabled = !sending)
-            TextButton(enabled = !sending && text.isNotBlank(), onClick = {
-                val body = text
-                text = ""
-                send { session.core.sendMessage(id, body) }
-            }) { Text(if (sending) "…" else "Send") }
+            TextButton(
+                enabled = !sending,
+                onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                modifier = Modifier.semantics { contentDescription = "Attach a picture or video" },
+            ) { Text("＋") }
+            OutlinedTextField(
+                text, { text = it }, Modifier.weight(1f).heightIn(max = 140.dp), placeholder = { Text("Message") }, enabled = !sending,
+                keyboardOptions = Prose,
+            )
+            TextButton(enabled = !sending && (text.isNotBlank() || picked != null), onClick = send) { Text(if (sending) "…" else "Send") }
         }
     }
 }

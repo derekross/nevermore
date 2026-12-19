@@ -68,11 +68,9 @@ fun rememberPictureUpload(failed: (String) -> Unit, done: (String) -> Unit): Pai
         busy = true
         session.scope.launch {
             try {
-                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"
-                val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
-                if (bytes == null || bytes.size > 30_000_000) failed("That picture is too large (30 MB at most).")
-                else done(session.core.upload(bytes, "upload.$ext").url)
+                val got = withContext(Dispatchers.IO) { pickedFile(context, uri, 30_000_000) }
+                if (got == null) failed("That picture is too large (30 MB at most).")
+                else done(session.core.upload(got.bytes, "upload.${got.ext}").url)
             } catch (e: Exception) {
                 failed(e.said("The upload didn't go through"))
             } finally {
@@ -179,9 +177,9 @@ fun ArticleWriter(edit: String, seed: String = "") {
         HorizontalDivider()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (error.isNotEmpty()) Text(error, color = Skin.danger)
-            OutlinedTextField(title, { title = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
-            OutlinedTextField(summary, { summary = it.take(400) }, Modifier.fillMaxWidth(), label = { Text("Summary (optional)") }, maxLines = 3)
-            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = 260.dp), label = { Text("Your article") }, supportingText = { Text("Markdown: # Heading, **bold**, *italic*, [link](https://…), - lists, > quotes.") })
+            OutlinedTextField(title, { title = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true, keyboardOptions = Prose)
+            OutlinedTextField(summary, { summary = it.take(400) }, Modifier.fillMaxWidth(), label = { Text("Summary (optional)") }, maxLines = 3, keyboardOptions = Prose)
+            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = 260.dp), label = { Text("Your article") }, supportingText = { Text("Markdown: # Heading, **bold**, *italic*, [link](https://…), - lists, > quotes.") }, keyboardOptions = Prose)
             TextButton(enabled = !sendingInline, onClick = pickInline) { Text(if (sendingInline) "Uploading…" else "Add a picture to the text") }
             if (image.startsWith("https://")) AsyncImage(image, null, Modifier.fillMaxWidth().heightIn(max = 160.dp), contentScale = ContentScale.Crop)
             Row(verticalAlignment = Alignment.CenterVertically) {

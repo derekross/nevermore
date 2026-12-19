@@ -228,7 +228,10 @@ fun NevermoreTheme(content: @Composable () -> Unit) {
         surfaceContainerHigh = look.raised,
         surfaceContainerHighest = look.raised,
         surfaceContainerLow = look.bg,
-        outline = look.line,
+        // Text-field and button outlines: the divider colour was all but
+        // invisible on the background (about 1.2:1), so you couldn't see
+        // where a field was. Halfway to the muted text colour is over 3:1.
+        outline = androidx.compose.ui.graphics.lerp(look.line, look.muted, 0.5f),
         outlineVariant = look.line,
         error = look.danger,
     )
@@ -254,3 +257,6 @@ fun NevermoreTheme(content: @Composable () -> Unit) {
         MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
     }
 }
+
+/** For fields you write sentences in: the keyboard starts each one with a capital. */
+val Prose = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences)

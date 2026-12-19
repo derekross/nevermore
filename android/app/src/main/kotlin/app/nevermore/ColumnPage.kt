@@ -1,5 +1,6 @@
 package app.nevermore
 
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -126,6 +127,20 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
         }
     }
 
+    // Pull down at the top: ask the relays for what's new (one that dropped
+    // out is tried again). Notes arrive by themselves; this is for when you
+    // want to be sure.
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            Engine.nudge()
+            scope.launch { delay(1200); refreshing = false }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
     LazyColumn(Modifier.fillMaxSize(), state = list) {
         if (header != null) item(key = "header") { header() }
         items(rows, key = { it.key }) { row ->
@@ -146,5 +161,6 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
             }
         }
         item(key = "end") { Box(Modifier.navigationBarsPadding().padding(bottom = 80.dp)) }
+    }
     }
 }

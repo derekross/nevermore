@@ -109,10 +109,11 @@ class MainActivity : ComponentActivity() {
                     val back = current == null && lost
                     current = network
                     lost = false
+                    Engine.offline.value = false
                     if (changed || back) { if (Engine.onScreen) Engine.wake() else networkChanged = true }
                 }
                 override fun onLost(network: android.net.Network) {
-                    if (current == network) { current = null; lost = true }
+                    if (current == network) { current = null; lost = true; Engine.offline.value = true }
                 }
                 private var lost = false
             }.also { network = it })
@@ -127,9 +128,24 @@ class MainActivity : ComponentActivity() {
         Engine.onScreen = true
         // Back after a while: the relay connections have died quietly by
         // now, so they're made afresh rather than left to notice in time.
-        if (networkChanged || (leftAt != 0L && SystemClock.elapsedRealtime() - leftAt > 45_000)) Engine.wake()
+        idle.removeCallbacks(rest)
+        Engine.away(false)
+        if (Engine.resting() || networkChanged || (leftAt != 0L && SystemClock.elapsedRealtime() - leftAt > 45_000)) Engine.wake()
         networkChanged = false
         leftAt = 0L
+    }
+
+    // A minute after leaving the screen the relays are disconnected, until
+    // you come back: nothing is fetched for a screen nobody is looking at.
+    // (A post just sent has had time to go; rooms and streams are left alone.)
+    private val idle = android.os.Handler(android.os.Looper.getMainLooper())
+    private val rest = Runnable { Engine.restIfAway() }
+
+    override fun onStop() {
+        super.onStop()
+        idle.removeCallbacks(rest)
+        idle.postDelayed(rest, 60_000)
+        Engine.away(true)
     }
 
     private var leftAt = 0L
@@ -141,6 +157,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        idle.removeCallbacks(rest)
         network?.let { runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } }
         Engine.signer(this).detach()
         super.onDestroy()
@@ -195,8 +212,10 @@ private fun App(signer: SignerApp, givenLink: String, onSignedIn: () -> Unit) {
         stage = try {
             val core = Engine.core(context)
             stage = Stage.Starting("Reaching your signer…")
-            val account = core.restoreSession()
-                ?: givenLink.takeIf { it.isNotEmpty() }?.let { core.signInWithBunker(it) }
+            // Off the main thread: a core call runs on the thread it's made from.
+            val account = withContext(Dispatchers.Default) {
+                core.restoreSession() ?: givenLink.takeIf { it.isNotEmpty() }?.let { core.signInWithBunker(it) }
+            }
             if (account != null) signedIn(core, account) else Stage.SignedOut(core)
         } catch (e: Exception) {
             Stage.Failed(e.said("Nevermore couldn't start"))
@@ -237,12 +256,40 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
         Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
+        // The link to a remote signer carries a secret: this screen stays out
+        // of screenshots, screen recordings and the recent-apps picture.
+        val window = (LocalContext.current as? android.app.Activity)?.window
+        androidx.compose.runtime.DisposableEffect(window) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+        val context = LocalContext.current
         Text("Nevermore", style = MaterialTheme.typography.headlineSmall)
         Text(
             "Sign in with a signer. Your key stays in the signer; Nevermore never sees it.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (signer.installed()) {
+        if (signer.apps().isEmpty()) {
+            // Someone new: what a signer is, and where to get one.
+            Text(
+                "New to Nostr? Your account is a key, and a signer is the app that keeps it and approves what's posted in your name. " +
+                    "Install a signer app on this phone (Amber is one), make or import your key there, then come back and sign in with it.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+            )
+            androidx.compose.material3.OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/greenart7c3/Amber")))
+                    }
+                },
+            ) { Text("Get a signer app (Amber)") }
+            Text("Already have a signer somewhere else? Paste its link:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // One button for each signer app on the phone, by name: you choose
+        // which app is asked, and that app is the one trusted afterwards.
+        val apps = remember { signer.apps() }
+        for ((app, name) in apps) {
             Button(
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
@@ -252,7 +299,7 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
                     scope.launch {
                         try {
                             // The signer app opens; this waits off the main thread.
-                            val account = withContext(Dispatchers.IO) { signer.askForAccount() }
+                            val account = withContext(Dispatchers.IO) { signer.askForAccount(app) }
                             done(core.signInWithPhoneSigner(account))
                         } catch (e: Exception) {
                             error = e.said("Sign-in failed")
@@ -260,12 +307,17 @@ private fun SignIn(core: Mobile, signer: SignerApp, done: (String) -> Unit) {
                         }
                     }
                 },
-            ) { Text("Sign in with your signer app") }
-            Text("Or with a remote signer:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ) { Text(if (apps.size == 1) "Sign in with your signer app" else "Sign in with $name") }
         }
+        if (apps.isNotEmpty()) Text("Or with a remote signer:", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             link, { link = it; error = "" }, Modifier.fillMaxWidth(),
             label = { Text("bunker:// link") }, singleLine = true, enabled = !busy,
+            // It holds a secret: shown as dots, and not offered to the keyboard's memory.
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false,
+            ),
         )
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         Button(

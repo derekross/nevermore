@@ -1,5 +1,7 @@
 package app.nevermore
 
+import androidx.compose.foundation.background
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -113,8 +115,6 @@ fun DeckScreen() {
                     }
                 }
             }
-            // Which column name was tapped last, and when.
-            var tapped by remember { mutableStateOf(-1 to 0L) }
             PrimaryScrollableTabRow(
                 selectedTabIndex = pager.currentPage,
                 edgePadding = 8.dp,
@@ -125,10 +125,10 @@ fun DeckScreen() {
                     Tab(
                         selected = pager.currentPage == i,
                         onClick = {
-                            // A second tap straight after the first: back to the top.
-                            val now = System.currentTimeMillis()
-                            val twice = tapped.first == i && now - tapped.second < 400
-                            tapped = i to now
+                            // A tap on the column you're already on: back to its top.
+                            // (It used to take two quick taps, which nothing on
+                            // screen suggested and a screen reader couldn't do.)
+                            val twice = pager.currentPage == i
                             // Asking for the top is asking for what's new: a relay that dropped out is tried again.
                             if (twice) Engine.nudge()
                             scope.launch {
@@ -143,6 +143,15 @@ fun DeckScreen() {
                 }
             }
             HorizontalDivider()
+            // With notes already on screen, a dead connection looks like a quiet feed: say so.
+            val offline by Engine.offline.collectAsState()
+            if (offline) {
+                Text(
+                    "No connection. These are the notes saved on this phone; new ones arrive when you're back online.",
+                    Modifier.fillMaxWidth().background(Skin.raised).padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = Skin.muted, style = MaterialTheme.typography.labelMedium,
+                )
+            }
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f).nestedScroll(pull), key = { deck.columns[it].id }) { page ->
                 val column = deck.columns[page]
                 // Dashboard columns show a summary of something, not a feed.

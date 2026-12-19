@@ -43,8 +43,11 @@ fun WalletConnect(done: (Wallet) -> Unit) {
         OutlinedTextField(
             uri, { uri = it.trim() }, Modifier.fillMaxWidth(),
             label = { Text("nostr+walletconnect://…") }, singleLine = true, enabled = !busy,
-            // It can spend: don't leave it readable on screen.
+            // It can spend: don't leave it readable on screen, or in the keyboard's memory.
             visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false,
+            ),
         )
         if (error.isNotEmpty()) Text(error, color = Skin.danger, style = MaterialTheme.typography.labelMedium)
         TextButton(enabled = !busy && uri.isNotEmpty(), onClick = {
@@ -104,7 +107,7 @@ fun ZapDialog(pubkey: String, name: String, note: String?, close: () -> Unit, za
                             label = { Text("Sats") }, singleLine = true, enabled = !busy,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
-                        OutlinedTextField(message, { message = it.take(280) }, Modifier.fillMaxWidth(), label = { Text("Message (optional, public)") }, enabled = !busy)
+                        OutlinedTextField(message, { message = it.take(280) }, Modifier.fillMaxWidth(), label = { Text("Message (optional, public)") }, enabled = !busy, keyboardOptions = Prose)
                         if (warning.isNotEmpty()) Text(warning, color = Skin.danger, style = MaterialTheme.typography.labelMedium)
                         if (error.isNotEmpty()) Text(error, color = Skin.danger, style = MaterialTheme.typography.labelMedium)
                     }

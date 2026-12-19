@@ -41,6 +41,9 @@ object Engine {
     @Volatile
     var onScreen = false
 
+    /** The phone has no network: what's on screen is what was saved. */
+    val offline = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     /** A notification was tapped: the note to open, until a screen takes it. */
     val asked = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
@@ -56,13 +59,43 @@ object Engine {
         CoroutineScope(Dispatchers.Default).launch { runCatching { running.wake() } }
     }
 
-    suspend fun core(context: Context): Mobile = starting.withLock {
+    /**
+     * The app has been off the screen a while (or background work is done
+     * and it never was on it): disconnect from the relays until it's back.
+     * Not while you're in an audio room or a stream is playing, which carry
+     * on with the screen off.
+     */
+    fun restIfAway() {
+        val running = core ?: return
+        if (onScreen || Rooms.current != null || Playing.current?.playing == true) return
+        CoroutineScope(Dispatchers.Default).launch {
+            runCatching { running.rest() }
+            // It came back while that was happening.
+            if (onScreen) runCatching { running.wake() }
+        }
+    }
+
+    /** Left the screen (true) or back on it: while away, dead connections aren't remade by themselves. */
+    fun away(away: Boolean) {
+        val running = core ?: return
+        if (away && (Rooms.current != null || Playing.current?.playing == true)) return
+        runCatching { running.setAway(away) }
+    }
+
+    /** Is the core disconnected on purpose (see `restIfAway`)? */
+    fun resting(): Boolean = core?.let { runCatching { it.resting() }.getOrDefault(false) } ?: false
+
+    // Off the main thread: starting loads a large library, asks the phone's
+    // keystore for the store's key and opens the encrypted store.
+    suspend fun core(context: Context): Mobile = kotlinx.coroutines.withContext(Dispatchers.IO) { start(context) }
+
+    private suspend fun start(context: Context): Mobile = starting.withLock {
         core?.let { return it }
         val app = context.applicationContext
         Native.init(app)
         val data = File(app.filesDir, "nevermore").apply { mkdirs() }
         // Debug builds can be pointed at a test relay (see MainActivity).
-        val relays = listOfNotNull(app.getSharedPreferences("debug", Context.MODE_PRIVATE).getString("relay", null))
+        val relays = if (BuildConfig.DEBUG) listOfNotNull(app.getSharedPreferences("debug", Context.MODE_PRIVATE).getString("relay", null)) else emptyList()
         val started = Mobile.start(data.absolutePath, relays, KeystoreSecrets(app))
         started.setPhoneSigner(signer(app))
         // Your proxy set to "everything": pictures and video, which the phone

@@ -1,5 +1,7 @@
 package app.nevermore
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,7 +93,8 @@ private fun noteText(pieces: List<Piece>, session: Session): AnnotatedString {
 private fun Avatar(row: NoteRow, onClick: () -> Unit) {
     val shape = CircleShape
     Box(
-        Modifier.size(40.dp).clip(shape).clickable(onClick = onClick).background(Skin.raised).border(1.dp, Skin.line, shape),
+        Modifier.size(40.dp).clip(shape).clickable(onClickLabel = "open their profile", onClick = onClick)
+            .semantics { contentDescription = "${row.author}'s profile" }.background(Skin.raised).border(1.dp, Skin.line, shape),
         contentAlignment = Alignment.Center,
     ) {
         // Pictures load only for you and people you follow, unless you chose
@@ -151,9 +154,18 @@ private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" el
 /** One of the buttons under a note. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, emoji: String = "", onClick: () -> Unit) {
+private fun RowScope.Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, emoji: String = "", done: String = "", onClick: () -> Unit) {
     Row(
-        Modifier.width(84.dp).clip(CircleShape).combinedClickable(enabled = enabled, onLongClick = onLong, onClick = onClick).semantics { contentDescription = label }.padding(vertical = 10.dp, horizontal = 4.dp),
+        // An equal share of the row each: a fixed width left the last one
+        // (Zap) with what remained, which on a narrow phone was very little.
+        Modifier.weight(1f).clip(CircleShape)
+            .combinedClickable(enabled = enabled, onLongClick = onLong, onLongClickLabel = if (onLong != null) "choose another reaction" else null, onClick = onClick)
+            .semantics {
+                contentDescription = if (count.isEmpty()) label else "$label, $count"
+                // Not by colour alone: "liked", "reposted".
+                if (on && done.isNotEmpty()) stateDescription = done
+            }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Your own reaction shows as the emoji you used.
@@ -263,9 +275,9 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                     LaunchedEffect(c?.mine) { if (liked == (c?.mine ?: "")) liked = null }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Act(Glyph.reply, "Reply", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
-                        Act(Glyph.repost, "Repost", short(reposts.toUInt()), isReposted, !isReposted) { asking = true }
+                        Act(Glyph.repost, "Repost", short(reposts.toUInt()), isReposted, !isReposted, done = "reposted") { asking = true }
                         // Hold for other reactions.
-                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }, emoji = emoji) {
+                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }, emoji = emoji, done = "liked") {
                             val like = !isLiked
                             // A tap sends your first reaction (Settings › Posting & alerts).
                             val first = session.prefs?.reactions?.firstOrNull() ?: "+"
@@ -281,7 +293,7 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                                 }
                             }
                         }
-                        Act(Glyph.zap, "Zap", if ((c?.zapSats ?: 0u) > 0u) "${c?.zapSats}" else "", false, true) { zapping = true }
+                        Act(Glyph.zap, "Zap", short((c?.zapSats ?: 0u).coerceAtMost(UInt.MAX_VALUE.toULong()).toUInt()), false, true) { zapping = true }
                         if (reacting) ReactionPicker({ reacting = false }) { emoji ->
                             reacting = false
                             liked = emoji
