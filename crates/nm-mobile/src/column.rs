@@ -125,6 +125,8 @@ pub struct NoteRow {
     /// picture's size (0 where it doesn't): room is left before it loads.
     pub shapes: Vec<f32>,
     pub videos: Vec<String>,
+    /// For each of `videos`, its width / height where the note states it (0 where it doesn't).
+    pub video_shapes: Vec<f32>,
     pub invoices: Vec<String>,
     /// Why the note is collapsed ("" when it isn't).
     pub hidden: String,
@@ -195,6 +197,11 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         .iter()
         .map(|url| r.shapes.iter().find(|(u, _)| u == url).map(|(_, shape)| *shape).unwrap_or(0.0))
         .collect();
+    let videos: Vec<String> = content.iter().flat_map(|c| c.videos.iter()).chain(r.media.1.iter()).cloned().collect();
+    let video_shapes = videos
+        .iter()
+        .map(|url| r.shapes.iter().find(|(u, _)| u == url).map(|(_, shape)| *shape).unwrap_or(0.0))
+        .collect();
     NoteRow {
         key: r.id.to_hex(),
         id: if r.action == rows::DELETED { String::new() } else { r.target().to_hex() },
@@ -210,7 +217,8 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         text: r.text.clone(),
         images,
         shapes,
-        videos: content.iter().flat_map(|c| c.videos.iter()).chain(r.media.1.iter()).cloned().collect(),
+        videos,
+        video_shapes,
         invoices: content.map(|c| c.invoices.clone()).unwrap_or_default(),
         hidden: r.hidden.clone().unwrap_or_default(),
         reply_to: r.reply_to.map(|pk| state.name(&pk)).unwrap_or_default(),

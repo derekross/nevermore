@@ -156,13 +156,19 @@ private var nowPlaying by mutableStateOf<Any?>(null)
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun Video(url: String, start: Boolean = false, label: String = "▶  Play video", stream: Playing? = null) {
+fun Video(url: String, start: Boolean = false, label: String = "▶  Play video", stream: Playing? = null, shape: Float = 0f) {
     val context = LocalContext.current
     var playing by remember(url) { mutableStateOf(start) }
     val fill = stream?.fills == true
+    // The video's own shape: what the note says it is, then what the video
+    // itself turns out to be. A vertical one gets a tall box and fills it,
+    // where a fixed wide box showed it small between two black bars. (No
+    // taller than twice its width, so it still fits a screen.)
+    var known by remember(url) { mutableStateOf(shape) }
+    val box = (if (known > 0f) known else 16f / 9f).coerceIn(0.5f, 3f)
     if (!playing) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Skin.raised).border(1.dp, Skin.line).clickable { playing = true },
+            Modifier.fillMaxWidth().aspectRatio(box).background(Skin.raised).border(1.dp, Skin.line).clickable { playing = true },
             contentAlignment = Alignment.Center,
         ) { Text(label, color = Skin.text, style = MaterialTheme.typography.titleMedium) }
         return
@@ -181,6 +187,10 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
             playWhenReady = true
             if (inNote) addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) nowPlaying = me }
+                override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                    // (As displayed: a phone's upright video is often stored on its side.)
+                    if (size.width > 0 && size.height > 0) known = size.width * size.pixelWidthHeightRatio / size.height
+                }
             })
         }
     }
@@ -214,7 +224,7 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
             },
             // In the small window there's no room for buttons.
             update = { it.useController = stream?.small != true },
-            modifier = (if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)).background(Color.Black),
+            modifier = (if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(box)).background(Color.Black),
         )
         // Sound on or off; your choice is how the next video starts.
         if (inNote) Text(

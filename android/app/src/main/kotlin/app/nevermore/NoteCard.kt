@@ -262,7 +262,7 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                     )
                 }
                 // Videos from people you follow can start by themselves (Settings › Media).
-                for (url in row.videos.take(2)) Video(url, start = row.autoload && Skin.autoplayVideos)
+                for ((i, url) in row.videos.take(2).withIndex()) Video(url, start = row.autoload && Skin.autoplayVideos, shape = row.videoShapes.getOrElse(i) { 0f })
                 for (invoice in row.invoices.take(2)) InvoiceCard(invoice)
                 for (quote in row.quotes) InnerCard(quote)
                 if (failed.isNotEmpty()) Text(failed, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
