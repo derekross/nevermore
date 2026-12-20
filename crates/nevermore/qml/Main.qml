@@ -49,6 +49,12 @@ Window {
             if (Session.state === "signedIn" && root.arg("open") === "emoji") { composer.compose(); emojiTimer.start() }
             if (Session.state === "signedIn" && root.arg("open") === "myprofile") detail.open("nostr:" + Session.npub)
             if (Session.state === "signedIn" && root.arg("open").startsWith("profile:")) detail.open(root.arg("open"))
+            // Test hook: a stream at a size (0 a column, 1 wide, 2 the whole window), and how wide.
+            if (Session.state === "signedIn" && root.arg("open").startsWith("live:")) {
+                if (root.arg("livesize").length > 0) detail.livePrefs.size = parseInt(root.arg("livesize"))
+                if (root.arg("livewide").length > 0) detail.livePrefs.wide = parseInt(root.arg("livewide"))
+                detail.open(root.arg("open"))
+            }
             if (Session.state === "signedIn" && root.arg("replyto").length > 0)
                 composer.replyToNote({ id: "", author: "Test", content: "A note to reply to.", pubkey: root.arg("replyto") })
             if (Session.state === "signedIn" && root.arg("open") === "quote") quoteTimer.start()
@@ -260,6 +266,7 @@ Window {
             spacing: Skin.gap
 
             Rail {
+                id: rail
                 Layout.fillHeight: true
                 unread: inbox.unreadCount
                 unreadNotifications: Actions.unreadNotifications
@@ -442,6 +449,8 @@ Window {
                 Layout.fillHeight: true
                 Layout.fillWidth: theatre
                 Layout.preferredWidth: implicitWidth
+                // What the deck and this column have between them.
+                room: parent.width - rail.width - (lenore.visible ? lenore.width : 0) - 3 * Skin.gap
                 onReplyRequested: (note) => composer.replyToNote(note)
                 onLinkActivated: (link) => root.openLink(link)
             }

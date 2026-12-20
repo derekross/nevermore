@@ -14,7 +14,7 @@ Item {
     signal linkActivated(string link)
 
     visible: stack.length > 0
-    implicitWidth: visible ? 420 : 0
+    implicitWidth: !visible ? 0 : wideLive ? liveWidth : narrow
 
     // The newest stream or room in the stack stays alive below whatever is
     // opened over it (a profile from the chat), so Back returns to it still
@@ -25,11 +25,39 @@ Item {
     }
     // A stream on top is always the newest one in the stack.
     readonly property bool showingLive: current.startsWith("live:")
-    /// Theatre mode for streams and rooms (remembered); the window lays the
-    /// deck aside while it's on.
-    property Settings livePrefs: Settings { category: "live"; property bool theatre: false }
-    readonly property bool theatre: showingLive && livePrefs.theatre
-    function toggleTheatre() { livePrefs.theatre = !livePrefs.theatre }
+    /// How big a stream or room is (remembered): 0 a column, 1 wide (the
+    /// deck stays beside it, in what room is left), 2 the whole window
+    /// (the window lays the deck aside). `wide` is the width you last
+    /// dragged it to.
+    property Settings livePrefs: Settings { category: "live"; property int size: 0; property real wide: 3 * detail.step }
+    /// This column as it usually is, and one deck column (what dragging snaps to).
+    readonly property int narrow: 420
+    readonly property int step: 380
+    /// The width the deck and this column share (the window sets it).
+    property real room: 0
+    /// The widest a wide stream gets: one deck column always stays in view.
+    readonly property real widest: room - step
+    /// A window too small to hold a wide stream and a column goes from a column straight to full.
+    readonly property bool fitsWide: widest >= narrow + step / 2
+    readonly property int liveSize: !showingLive ? 0 : (livePrefs.size === 1 && !fitsWide) ? 2 : livePrefs.size
+    readonly property bool theatre: liveSize === 2
+    readonly property bool wideLive: liveSize === 1
+    readonly property real liveWidth: Math.max(narrow, Math.min(livePrefs.wide, widest))
+    /// The chat sits beside the stage once there's room for both.
+    readonly property bool besideChat: theatre || (wideLive && liveWidth >= 2.4 * step)
+    /// The button and "t": a column, wide, the whole window, and round again.
+    function toggleTheatre() { livePrefs.size = liveSize === 0 ? (fitsWide ? 1 : 2) : liveSize === 1 ? 2 : 0 }
+    /// Escape: one size down.
+    function smaller() { livePrefs.size = liveSize === 2 && fitsWide ? 1 : 0 }
+    /// Dragged to this width: whole columns pull it to them.
+    function dragTo(w) {
+        const near = Math.round(w / step) * step
+        if (Math.abs(w - near) < 28) w = near
+        w = Math.min(w, widest)
+        if (w < narrow + 40) { livePrefs.size = 0; return }
+        livePrefs.wide = w
+        livePrefs.size = 1
+    }
 
     function open(link) {
         // Lenore has its own column, beside this one.
@@ -193,14 +221,14 @@ Item {
                 active: true
                 model: null
                 body: Component {
-                    LiveView { spec: detail.liveSpec.slice(5); wide: detail.theatre; onLinkActivated: (link) => detail.open(link) }
+                    LiveView { spec: detail.liveSpec.slice(5); wide: detail.besideChat; onLinkActivated: (link) => detail.open(link) }
                 }
                 titleActions: Component {
                     Row {
                         spacing: 2
                         IconButton {
                             iconPath: detail.theatre ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
-                            label: detail.theatre ? "Leave theatre mode (t)" : "Theatre mode (t)"
+                            label: detail.theatre ? "Back to a column (t)" : detail.wideLive ? "Fill the window (t)" : detail.fitsWide ? "Wider, beside your columns (t)" : "Fill the window (t)"
                             onClicked: detail.toggleTheatre()
                         }
                         IconButton { visible: detail.stack.length > 1; iconPath: "M15 18l-6-6 6-6"; label: "Back"; onClicked: detail.back() }
@@ -213,7 +241,32 @@ Item {
     // A different stream replaces the one kept alive.
     onLiveSpecChanged: { liveHolder.active = false; liveHolder.active = liveSpec.length > 0 }
 
+    // The left edge of a stream drags: as wide as you like, beside your columns.
+    MouseArea {
+        id: grip
+        visible: detail.showingLive && !detail.theatre && detail.fitsWide
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; leftMargin: -3 }
+        width: 8
+        z: 10
+        hoverEnabled: true
+        cursorShape: Qt.SizeHorCursor
+        preventStealing: true
+        property real from: 0
+        property real was: 0
+        // (Measured against the window: the edge moves as it's dragged.)
+        onPressed: (m) => { from = mapToItem(null, m.x, 0).x; was = detail.width }
+        onPositionChanged: (m) => { if (pressed) detail.dragTo(was - (mapToItem(null, m.x, 0).x - from)) }
+        Accessible.role: Accessible.Splitter
+        Accessible.name: "Drag to make the stream wider or narrower"
+        Rectangle {
+            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
+            width: 2
+            color: Skin.accent
+            opacity: grip.pressed ? 0.9 : grip.containsMouse ? 0.5 : 0
+        }
+    }
+
     Shortcut { sequence: "t"; enabled: detail.showingLive; onActivated: detail.toggleTheatre() }
-    // Escape leaves theatre mode first, then goes back.
-    Shortcut { sequence: "Escape"; enabled: detail.visible && !(Window.window && Window.window.videoFullscreen); onActivated: { if (detail.theatre) detail.toggleTheatre(); else detail.back() } }
+    // Escape makes a stream one size smaller first, then goes back.
+    Shortcut { sequence: "Escape"; enabled: detail.visible && !(Window.window && Window.window.videoFullscreen); onActivated: { if (detail.liveSize > 0) detail.smaller(); else detail.back() } }
 }
