@@ -33,6 +33,12 @@ object Glyph {
     const val more = "M5 12h.01M12 12h.01M19 12h.01"
     const val up = "M12 19V5M6 11l6-6 6 6"
     const val down = "M12 5v14M6 13l6 6 6-6"
+    const val mic = "M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z M19 10v2a7 7 0 0 1-14 0v-2 M12 19v4 M8 23h8"
+    const val play = "M7 4l12 8-12 8z"
+    const val pause = "M6 4h4v16H6z M14 4h4v16h-4z"
+    const val stop = "M6 6h12v12H6z"
+    const val trash = "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+    const val again = "M1 4v6h6 M3.5 15a9 9 0 1 0 2.1-9.4L1 10"
     const val gif = "M3 6h18v12H3zM10 10.5H8a1.5 1.5 0 0 0 0 3h2v-1.5M13 10v4M16 14v-4h2.5M16 12h2"
 }
 

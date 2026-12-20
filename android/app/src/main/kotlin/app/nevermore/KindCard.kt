@@ -79,7 +79,12 @@ fun KindCard(json: String, autoload: Boolean, id: String = "") {
         }
         if (type == "voice") {
             val secs = card.optLong("duration")
-            Text(if (secs > 0) "Voice note · ${secs / 60}:${"%02d".format(secs % 60)}" else "Voice note", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+            val audio = card.optString("audio")
+            if (audio.isNotEmpty()) {
+                VoiceCard(audio, remember(json) { card.optJSONArray("waveform").let { w -> if (w == null) emptyList() else (0 until w.length()).map { w.optInt(it) } } }, secs)
+            } else {
+                Text(if (secs > 0) "Voice note · ${secs / 60}:${"%02d".format(secs % 60)}" else "Voice note", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+            }
         }
         if (type == "calendar" && id.isNotEmpty()) AnswerBox(id)
         val meta = card.optJSONArray("meta").strings().filter { it.isNotEmpty() }

@@ -398,6 +398,93 @@ private fun SongCard(p: Preview) {
     }
 }
 
+/**
+ * A voice note: a play button, its sound drawn as bars that light as it
+ * plays (tap them to jump), and how long it is. Nothing is fetched until
+ * you press play, and only one thing plays at a time.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun VoiceCard(url: String, wave: List<Int>, secs: Long) {
+    val context = LocalContext.current
+    val bars = remember(wave) { if (wave.isEmpty()) List(40) { 30 } else wave }
+    val me = remember(url) { Any() }
+    var player by remember(url) { mutableStateOf<ExoPlayer?>(null) }
+    var playing by remember(url) { mutableStateOf(false) }
+    var waiting by remember(url) { mutableStateOf(false) }
+    var failed by remember(url) { mutableStateOf(false) }
+    var at by remember(url) { mutableStateOf(0L) }
+    var length by remember(url) { mutableStateOf(secs * 1000) }
+    val toggle = {
+        val now = player
+        if (now == null) {
+            failed = false
+            waiting = true
+            player = ExoPlayer.Builder(context).apply {
+                // With your proxy covering everything, audio goes through it too.
+                Engine.web?.let { setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(it))) }
+            }.build().apply {
+                setAudioAttributes(
+                    androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_SPEECH).build(),
+                    true,
+                )
+                setMediaItem(MediaItem.fromUri(url))
+                addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) nowPlaying = me }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        waiting = state == Player.STATE_BUFFERING
+                        // At the end: back to the start, ready to play again.
+                        if (state == Player.STATE_ENDED) { pause(); seekTo(0); at = 0 }
+                    }
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true; waiting = false }
+                })
+                prepare()
+                playWhenReady = true
+            }
+        } else if (now.isPlaying) now.pause() else { failed = false; if (now.playerError != null) now.prepare(); now.play() }
+    }
+    // Something else started: this one waits.
+    LaunchedEffect(nowPlaying) { if (nowPlaying != null && nowPlaying !== me) player?.pause() }
+    // Where it has got to, while it plays.
+    LaunchedEffect(player, playing) {
+        while (true) {
+            player?.let { at = it.currentPosition; it.duration.takeIf { d -> d > 0 }?.let { d -> length = d } }
+            if (!playing) break
+            delay(60)
+        }
+    }
+    // Left the app, or the note scrolled away: it stops and lets go.
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner, url) {
+        val watch = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) player?.pause()
+        }
+        owner.lifecycle.addObserver(watch)
+        onDispose {
+            owner.lifecycle.removeObserver(watch)
+            if (nowPlaying === me) nowPlaying = null
+            player?.release()
+            player = null
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundPress(
+                if (waiting) Glyph.more else if (playing) Glyph.pause else Glyph.play,
+                if (playing) "Pause voice note" else "Play voice note", 44.dp, solid = !waiting, onClick = toggle,
+            )
+            Waveform(
+                bars, if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f,
+                Modifier.weight(1f).height(40.dp).semantics { contentDescription = "Voice note. Tap to jump to a place in it." },
+                onSeek = if (player != null && length > 0) ({ to -> at = (to * length).toLong(); player?.seekTo(at) }) else null,
+            )
+            Text(clock(if (at > 0 || playing) at else length), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+        }
+        if (failed) Text("This voice note didn't play. Its file may be gone from the server.", color = Skin.danger, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
 /** A Lightning invoice in a note: what it asks for, and a way to pay it. */
 @Composable
 fun InvoiceCard(invoice: String) {
