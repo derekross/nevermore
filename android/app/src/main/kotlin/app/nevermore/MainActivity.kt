@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
         // closed) mid-way: nothing refers to them at a fresh start.
         if (savedInstanceState == null) {
             Thread {
-                runCatching { cacheDir.listFiles { f -> f.name.startsWith("voice-") && f.name.endsWith(".m4a") }?.forEach { it.delete() } }
+                runCatching { cacheDir.listFiles { f -> (f.name.startsWith("voice-") && f.name.endsWith(".m4a")) || f.name.startsWith("keyboard-") }?.forEach { it.delete() } }
             }.start()
         }
         setContent {

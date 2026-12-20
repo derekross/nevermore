@@ -1,5 +1,7 @@
 package app.nevermore
 
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
@@ -104,7 +106,9 @@ fun Composer(screen: Screen.Write) {
     var error by remember { mutableStateOf("") }
 
     // A note.
-    var text by remember { mutableStateOf(TextFieldValue(screen.draft?.typed ?: "")) }
+    val box = remember { TextFieldState(screen.draft?.typed ?: "") }
+    val words: FieldValue = remember { FieldValue(box) }
+    var text: TextFieldValue by words
     val media = remember { mutableStateListOf<Attachment>() }
     var uploading by remember { mutableIntStateOf(0) }
     var warn by remember { mutableStateOf(screen.draft?.warning != null) }
@@ -230,8 +234,9 @@ fun Composer(screen: Screen.Write) {
         }
     }
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris: List<Uri> ->
-        for (uri in uris) {
+    // Upload a picture or video and attach it (picked, or handed over by the keyboard).
+    val attach: (Uri) -> Unit = { uri ->
+        run {
             uploading++
             session.scope.launch {
                 try {
@@ -243,9 +248,14 @@ fun Composer(screen: Screen.Write) {
                     error = e.said("The upload didn't go through")
                 } finally {
                     uploading--
+                    // (Ours, kept from the keyboard: it has been read.)
+                    dropKept(uri)
                 }
             }
         }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris: List<Uri> ->
+        for (uri in uris) attach(uri)
     }
 
     val ready = !busy && uploading == 0 && when (tab) {
@@ -365,12 +375,16 @@ fun Composer(screen: Screen.Write) {
                     HorizontalDivider()
                 }
                 OutlinedTextField(
-                    text, { text = it },
-                    Modifier.fillMaxWidth().weight(1f).padding(12.dp).focusRequester(focus),
+                    box,
+                    // A GIF, sticker or picture from the keyboard is uploaded and attached like a picked one.
+                    Modifier.fillMaxWidth().weight(1f).padding(12.dp).focusRequester(focus).takesPictures(context) { uri ->
+                        if (media.size + uploading < 4) attach(uri) else { dropKept(uri); error = "A post takes four pictures or videos at most." }
+                    },
                     placeholder = { Text(if (screen.to != null) "Your reply" else if (screen.quote != null) "Say something about it" else "What's on your mind?") },
                     enabled = !busy,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     keyboardOptions = Prose,
+                    lineLimits = TextFieldLineLimits.MultiLine(),
                 )
                 // Who "@…" might be.
                 for (m in suggestions) {

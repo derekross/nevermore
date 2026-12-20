@@ -1,5 +1,14 @@
 package app.nevermore
 
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.TransferableContent
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.text.input.TextFieldState
 import android.media.MediaPlayer
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -76,6 +85,73 @@ fun readUpTo(context: Context, uri: Uri, limit: Int): ByteArray? =
         out.toByteArray()
     }
 
+/**
+ * A text field's words as a `TextFieldState`, read and written the way
+ * the screens already do (`var text by …`). The field that can take a
+ * picture from the keyboard is the kind that keeps its own state.
+ */
+class FieldText(val state: TextFieldState) {
+    operator fun getValue(owner: Any?, property: kotlin.reflect.KProperty<*>): String = state.text.toString()
+    operator fun setValue(owner: Any?, property: kotlin.reflect.KProperty<*>, to: String) {
+        if (to != state.text.toString()) state.edit { replace(0, length, to) }
+    }
+}
+
+/** The same, with where the cursor is (the composer puts "@names" in at it). */
+class FieldValue(val state: TextFieldState) {
+    operator fun getValue(owner: Any?, property: kotlin.reflect.KProperty<*>): TextFieldValue =
+        TextFieldValue(state.text.toString(), state.selection)
+    operator fun setValue(owner: Any?, property: kotlin.reflect.KProperty<*>, to: TextFieldValue) {
+        state.edit {
+            if (to.text != toString()) replace(0, length, to.text)
+            selection = androidx.compose.ui.text.TextRange(to.selection.start.coerceIn(0, length), to.selection.end.coerceIn(0, length))
+        }
+    }
+}
+
+/** The biggest picture taken from a keyboard: its GIFs and stickers are a few MB. */
+private const val FROM_KEYBOARD_LIMIT = 30 * 1024 * 1024
+
+/**
+ * A GIF, sticker or picture the keyboard (or a paste, or a drop) handed to
+ * a text field, kept as a file of the app's own: the keyboard only lends
+ * what it gives for a moment, and a message waits until you press Send.
+ * Null for anything that isn't a picture, or is too big.
+ */
+private fun keptFromKeyboard(context: Context, uri: Uri): Uri? = runCatching {
+    val mime = context.contentResolver.getType(uri) ?: return null
+    if (!mime.startsWith("image/")) return null
+    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: return null
+    val bytes = readUpTo(context, uri, FROM_KEYBOARD_LIMIT) ?: return null
+    val file = java.io.File(context.cacheDir, "keyboard-${System.nanoTime()}.$ext")
+    file.writeBytes(bytes)
+    Uri.fromFile(file)
+}.getOrNull()
+
+/** Done with a file kept from the keyboard (sent, or taken off the message): it goes. */
+fun dropKept(uri: Uri?) {
+    if (uri?.scheme == "file" && uri.lastPathSegment?.startsWith("keyboard-") == true) runCatching { java.io.File(uri.path!!).delete() }
+}
+
+/**
+ * This text field takes GIFs, stickers and pictures from the keyboard:
+ * each is handed to `got` as a file. Anything else (text) is left to the
+ * field.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun Modifier.takesPictures(context: Context, got: (Uri) -> Unit): Modifier = contentReceiver(
+    object : ReceiveContentListener {
+        override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
+            if (!transferableContent.hasMediaType(MediaType.Image)) return transferableContent
+            return transferableContent.consume { item ->
+                val kept = item.uri?.let { keptFromKeyboard(context, it) }
+                if (kept != null) got(kept)
+                kept != null
+            }
+        }
+    },
+)
+
 /** A picked file ready to send: its bytes and the extension to name it with. */
 class Picked(val bytes: ByteArray, val ext: String)
 
@@ -88,7 +164,10 @@ class Picked(val bytes: ByteArray, val ext: String)
  * it over. Video is sent as it is.
  */
 fun pickedFile(context: Context, uri: Uri, limit: Int): Picked? {
-    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+    // (A file of our own, kept from the keyboard, says what it is by its name.)
+    val mime = context.contentResolver.getType(uri)
+        ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase() ?: "")
+        ?: "image/jpeg"
     val cleanable = mime in setOf("image/jpeg", "image/png", "image/webp", "image/gif")
     if (mime.startsWith("image/") && !cleanable) {
         val bitmap = if (android.os.Build.VERSION.SDK_INT >= 28) {
@@ -199,7 +278,9 @@ fun ChatScreen(id: String, name: String) {
     val session = LocalSession.current
     val context = LocalContext.current
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
-    var text by remember { mutableStateOf("") }
+    val box = remember { TextFieldState() }
+    val words: FieldText = remember { FieldText(box) }
+    var text: String by words
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val list = rememberLazyListState()
@@ -230,6 +311,7 @@ fun ChatScreen(id: String, name: String) {
                     val got = withContext(Dispatchers.IO) { pickedFile(context, file, DM_FILE_LIMIT) }
                         ?: throw Said("That file is over ${DM_FILE_LIMIT / (1024 * 1024)} MB: too big to send in a message.")
                     session.core.sendMessageFile(id, got.bytes, "file.${got.ext}")
+                    dropKept(file)
                     picked = null
                 }
                 if (body.isNotEmpty()) {
@@ -271,7 +353,7 @@ fun ChatScreen(id: String, name: String) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AsyncImage(file, "The picture you picked", Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
                 Text("Goes with your message when you press Send.", Modifier.weight(1f), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
-                TextButton(enabled = !sending, onClick = { picked = null }) { Text("Remove") }
+                TextButton(enabled = !sending, onClick = { dropKept(picked); picked = null }) { Text("Remove") }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -281,8 +363,11 @@ fun ChatScreen(id: String, name: String) {
                 modifier = Modifier.semantics { contentDescription = "Attach a picture or video" },
             ) { Text("＋") }
             OutlinedTextField(
-                text, { text = it }, Modifier.weight(1f).heightIn(max = 140.dp), placeholder = { Text("Message") }, enabled = !sending,
-                keyboardOptions = Prose,
+                box,
+                // A GIF or sticker from the keyboard waits here like a picked picture, until you press Send.
+                Modifier.weight(1f).heightIn(max = 140.dp).takesPictures(context) { dropKept(picked); picked = it },
+                placeholder = { Text("Message") }, enabled = !sending,
+                keyboardOptions = Prose, lineLimits = TextFieldLineLimits.MultiLine(1, 5),
             )
             TextButton(enabled = !sending && (text.isNotBlank() || picked != null), onClick = send) { Text(if (sending) "…" else "Send") }
         }
