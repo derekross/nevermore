@@ -145,7 +145,7 @@ impl Core {
         if remote && ranked.len() < limit.min(4) {
             let relays = self.search_relays().await;
             let target = ReqTarget::manual(relays.into_iter().map(|r| (r, vec![local.clone().limit(20)])));
-            if let Ok(found) = self.client.fetch_events(target).timeout(Duration::from_secs(4)).await {
+            if let Ok(found) = self.ask(target, Duration::from_secs(4)).await {
                 profiles.extend(found.into_iter().filter(|e| e.verify().is_ok()));
                 ranked = self.rank_mentions(&profiles, &query).await;
             }

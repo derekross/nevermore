@@ -83,11 +83,8 @@ impl Core {
             .custom_tag(SingleLetterTag::from_char('k').expect("k is a letter"), "5300")
             .limit(200);
         let relays = self.dvm_relays();
-        if let Ok(found) = self
-            .client
-            .fetch_events(ReqTarget::manual(relays.into_iter().map(|r| (r, vec![f.clone()]))))
-            .timeout(Duration::from_secs(6))
-            .await
+        if let Ok(found) =
+            self.ask(ReqTarget::manual(relays.into_iter().map(|r| (r, vec![f.clone()]))), Duration::from_secs(6)).await
         {
             for e in found {
                 let _ = self.store.save_event(&e).await;
@@ -156,7 +153,7 @@ impl Core {
         while Instant::now() < deadline {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![answers.clone()])));
-            let Ok(found) = self.client.fetch_events(target).timeout(Duration::from_secs(4)).await else { continue };
+            let Ok(found) = self.ask(target, Duration::from_secs(4)).await else { continue };
             if let Some(result) = found.iter().filter(|e| e.kind.as_u16() == KIND_RESULT).max_by_key(|e| e.created_at) {
                 let ids = result_ids(result);
                 if !ids.is_empty() {

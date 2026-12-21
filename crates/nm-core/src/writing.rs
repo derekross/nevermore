@@ -181,7 +181,7 @@ impl Core {
             .author(me)
             .kind(Kind::from(31234))
             .custom_tag(SingleLetterTag::from_char('k').expect("k is a valid tag"), "30023");
-        let Ok(found) = self.client.fetch_events(filter).timeout(Duration::from_secs(8)).await else { return 0 };
+        let Ok(found) = self.ask(filter, Duration::from_secs(8)).await else { return 0 };
         let mut added = 0;
         for wrap in found.into_iter().filter(|w| !w.content.is_empty()).take(50) {
             let Ok(json) = signer.nip44_decrypt(&me, &wrap.content).await else { continue };
@@ -206,7 +206,7 @@ impl Core {
         let _ = self.store.delete_value(&scope, d).await;
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
         let remote = Filter::new().author(me).kind(Kind::from(31234)).identifier(d).limit(1);
-        let on_relays = match self.client.fetch_events(remote).timeout(Duration::from_secs(5)).await {
+        let on_relays = match self.ask(remote, Duration::from_secs(5)).await {
             Ok(evs) => evs.into_iter().any(|e| !e.content.is_empty()),
             Err(_) => false,
         };

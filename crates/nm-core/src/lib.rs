@@ -7,6 +7,7 @@ pub mod ai;
 pub mod articles;
 pub mod assistant;
 mod badges;
+mod batch;
 mod blossom;
 mod bookmarks;
 pub mod calendar;
@@ -15,6 +16,7 @@ pub mod client_tag;
 pub mod colform;
 pub mod compose;
 pub mod conversation;
+mod crowd;
 pub mod decks;
 mod deletions;
 pub mod describe;
@@ -23,6 +25,7 @@ pub mod dvm;
 pub mod engagement;
 mod feeds;
 pub mod feedspec;
+mod gate;
 pub mod gifs;
 pub mod highlights;
 pub mod invoice;
@@ -240,6 +243,14 @@ pub struct Core {
     device_signer: std::sync::RwLock<Option<Arc<dyn nm_signer::DeviceSigner>>>,
     /// NIP-42 sign-in, for relays you've allowed.
     auth: relay_auth::AuthGate,
+    /// Every lookup sent to relays waits its turn here (see `gate`).
+    gate: gate::Gate,
+    /// Lookups gathered so that many asks make one request (see `batch`).
+    profile_batch: Arc<batch::Batch<PublicKey>>,
+    note_batch: Arc<batch::Batch<EventId>>,
+    count_batch: Arc<batch::Batch<EventId>>,
+    /// Where the notes being gathered might be found (from whoever linked them).
+    note_hints: std::sync::Mutex<Vec<RelayUrl>>,
     /// The proxy settings this session started with.
     network: network::NetworkSettings,
     /// The proxy settings as last saved (they apply from the next start).
@@ -290,6 +301,57 @@ pub struct ConfirmRequest {
 }
 
 impl Core {
+    /// Ask relays for events and wait for the answer: every lookup goes
+    /// this way, so only a few are open at once (see `gate`). `wait` is how
+    /// long the relays get once it's this lookup's turn.
+    pub(crate) async fn ask<'a, T>(
+        &self,
+        target: T,
+        wait: Duration,
+    ) -> Result<std::collections::BTreeSet<Event>, nostr_sdk::error::Error>
+    where
+        T: Into<ReqTarget<'a>>,
+    {
+        let target: ReqTarget<'a> = target.into();
+        let _turn = self.gate.enter(false).await;
+        self.client.fetch_events(target).timeout(wait).await
+    }
+
+    /// The same, for what nobody is waiting on (profiles, counts,
+    /// deletions): fewer at once, and never in the way of the other kind.
+    pub(crate) async fn ask_quietly<'a, T>(
+        &self,
+        target: T,
+        wait: Duration,
+    ) -> Result<std::collections::BTreeSet<Event>, nostr_sdk::error::Error>
+    where
+        T: Into<ReqTarget<'a>>,
+    {
+        let target: ReqTarget<'a> = target.into();
+        let _turn = self.gate.enter(true).await;
+        self.client.fetch_events(target).timeout(wait).await
+    }
+
+    /// A relay said something. If one of your own relays says we ask too
+    /// much, lookups hold off for a moment.
+    /// And a relay of someone else's that says it doesn't answer requests
+    /// is dropped, and not asked again for a day.
+    fn heed(self: &Arc<Self>, relay: &RelayUrl, message: &str) {
+        if gate::says_slow_down(message) && self.bootstrap_relays.contains(relay) {
+            tracing::debug!("{relay} asked us to slow down: {message}");
+            self.gate.slow_down(gate::retry_after(message));
+        }
+        if crowd::says_no_requests(message) && self.blocked_relays.2.shun(relay) {
+            tracing::debug!("{relay} doesn't answer requests: leaving it");
+            let (core, relay) = (self.clone(), relay.clone());
+            tokio::spawn(async move {
+                if let Ok(Some(there)) = core.client.relay(&relay).await {
+                    there.disconnect();
+                }
+            });
+        }
+    }
+
     /// Open the store (creating its key on first run) and start the relay pool.
     pub async fn start(config: Config, keyring: Keyring) -> Result<Arc<Self>, CoreError> {
         install_tls_provider();
@@ -309,7 +371,20 @@ impl Core {
 
         // Don't hold a new feed back for long while relay lists sync; the
         // background refresher keeps filling them in.
+        // Up to six of each person's relays are offered, and the ones chosen
+        // for reaching the most follows are used (see `crowd`): with the
+        // usual three, someone's three might not include a chosen one.
         let gossip_config = GossipConfig::default()
+            .limits(GossipRelayLimits {
+                write_relays_per_user: 6,
+                // Relays someone was merely seen on aren't followed: they
+                // would hold the room meant for lookups for as long as a
+                // column stayed open. People without a relay list are
+                // asked for on your own relays.
+                hint_relays_per_user: 0,
+                most_used_relays_per_user: 0,
+                ..Default::default()
+            })
             .sync_initial_timeout(Duration::from_secs(3))
             .sync_idle_timeout(Duration::from_secs(1));
         // A saved relay list (from Settings) replaces the defaults.
@@ -344,6 +419,11 @@ impl Core {
             .gossip_config(gossip_config)
             .admit_policy(blocked_relays.clone())
             .build();
+        // The relays Nevermore starts with are never limited (see `crowd`);
+        // the ones in your own lists join them once those are read.
+        blocked_relays.2.set_own(
+            config.relays.iter().chain(&config.discovery_relays).filter_map(|r| RelayUrl::parse(r).ok()).collect(),
+        );
         for url in &config.relays {
             client.add_relay(url.as_str()).await.map_err(|e| CoreError::Relays(e.to_string()))?;
         }
@@ -380,6 +460,11 @@ impl Core {
             signer: RwLock::new(None),
             device_signer: std::sync::RwLock::new(None),
             auth,
+            gate: Default::default(),
+            profile_batch: Arc::new(batch::Batch::new(true)),
+            note_batch: Arc::new(batch::Batch::new(true)),
+            count_batch: Arc::new(batch::Batch::new(false)),
+            note_hints: Default::default(),
             network_saved: std::sync::RwLock::new(network.clone()),
             network,
             events,
@@ -406,6 +491,9 @@ impl Core {
         core.clone().spawn_notification_pump();
         core.clone().spawn_write_relay_watch();
         core.clone().spawn_sleep_watch();
+        // Which relays reach the people you follow, from the relay lists
+        // already in the store: before any column asks for anything.
+        core.refresh_crowd().await;
         // Again now that the database and settings files exist.
         restrict_permissions(&core.data_dir);
         Ok(core)
@@ -557,7 +645,7 @@ impl Core {
         // list we never saw would publish a new one over it.
         let mut fetched = false;
         for attempt in 0..3u64 {
-            match self.client.fetch_events(target.clone()).timeout(Duration::from_secs(10)).await {
+            match self.ask(target.clone(), Duration::from_secs(10)).await {
                 Ok(events) => {
                     tracing::debug!("fetched {} account list events", events.len());
                     self.announce(events.into_iter().collect());
@@ -579,7 +667,7 @@ impl Core {
                 let _ = self.client.connect_relay(r.clone()).await;
             }
             let target = ReqTarget::manual(extra.iter().map(|r| (r.clone(), vec![filter.clone()])));
-            if let Ok(events) = self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+            if let Ok(events) = self.ask(target, Duration::from_secs(8)).await {
                 tracing::debug!("fetched {} account list events from your own relays", events.len());
                 self.announce(events.into_iter().collect());
                 fetched = true;
@@ -638,8 +726,10 @@ impl Core {
                         Some(ClientNotification::Message { relay_url, message }) => {
                             match message.as_ref() {
                                 RelayMessage::Closed { subscription_id, message } => {
-                                    tracing::info!("{relay_url} closed subscription {subscription_id}: {message}");
+                                    tracing::debug!("{relay_url} closed subscription {subscription_id}: {message}");
+                                    self.heed(&relay_url, message);
                                 }
+                                RelayMessage::Notice(message) => self.heed(&relay_url, message),
                                 // Every copy, from every relay (stored or not):
                                 // where your own events live, and relays still
                                 // serving something its author deleted.

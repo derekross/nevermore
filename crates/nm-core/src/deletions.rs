@@ -246,7 +246,7 @@ impl Core {
         }
         // A few filters per request, not a request each.
         for f in filters.chunks(LOOKUP_FILTERS) {
-            if let Ok(found) = self.client.fetch_events(f.to_vec()).timeout(Duration::from_secs(6)).await {
+            if let Ok(found) = self.ask_quietly(f.to_vec(), Duration::from_secs(6)).await {
                 let found: Vec<Event> = found.into_iter().collect();
                 self.note_deletions(&found).await;
                 self.announce(found);

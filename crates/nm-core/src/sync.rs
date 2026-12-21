@@ -133,7 +133,7 @@ impl Core {
             return (applied, true);
         }
         let filter = Filter::new().author(me).kind(Kind::ApplicationSpecificData).identifiers([D_DECKS, D_PREFS]);
-        match self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)).await {
+        match self.ask(filter.clone(), Duration::from_secs(8)).await {
             Ok(events) => {
                 for e in events.iter() {
                     let _ = self.store.save_event(e).await;

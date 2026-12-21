@@ -69,7 +69,7 @@ impl Core {
         }
         let filter = Filter::new().kind(Kind::from(KIND_PROVIDERS)).authors(follows.clone());
         // Fresh from relays (they're replaceable, one each), then the store.
-        if let Ok(events) = self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(5)).await {
+        if let Ok(events) = self.ask(filter.clone(), Duration::from_secs(5)).await {
             use nm_store::nostr_database::NostrDatabase;
             for e in events {
                 let _ = self.store.save_event(&e).await;
@@ -272,7 +272,7 @@ impl Core {
                         .authors(services.iter().copied())
                         .identifiers(chunk.iter().map(|p| p.to_hex()));
                     let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-                    if let Ok(cards) = core.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+                    if let Ok(cards) = core.ask(target, Duration::from_secs(8)).await {
                         // The first provider in your list wins where two disagree.
                         let mut cards: Vec<Event> = cards.into_iter().collect();
                         for c in &cards {

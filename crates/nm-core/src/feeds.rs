@@ -220,7 +220,7 @@ impl Core {
         // One second back: `since` is the newest already seen, and a relay
         // may hold another from that same second.
         let filter = notification_filter(account).since(Timestamp::from(since.as_secs().saturating_sub(1))).limit(100);
-        match self.client.fetch_events(filter).timeout(wait).await {
+        match self.ask(filter, wait).await {
             Ok(events) => events.into_iter().filter(|e| e.created_at > since && e.pubkey != account).collect(),
             Err(e) => {
                 tracing::debug!("checking for notifications failed: {e}");
@@ -388,7 +388,7 @@ impl Core {
         }
         let author = parent.author?;
         let filter = Filter::new().id(parent.id).author(author);
-        let events = self.client.fetch_events(filter).timeout(Duration::from_secs(6)).await.ok()?;
+        let events = self.ask(filter, Duration::from_secs(6)).await.ok()?;
         let found = events.into_iter().find(|e| e.id == parent.id)?;
         self.announce(vec![found.clone()]);
         Some(found)
@@ -408,19 +408,44 @@ impl Core {
         }
         // Hints come from whoever wrote the note or link: a few, public
         // relays only, asked for this and nothing else (see `visits`).
-        let hints = self.visit_relays(hints.iter().cloned(), crate::visits::HINTS, crate::visits::Stay::Once).await;
-        let filter = Filter::new().ids(missing.iter().copied());
-        let mut targets: Vec<RelayUrl> = self.bootstrap_relays.clone();
-        targets.extend(hints);
-        // Your relays (read and write ones; visited relays aren't among them).
-        targets.extend(self.client.relays().await.into_keys());
-        targets.sort();
-        targets.dedup();
-        let target = ReqTarget::manual(targets.into_iter().map(|r| (r, vec![filter.clone()])));
-        if let Ok(events) = self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
-            let events: Vec<Event> = events.into_iter().collect();
-            found.extend(events.iter().cloned());
-            self.announce(events);
+        if !hints.is_empty() {
+            let hints = self.visit_relays(hints.iter().cloned(), crate::visits::HINTS, crate::visits::Stay::Once).await;
+            self.note_hints.lock().expect("not poisoned").extend(hints);
+            // Somewhere new to look: worth asking even if it was just missed.
+            self.note_batch.forget(&missing);
+        }
+        // Gathered with whatever else is wanted right now: one request for
+        // a column's worth of quoted notes, not one each.
+        let core = self.clone();
+        self.note_batch
+            .ask(missing.clone(), move |ids: Vec<EventId>| {
+                let core = core.clone();
+                async move {
+                    let hints: Vec<RelayUrl> = std::mem::take(&mut *core.note_hints.lock().expect("not poisoned"));
+                    let filter = Filter::new().ids(ids.iter().copied());
+                    let mut targets: Vec<RelayUrl> = core.bootstrap_relays.clone();
+                    targets.extend(hints);
+                    // Your relays (read and write ones; visited relays aren't among them).
+                    targets.extend(core.client.relays().await.into_keys());
+                    targets.sort();
+                    targets.dedup();
+                    let target = ReqTarget::manual(targets.into_iter().map(|r| (r, vec![filter.clone()])));
+                    match core.ask(target, Duration::from_secs(8)).await {
+                        Ok(events) => {
+                            let events: Vec<Event> = events.into_iter().collect();
+                            let got: HashSet<EventId> = events.iter().map(|e| e.id).collect();
+                            core.announce(events);
+                            got
+                        }
+                        Err(_) => HashSet::new(),
+                    }
+                }
+            })
+            .await;
+        for id in &missing {
+            if let Some(e) = self.event(id).await {
+                found.push(e);
+            }
         }
         found
     }
@@ -497,7 +522,7 @@ impl Core {
                 ]);
                 let core = self.clone();
                 tokio::spawn(async move {
-                    if let Ok(events) = core.client.fetch_events(lists).timeout(Duration::from_secs(8)).await {
+                    if let Ok(events) = core.ask(lists, Duration::from_secs(8)).await {
                         core.announce(events.into_iter().collect());
                     }
                 });
@@ -694,7 +719,7 @@ impl Core {
                     } else {
                         ReqTarget::auto(filters)
                     };
-                    match core.client.fetch_events(target).timeout(Duration::from_secs(20)).await {
+                    match core.ask(target, Duration::from_secs(20)).await {
                         Ok(events) => found.extend(events),
                         Err(e) => tracing::info!("{kind:?}: catch-up failed: {e}"),
                     }
@@ -702,7 +727,7 @@ impl Core {
                 for (filter, relays) in &pinned {
                     let f = filter.clone().since(since).limit(200);
                     let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])));
-                    if let Ok(events) = core.client.fetch_events(target).timeout(Duration::from_secs(20)).await {
+                    if let Ok(events) = core.ask(target, Duration::from_secs(20)).await {
                         found.extend(events);
                     }
                 }
@@ -737,7 +762,7 @@ impl Core {
         } else {
             ReqTarget::auto(filters)
         };
-        match self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+        match self.ask(target, Duration::from_secs(8)).await {
             Ok(events) => tracing::debug!("{:?}: {} older events", feed.kind, events.len()),
             Err(e) => tracing::debug!("{:?}: couldn't fetch older events: {e}", feed.kind),
         }
@@ -805,7 +830,7 @@ impl Core {
         if found.len() < limit {
             let relays = self.search_relays().await;
             let target = ReqTarget::manual(relays.into_iter().map(|r| (r, vec![local.clone()])));
-            if let Ok(events) = self.client.fetch_events(target).timeout(Duration::from_secs(4)).await {
+            if let Ok(events) = self.ask(target, Duration::from_secs(4)).await {
                 let events: Vec<Event> = events.into_iter().collect();
                 self.announce(events.clone());
                 for e in events {
@@ -842,11 +867,44 @@ impl Core {
         if missing.is_empty() {
             return have;
         }
-        let filter = Filter::new().authors(missing).kind(Kind::Metadata);
-        if let Ok(events) = self.client.fetch_events(filter).timeout(Duration::from_secs(5)).await {
-            self.announce(events.into_iter().collect());
-        }
+        self.gather_profiles(missing).await;
         self.profiles(pubkeys).await
+    }
+
+    /// Ask for these profiles along with whatever others are wanted right
+    /// now (one request for the lot), and not for ones already being asked
+    /// for or just not found. Returns when they've been answered.
+    async fn gather_profiles(self: &Arc<Self>, missing: Vec<PublicKey>) {
+        let core = self.clone();
+        self.profile_batch
+            .ask(missing, move |people: Vec<PublicKey>| {
+                let core = core.clone();
+                async move {
+                    let mut relays = core.bootstrap_relays.clone();
+                    relays.extend(core.discovery_relays.iter().cloned());
+                    relays.sort();
+                    relays.dedup();
+                    let filter = Filter::new().authors(people.iter().copied()).kind(Kind::Metadata);
+                    // Their own relays (outbox), and at the same time the
+                    // bootstrap and discovery relays, for people whose relay
+                    // list isn't known (they can't be routed to).
+                    let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
+                    let (routed, direct) = tokio::join!(
+                        core.ask_quietly(filter.clone(), Duration::from_secs(8)),
+                        core.ask_quietly(target, Duration::from_secs(6)),
+                    );
+                    let mut events: Vec<Event> = Vec::new();
+                    for found in [routed, direct].into_iter().flatten() {
+                        events.extend(found);
+                    }
+                    let got: HashSet<PublicKey> = events.iter().map(|e| e.pubkey).collect();
+                    if !events.is_empty() {
+                        core.announce(events);
+                    }
+                    got
+                }
+            })
+            .await;
     }
 
     /// Ask relays for profiles we don't have yet. Fire-and-forget; results
@@ -856,28 +914,7 @@ impl Core {
         tokio::spawn(async move {
             let have: HashSet<PublicKey> = core.profiles(&pubkeys).await.iter().map(|e| e.pubkey).collect();
             let missing: Vec<PublicKey> = pubkeys.into_iter().filter(|p| !have.contains(p)).collect();
-            let mut relays = core.bootstrap_relays.clone();
-            relays.extend(core.discovery_relays.iter().cloned());
-            relays.sort();
-            relays.dedup();
-            for chunk in missing.chunks(200) {
-                let filter = Filter::new().authors(chunk.iter().copied()).kind(Kind::Metadata);
-                // Their own relays (outbox), and at the same time the
-                // bootstrap and discovery relays, for people whose relay
-                // list isn't known (they can't be routed to).
-                let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-                let (routed, direct) = tokio::join!(
-                    core.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)),
-                    core.client.fetch_events(target).timeout(Duration::from_secs(6)),
-                );
-                let mut events: Vec<Event> = Vec::new();
-                for found in [routed, direct].into_iter().flatten() {
-                    events.extend(found);
-                }
-                if !events.is_empty() {
-                    core.announce(events);
-                }
-            }
+            core.gather_profiles(missing).await;
         });
     }
 }

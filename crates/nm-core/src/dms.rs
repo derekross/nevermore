@@ -319,7 +319,7 @@ impl Core {
             None => filter.limit(2000),
         };
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        let wraps: Vec<Event> = match self.client.fetch_events(target).timeout(Duration::from_secs(12)).await {
+        let wraps: Vec<Event> = match self.ask(target, Duration::from_secs(12)).await {
             Ok(events) => events.into_iter().collect(),
             Err(e) => {
                 tracing::info!("couldn't fetch messages: {e}");
@@ -479,7 +479,7 @@ impl Core {
         let filter = Filter::new().author(*who).kind(Kind::InboxRelays).limit(1);
         let mut list = self.store.query(filter.clone()).await.ok().and_then(|s| s.into_iter().next());
         if list.is_none()
-            && let Ok(found) = self.client.fetch_events(filter).timeout(Duration::from_secs(6)).await
+            && let Ok(found) = self.ask(filter, Duration::from_secs(6)).await
         {
             list = found.into_iter().max_by_key(|e| e.created_at);
             if let Some(l) = &list {

@@ -141,7 +141,7 @@ impl Core {
             // replace it.
             if current.is_none() && crate::ACCOUNT_LISTS.contains(&unsigned.kind.as_u16()) {
                 let what = "the list this would replace";
-                match self.client.fetch_events(head).timeout(Duration::from_secs(6)).await {
+                match self.ask(head, Duration::from_secs(6)).await {
                     Ok(found) if found.is_empty() => {}
                     Ok(found) => {
                         self.announce(found.into_iter().collect());

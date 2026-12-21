@@ -84,9 +84,7 @@ impl Core {
         targets.extend(self.discovery_relays.iter().cloned());
         let target = ReqTarget::manual(targets.iter().map(|r| (r.clone(), vec![filter.clone()])));
         let remote = self
-            .client
-            .fetch_events(target)
-            .timeout(Duration::from_secs(6))
+            .ask(target, Duration::from_secs(6))
             .await
             .ok()
             .and_then(|s| s.into_iter().max_by_key(|e| e.created_at));
@@ -111,7 +109,7 @@ impl Core {
         relays.dedup();
         let relays = self.visit_relays(relays, 6, crate::visits::Stay::Live).await;
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        let mut chat: Vec<Event> = match self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+        let mut chat: Vec<Event> = match self.ask(target, Duration::from_secs(8)).await {
             Ok(evs) => evs.into_iter().collect(),
             Err(_) => self.store.query(filter.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default(),
         };
@@ -133,7 +131,7 @@ impl Core {
         relays.dedup();
         let ask = |f: Filter| {
             let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])));
-            self.client.fetch_events(target).timeout(Duration::from_secs(6))
+            self.ask(target, Duration::from_secs(6))
         };
         let goal = match self.event(&id).await {
             Some(e) => e,

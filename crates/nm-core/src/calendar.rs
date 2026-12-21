@@ -73,7 +73,7 @@ impl Core {
         relays.sort();
         relays.dedup();
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        if let Ok(more) = self.client.fetch_events(target).timeout(Duration::from_secs(6)).await {
+        if let Ok(more) = self.ask(target, Duration::from_secs(6)).await {
             for e in more {
                 if !all.iter().any(|a| a.id == e.id) {
                     all.push(e);

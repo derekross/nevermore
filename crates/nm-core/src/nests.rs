@@ -253,13 +253,8 @@ impl Core {
         relays.sort();
         relays.dedup();
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        let mut events: Vec<Event> = self
-            .client
-            .fetch_events(target)
-            .timeout(Duration::from_secs(5))
-            .await
-            .map(|e| e.into_iter().collect())
-            .unwrap_or_default();
+        let mut events: Vec<Event> =
+            self.ask(target, Duration::from_secs(5)).await.map(|e| e.into_iter().collect()).unwrap_or_default();
         if let Ok(stored) = self.store.query(filter).await {
             events.extend(stored);
         }
@@ -323,7 +318,7 @@ impl Core {
         let f = Filter::new().author(*me).kind(Kind::from(KIND_SERVER_LIST)).limit(1);
         let mut list = self.store.query(f.clone()).await.ok().and_then(|e| e.into_iter().next());
         if list.is_none()
-            && let Ok(found) = self.client.fetch_events(f).timeout(Duration::from_secs(4)).await
+            && let Ok(found) = self.ask(f, Duration::from_secs(4)).await
         {
             list = found.into_iter().max_by_key(|e| e.created_at);
             if let Some(l) = &list {

@@ -303,8 +303,19 @@ impl Core {
         if ids.is_empty() {
             return;
         }
-        let filter = Filter::new().events(ids.iter().copied()).kinds(KINDS).limit(ids.len() * 200);
-        let _ = self.client.fetch_events(filter).timeout(Duration::from_secs(6)).await;
+        // With whatever other notes are being counted right now: one
+        // request for what several columns show, not one per column.
+        let core = self.clone();
+        self.count_batch
+            .ask(ids.to_vec(), move |ids: Vec<EventId>| {
+                let core = core.clone();
+                async move {
+                    let filter = Filter::new().events(ids.iter().copied()).kinds(KINDS).limit(ids.len() * 200);
+                    let _ = core.ask_quietly(filter, Duration::from_secs(6)).await;
+                    ids.into_iter().collect()
+                }
+            })
+            .await;
     }
 
     /// Take back your reaction (a NIP-09 deletion of it).

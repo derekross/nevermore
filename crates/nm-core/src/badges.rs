@@ -66,7 +66,7 @@ impl Core {
     /// Someone's displayed badges (fetches what's missing, up to ~8 s).
     pub async fn profile_badges(self: &Arc<Self>, owner: &PublicKey) -> Vec<Badge> {
         let lists = Filter::new().author(*owner).kinds([Kind::ProfileBadges, Kind::Custom(30008)]);
-        if let Ok(events) = self.client.fetch_events(lists.clone()).timeout(Duration::from_secs(6)).await {
+        if let Ok(events) = self.ask(lists.clone(), Duration::from_secs(6)).await {
             self.announce(events.into_iter().collect());
         }
         let Ok(found) = self.store.query(lists).await else { return Vec::new() };
@@ -84,7 +84,7 @@ impl Core {
             .kind(Kind::BadgeDefinition)
             .authors(pairs.iter().map(|(c, _)| c.public_key))
             .identifiers(pairs.iter().map(|(c, _)| c.identifier.clone()));
-        if let Ok(events) = self.client.fetch_events(defs_filter.clone()).timeout(Duration::from_secs(6)).await {
+        if let Ok(events) = self.ask(defs_filter.clone(), Duration::from_secs(6)).await {
             self.announce(events.into_iter().collect());
         }
         let defs: Vec<Event> = self.store.query(defs_filter).await.map(|s| s.into_iter().collect()).unwrap_or_default();

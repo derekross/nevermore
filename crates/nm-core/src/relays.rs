@@ -345,7 +345,7 @@ mod tests {
     }
 }
 
-/// Relays in your blocked-relays list (NIP-51 kind 10006): never added or
+/// Relays in your blocked-relays list (NIP-51 kind 10006): never
 /// connected to, whatever asks for them (outbox routing, relay hints, columns).
 /// The second set: relays dropped this session for delivering mostly
 /// duplicate floods (see `RelayTally`); never saved.
@@ -353,6 +353,8 @@ mod tests {
 pub(crate) struct BlockedRelays(
     pub Arc<std::sync::RwLock<std::collections::HashSet<RelayUrl>>>,
     pub Arc<std::sync::RwLock<std::collections::HashSet<RelayUrl>>>,
+    /// How many relays are in use, and which have failed too often (see `crowd`).
+    pub Arc<crate::crowd::Crowd>,
 );
 
 type Admit<'a> =
@@ -371,13 +373,19 @@ impl BlockedRelays {
 }
 
 impl AdmitPolicy for BlockedRelays {
-    fn admit_relay<'a>(&'a self, relay_url: &'a RelayUrl) -> Admit<'a> {
-        let status = self.check(relay_url);
-        Box::pin(async move { Ok(status) })
-    }
-
+    // Every relay may join the pool. Turning one away here makes outbox
+    // routing fail as a whole: it asks for each relay by name whether or
+    // not it was added, and one "no such relay" fails the request for all
+    // the others (a column's subscription, a catch-up). What a relay isn't
+    // wanted for is connecting, so that is where it's stopped.
     fn admit_connection<'a>(&'a self, relay_url: &'a RelayUrl) -> Admit<'a> {
-        let status = self.check(relay_url);
+        let mut status = self.check(relay_url);
+        if status == AdmitStatus::Success
+            && let Err(why) = self.2.attempt(relay_url)
+        {
+            tracing::debug!("{relay_url} not connected: {why}");
+            status = AdmitStatus::rejected(why);
+        }
         Box::pin(async move { Ok(status) })
     }
 }
@@ -435,10 +443,10 @@ impl Core {
         let _ = self.events.send(CoreEvent::TrustUpdated);
     }
 
-    /// Try adding a relay to the pool: false if it was refused (you blocked it).
+    /// Whether a relay may be connected to: false if you blocked it, or it
+    /// was dropped this session for flooding.
     pub async fn relay_is_usable(&self, url: &RelayUrl) -> bool {
-        let _ = self.client.add_relay(url.clone()).capabilities(RelayCapabilities::GOSSIP).await;
-        matches!(self.client.relay(url).await, Ok(Some(_)))
+        self.blocked_relays.check(url) == AdmitStatus::Success
     }
 
     /// Apply your blocked-relays list: refuse those relays from now on and
@@ -574,7 +582,8 @@ impl Core {
     /// `rested`: relays `rest` disconnected, to be connected again.
     async fn bring_back(self: &Arc<Self>, all: bool, rested: &std::collections::HashSet<RelayUrl>) {
         let relays = self.client.relays().all().await;
-        let mut count = 0;
+        let crowd = self.blocked_relays.2.clone();
+        let (mut count, mut later) = (0, Vec::new());
         for (url, relay) in relays {
             let wanted = match relay.status() {
                 RelayStatus::Connected => all,
@@ -585,8 +594,16 @@ impl Core {
                 // Banned, shut down, or never started.
                 _ => false,
             };
+            if !wanted || crowd.sitting_out(&url) {
+                continue;
+            }
+            // Other people's relays (there can be dozens) come after yours.
+            if !crowd.is_own(&url) {
+                later.push(relay);
+                continue;
+            }
             // One at a time for each relay, however many things noticed.
-            if !wanted || !self.waking.lock().expect("not poisoned").insert(url.clone()) {
+            if !self.waking.lock().expect("not poisoned").insert(url.clone()) {
                 continue;
             }
             count += 1;
@@ -596,7 +613,76 @@ impl Core {
                 core.waking.lock().expect("not poisoned").remove(&url);
             });
         }
-        tracing::info!("woke: reconnecting {count} relays");
+        tracing::info!("woke: reconnecting {count} of your relays, then {} others", later.len());
+        // One attempt each, spread over half a minute: not all in the same
+        // second, and after that each relay's own retrying takes over.
+        if !later.is_empty() {
+            let gap = (Duration::from_secs(30) / later.len() as u32).min(Duration::from_secs(1));
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                for relay in later {
+                    if !matches!(relay.status(), RelayStatus::Connected) || all {
+                        tokio::spawn(async move { kick(&relay).await });
+                    }
+                    tokio::time::sleep(gap).await;
+                }
+            });
+        }
+    }
+
+    /// Your relays, and the ones Nevermore starts with: the ones that are
+    /// never limited.
+    async fn own_relay_set(&self) -> std::collections::HashSet<RelayUrl> {
+        let mut own: std::collections::HashSet<RelayUrl> = self.bootstrap_relays.iter().cloned().collect();
+        own.extend(self.discovery_relays.iter().cloned());
+        own.extend(self.user_relays.read().await.iter().filter_map(|r| RelayUrl::parse(r).ok()));
+        let lists = self.relay_config().await;
+        let named =
+            lists.outbox.iter().chain(&lists.inbox).chain(&lists.dm).chain(&lists.search).chain(&lists.broadcast);
+        own.extend(named.filter_map(|r| RelayUrl::parse(r).ok()));
+        own
+    }
+
+    /// Work out which relays are yours and which reach the people you
+    /// follow (see `crowd`), from what's in the store.
+    pub(crate) async fn refresh_crowd(&self) {
+        use nm_store::nostr_database::NostrDatabase;
+        let crowd = &self.blocked_relays.2;
+        let own = self.own_relay_set().await;
+        crowd.set_own(own.clone());
+        let Some(me) = self.account().await else { return };
+        let follows = self.follows(&me).await;
+        if follows.is_empty() {
+            return;
+        }
+        let filter = Filter::new().authors(follows.iter().copied()).kind(Kind::RelayList);
+        let Ok(found) = self.store.query(filter).await else { return };
+        let mut lists: std::collections::HashMap<PublicKey, Vec<RelayUrl>> = Default::default();
+        for e in found.iter() {
+            let write: Vec<RelayUrl> = nip65_sets(e).1.iter().filter_map(|r| RelayUrl::parse(r).ok()).collect();
+            if !write.is_empty() {
+                lists.insert(e.pubkey, write);
+            }
+        }
+        let (chosen, unreached) = crate::crowd::choose(&lists, &own, &crowd.all_sitting_out(), crate::crowd::CHOSEN);
+        tracing::debug!(
+            "outbox relays: {} chosen for {} of {} follows with a relay list ({unreached} post to none of them or yours)",
+            chosen.len(),
+            lists.len() - unreached,
+            lists.len(),
+        );
+        let let_go = crowd.set_chosen(chosen, lists.into_values().flatten().collect());
+        // Connected before the choice was made (a first run), or since
+        // passed over: not needed for your follows any more. A lookup that
+        // names one connects it again, if there's room.
+        for (url, relay) in self.client.relays().all().await {
+            if let_go(&url)
+                && relay.status() == RelayStatus::Connected
+                && relay.capabilities().load() == RelayCapabilities::GOSSIP
+            {
+                relay.disconnect();
+            }
+        }
     }
 
     /// Notice that time jumped (the computer slept, or the phone froze the
@@ -611,10 +697,21 @@ impl Core {
         tokio::spawn(async move {
             let tick = Duration::from_secs(5);
             let mut last = std::time::SystemTime::now();
-            // Relays that are out: when to try next, and how long to wait after that.
-            let mut out: std::collections::HashMap<RelayUrl, (std::time::Instant, Duration)> = Default::default();
+            // Relays that are out: when to try next, how long to wait after
+            // that, and how many attempts it had made when it was first seen out.
+            let mut out: std::collections::HashMap<RelayUrl, (std::time::Instant, Duration, usize)> =
+                Default::default();
+            let crowd = self.blocked_relays.2.clone();
+            let mut ticks: u64 = 0;
+            let (mut sent, mut slowed) = (0, 0);
             loop {
                 tokio::time::sleep(tick).await;
+                ticks += 1;
+                // Which relays reach your follows: soon after starting (relay
+                // lists are still arriving then), and now and again after.
+                if matches!(ticks, 1 | 4 | 12 | 24) || ticks.is_multiple_of(120) {
+                    self.refresh_crowd().await;
+                }
                 let now = std::time::SystemTime::now();
                 // Resting: the app is off screen and chose to be disconnected.
                 // Whoever needs the relays next (the app coming back, the
@@ -632,21 +729,75 @@ impl Core {
 
                 let relays = self.client.relays().all().await;
                 out.retain(|url, _| relays.contains_key(url));
-                for (url, relay) in relays {
-                    let is_out = matches!(
-                        relay.status(),
-                        RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected
+                // Who is connected (a relay seen connected is forgiven its
+                // failures), and which of the spare relays have sat idle.
+                let seen: Vec<crate::crowd::Seen> = relays
+                    .iter()
+                    .map(|(url, relay)| crate::crowd::Seen {
+                        url: url.clone(),
+                        connected: relay.status() == RelayStatus::Connected,
+                    })
+                    .collect();
+                let mut busy: std::collections::HashSet<RelayUrl> = Default::default();
+                if ticks.is_multiple_of(12) {
+                    for (url, relay) in &relays {
+                        if !crowd.is_own(url) && !relay.subscriptions().await.is_empty() {
+                            busy.insert(url.clone());
+                        }
+                    }
+                    for url in crowd.sweep(&seen, &busy) {
+                        // Nothing to do there for a few minutes: let it go
+                        // (it connects again when something next needs it).
+                        if let Some(relay) = relays.get(&url)
+                            && relay.capabilities().load() == RelayCapabilities::GOSSIP
+                            && relay.subscriptions().await.is_empty()
+                        {
+                            relay.disconnect();
+                            crowd.left(&url);
+                        }
+                    }
+                    let connected = seen.iter().filter(|s| s.connected).count();
+                    let (chosen, spare, sitting_out) = crowd.counts();
+                    let (now_sent, now_slowed) = (
+                        self.gate.sent.load(std::sync::atomic::Ordering::Relaxed),
+                        self.gate.slowed.load(std::sync::atomic::Ordering::Relaxed),
                     );
+                    tracing::info!(
+                        "relays: {connected} connected ({chosen} chosen for your follows, {spare} others in use, {sitting_out} sitting out); last minute: {} lookups, told to slow down {} times",
+                        now_sent - sent,
+                        now_slowed - slowed,
+                    );
+                    (sent, slowed) = (now_sent, now_slowed);
+                } else {
+                    // Every tick: who is connected. (All "busy": the idle
+                    // clock only runs on the slower round above.)
+                    let all: std::collections::HashSet<RelayUrl> = seen.iter().map(|s| s.url.clone()).collect();
+                    crowd.sweep(&seen, &all);
+                }
+                for (url, relay) in relays {
+                    let status = relay.status();
+                    let is_out =
+                        matches!(status, RelayStatus::Connecting | RelayStatus::Pending | RelayStatus::Disconnected);
                     if !is_out || self.waking.lock().expect("not poisoned").contains(&url) {
                         out.remove(&url);
                         continue;
                     }
+                    let own = crowd.is_own(&url);
+                    let attempts = relay.stats().attempts();
                     let first = Duration::from_secs(75);
-                    let (due, wait) = out.entry(url).or_insert((std::time::Instant::now() + first, first));
+                    let (due, wait, attempts_then) =
+                        out.entry(url).or_insert((std::time::Instant::now() + first, first, attempts));
                     if std::time::Instant::now() >= *due {
                         *wait = (*wait * 2).min(Duration::from_secs(600));
                         *due = std::time::Instant::now() + *wait;
-                        tokio::spawn(async move { kick(&relay).await });
+                        // Someone else's relay that is retrying by itself is
+                        // left to it (and sits out if it keeps failing);
+                        // only one that has stopped trying gets a push.
+                        let stuck = status == RelayStatus::Disconnected && attempts == *attempts_then;
+                        *attempts_then = attempts;
+                        if own || stuck {
+                            tokio::spawn(async move { kick(&relay).await });
+                        }
                     }
                 }
             }

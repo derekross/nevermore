@@ -476,10 +476,10 @@ impl crate::Core {
             };
             let relays: Vec<RelayUrl> = v.filter.relays.iter().filter_map(|r| RelayUrl::parse(r).ok()).collect();
             let fetched = if relays.is_empty() {
-                self.client.fetch_events(filter.clone()).timeout(std::time::Duration::from_secs(6)).await
+                self.ask(filter.clone(), std::time::Duration::from_secs(6)).await
             } else {
                 let target = ReqTarget::manual(relays.into_iter().map(|r| (r, vec![filter.clone()])));
-                self.client.fetch_events(target).timeout(std::time::Duration::from_secs(6)).await
+                self.ask(target, std::time::Duration::from_secs(6)).await
             };
             if let Ok(events) = fetched {
                 self.announce(events.into_iter().collect());

@@ -271,7 +271,7 @@ impl Core {
         let mut found: Vec<Event> =
             self.store.query(list.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
         if found.is_empty()
-            && let Ok(more) = self.client.fetch_events(list).timeout(std::time::Duration::from_secs(4)).await
+            && let Ok(more) = self.ask(list, std::time::Duration::from_secs(4)).await
         {
             found = more.into_iter().collect();
         }
@@ -311,7 +311,7 @@ impl Core {
             }
             // Sets not stored yet (or updated since): ask for all of them at
             // once, from their authors' relays.
-            if let Ok(more) = self.client.fetch_events(filters).timeout(std::time::Duration::from_secs(5)).await {
+            if let Ok(more) = self.ask(filters, std::time::Duration::from_secs(5)).await {
                 events.extend(more);
             }
             // The newest version of each set.

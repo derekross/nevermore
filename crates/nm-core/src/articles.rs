@@ -50,7 +50,7 @@ impl Core {
         {
             return Some(e);
         }
-        let events = self.client.fetch_events(at.filter()).timeout(Duration::from_secs(8)).await.ok()?;
+        let events = self.ask(at.filter(), Duration::from_secs(8)).await.ok()?;
         let found = newest(events.into_iter().collect())?;
         self.announce(vec![found.clone()]);
         Some(found)

@@ -90,7 +90,7 @@ impl Core {
     /// Fetch what a widget counts from relays first (it lands in the
     /// store), so it doesn't depend on which columns happened to load.
     async fn warm(&self, filter: Filter) {
-        let _ = self.client.fetch_events(filter).timeout(Duration::from_secs(8)).await;
+        let _ = self.ask(filter, Duration::from_secs(8)).await;
     }
 
     /// People your follows follow (at least two of them), not muted and not
@@ -151,7 +151,7 @@ impl Core {
         let mut relays = self.bootstrap_relays.clone();
         relays.extend(self.discovery_relays.iter().cloned());
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        if let Ok(more) = self.client.fetch_events(target).timeout(Duration::from_secs(6)).await {
+        if let Ok(more) = self.ask(target, Duration::from_secs(6)).await {
             found.extend(more);
         }
         // Newest version of each.

@@ -106,7 +106,7 @@ impl Core {
                 .kind(Kind::from(KIND_ATTESTATION))
                 .hashtags(["key-migration", "key-compromised"]);
             for f in [lists, reports, recs, attests] {
-                let _ = self.client.fetch_events(f).timeout(Duration::from_secs(15)).await;
+                let _ = self.ask(f, Duration::from_secs(15)).await;
             }
         }
         let graph = self.build_graph(&me, &follows).await;
@@ -450,7 +450,7 @@ impl Core {
             .hashtags(["key-migration", "key-compromised"]);
         let their_claims = Filter::new().author(*subject).kind(Kind::TextNote).hashtag("key-migration");
         for f in [about_them.clone(), their_claims.clone()] {
-            if let Ok(events) = self.client.fetch_events(f).timeout(Duration::from_secs(8)).await {
+            if let Ok(events) = self.ask(f, Duration::from_secs(8)).await {
                 self.announce(events.into_iter().collect());
             }
         }
@@ -463,7 +463,7 @@ impl Core {
         }
         if !claim_ids.is_empty() {
             let vouches = Filter::new().kind(Kind::from(KIND_ATTESTATION)).events(claim_ids);
-            if let Ok(found) = self.client.fetch_events(vouches).timeout(Duration::from_secs(8)).await {
+            if let Ok(found) = self.ask(vouches, Duration::from_secs(8)).await {
                 self.announce(found.into_iter().collect());
             }
         }

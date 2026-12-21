@@ -650,10 +650,10 @@ impl Core {
         };
         let relays = self.visit_relays(relays, crate::visits::HINTS, crate::visits::Stay::Once).await;
         let fetched = if relays.is_empty() {
-            self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)).await
+            self.ask(filter.clone(), Duration::from_secs(8)).await
         } else {
             let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-            self.client.fetch_events(target).timeout(Duration::from_secs(8)).await
+            self.ask(target, Duration::from_secs(8)).await
         };
         let event = fetched
             .ok()
@@ -707,7 +707,7 @@ impl Core {
         for (id, origin) in synced {
             let Ok(coord) = Coordinate::parse(&origin.address) else { continue };
             let filter = Filter::new().kind(coord.kind).author(coord.public_key).identifier(coord.identifier).limit(1);
-            let Ok(events) = self.client.fetch_events(filter).timeout(Duration::from_secs(8)).await else { continue };
+            let Ok(events) = self.ask(filter, Duration::from_secs(8)).await else { continue };
             let Some(newest) = events.into_iter().max_by_key(|e| e.created_at) else { continue };
             if newest.created_at.as_secs() <= origin.version {
                 continue;
@@ -788,7 +788,7 @@ impl Core {
             (None, None) => return Vec::new(),
         };
         let filter = Filter::new().authors(authors).kind(Kind::from(KIND_COLUMN)).limit(200);
-        if let Ok(events) = self.client.fetch_events(filter.clone()).timeout(Duration::from_secs(8)).await {
+        if let Ok(events) = self.ask(filter.clone(), Duration::from_secs(8)).await {
             self.announce(events.into_iter().collect());
         }
         let events: Vec<Event> = self.store.query(filter).await.map(|s| s.into_iter().collect()).unwrap_or_default();

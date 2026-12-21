@@ -69,6 +69,8 @@ impl Core {
             usable.push(r);
         }
         for r in &fresh {
+            // Asked for by name: let in even if outbox routing passed it over.
+            self.blocked_relays.2.invite(r);
             let _ = self.client.add_relay(r.clone()).capabilities(RelayCapabilities::GOSSIP).await;
         }
         // Connect together: a dead hint costs three seconds once, not each.

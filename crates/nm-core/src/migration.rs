@@ -102,7 +102,7 @@ impl Core {
             return HashMap::new();
         }
         let f = Filter::new().kind(Kind::from(KIND_PROFICIENCY)).authors(who.to_vec());
-        if fetch && let Ok(found) = self.client.fetch_events(f.clone()).timeout(Duration::from_secs(4)).await {
+        if fetch && let Ok(found) = self.ask(f.clone(), Duration::from_secs(4)).await {
             for e in found {
                 let _ = self.store.save_event(&e).await;
             }
@@ -159,7 +159,7 @@ impl Core {
         relays.dedup();
         let filter = Filter::new().author(*old).kind(kind).limit(1);
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        let fetched = self.client.fetch_events(target).timeout(Duration::from_secs(8)).await.ok();
+        let fetched = self.ask(target, Duration::from_secs(8)).await.ok();
         let stored = self.store.query(filter).await.ok();
         fetched.into_iter().flatten().chain(stored.into_iter().flatten()).max_by_key(|e| e.created_at)
     }
@@ -204,7 +204,7 @@ impl Core {
         let followers_filter = Filter::new().kind(Kind::ContactList).pubkey(*old).limit(1000);
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![followers_filter.clone()])));
         let mut followers: HashSet<PublicKey> = HashSet::new();
-        if let Ok(evs) = self.client.fetch_events(target).timeout(Duration::from_secs(8)).await {
+        if let Ok(evs) = self.ask(target, Duration::from_secs(8)).await {
             followers.extend(evs.into_iter().map(|e| e.pubkey));
         }
         if let Ok(evs) = self.store.query(followers_filter).await {

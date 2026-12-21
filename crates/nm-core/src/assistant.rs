@@ -455,7 +455,7 @@ impl Core {
                 // Little stored yet (just started, or columns not open): ask
                 // their relays too (outbox routing).
                 if found.len() < 20
-                    && let Ok(more) = self.client.fetch_events(f).timeout(std::time::Duration::from_secs(8)).await
+                    && let Ok(more) = self.ask(f, std::time::Duration::from_secs(8)).await
                 {
                     found.extend(more.into_iter().filter(|e| !found.iter().any(|f| f.id == e.id)).collect::<Vec<_>>());
                 }
@@ -470,7 +470,7 @@ impl Core {
                 // Replies a column hasn't loaded yet: ask relays (they're
                 // stored as they arrive).
                 let wanted = Filter::new().event(id).kinds([Kind::TextNote, Kind::Comment]).limit(300);
-                let _ = self.client.fetch_events(wanted.clone()).timeout(std::time::Duration::from_secs(5)).await;
+                let _ = self.ask(wanted.clone(), std::time::Duration::from_secs(5)).await;
                 let replies: Vec<Event> =
                     self.store.query(wanted).await.map(|s| s.into_iter().collect()).unwrap_or_default();
                 let mut all = vec![root.clone()];
@@ -548,7 +548,7 @@ impl Core {
                     let _ = self.client.try_connect_relay(r.clone(), std::time::Duration::from_secs(3)).await;
                 }
                 let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone().limit(100)])));
-                if let Ok(more) = self.client.fetch_events(target).timeout(std::time::Duration::from_secs(8)).await {
+                if let Ok(more) = self.ask(target, std::time::Duration::from_secs(8)).await {
                     for e in more {
                         if !found.iter().any(|x| x.id == e.id) {
                             found.push(e);
@@ -790,7 +790,7 @@ impl Core {
                 let mut found: Vec<Event> =
                     self.store.query(f.clone()).await.map(|s| s.into_iter().collect()).unwrap_or_default();
                 if found.len() < 20
-                    && let Ok(more) = self.client.fetch_events(f).timeout(std::time::Duration::from_secs(8)).await
+                    && let Ok(more) = self.ask(f, std::time::Duration::from_secs(8)).await
                 {
                     found.extend(more.into_iter().filter(|e| !found.iter().any(|f| f.id == e.id)).collect::<Vec<_>>());
                 }
@@ -814,9 +814,10 @@ impl Core {
                 let relays = self.search_relays().await;
                 if !relays.is_empty()
                     && let Ok(more) = self
-                        .client
-                        .fetch_events(ReqTarget::manual(relays.into_iter().map(|r| (r, vec![f.clone()]))))
-                        .timeout(std::time::Duration::from_secs(6))
+                        .ask(
+                            ReqTarget::manual(relays.into_iter().map(|r| (r, vec![f.clone()]))),
+                            std::time::Duration::from_secs(6),
+                        )
                         .await
                 {
                     found.extend(more);
@@ -862,7 +863,7 @@ impl Core {
                 authors.dedup();
                 authors.truncate(200);
                 let f = Filter::new().authors(authors.clone()).kind(Kind::RelayList);
-                let _ = self.client.fetch_events(f.clone()).timeout(std::time::Duration::from_secs(5)).await;
+                let _ = self.ask(f.clone(), std::time::Duration::from_secs(5)).await;
                 let lists: Vec<Event> = self.store.query(f).await.map(|s| s.into_iter().collect()).unwrap_or_default();
                 let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
                 for l in &lists {
@@ -1051,9 +1052,10 @@ impl Core {
             let relays = self.search_relays().await;
             if !relays.is_empty()
                 && let Ok(more) = self
-                    .client
-                    .fetch_events(ReqTarget::manual(relays.into_iter().map(|r| (r, vec![f.clone().limit(100)]))))
-                    .timeout(std::time::Duration::from_secs(6))
+                    .ask(
+                        ReqTarget::manual(relays.into_iter().map(|r| (r, vec![f.clone().limit(100)]))),
+                        std::time::Duration::from_secs(6),
+                    )
                     .await
             {
                 found.extend(more);
@@ -1116,7 +1118,7 @@ impl Core {
                     let relays = core.visit_relays(relays, 8, crate::visits::Stay::Once).await;
                     ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])))
                 };
-                core.client.fetch_events(target).timeout(std::time::Duration::from_secs(6)).await.ok()
+                core.ask(target, std::time::Duration::from_secs(6)).await.ok()
             });
         }
         while let Some(r) = set.join_next().await {

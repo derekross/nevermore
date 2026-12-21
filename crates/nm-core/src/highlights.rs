@@ -47,7 +47,7 @@ impl Core {
         relays.sort();
         relays.dedup();
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![by_a.clone(), by_e.clone()])));
-        if let Ok(more) = self.client.fetch_events(target).timeout(Duration::from_secs(6)).await {
+        if let Ok(more) = self.ask(target, Duration::from_secs(6)).await {
             found.extend(more);
         }
         let mut seen = std::collections::HashSet::new();

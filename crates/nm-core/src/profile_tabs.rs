@@ -151,7 +151,7 @@ impl Core {
         ]);
         let core = self.clone();
         tokio::spawn(async move {
-            if let Ok(events) = core.client.fetch_events(lists).timeout(Duration::from_secs(8)).await {
+            if let Ok(events) = core.ask(lists, Duration::from_secs(8)).await {
                 core.announce(events.into_iter().collect());
             }
         });
@@ -164,7 +164,7 @@ impl Core {
         let authored = Filter::new().author(*pk).kinds(optional.iter().map(|k| Kind::from(*k))).limit(300);
         let hosted = Filter::new().pubkey(*pk).kinds([Kind::from(30311), Kind::from(30312)]).limit(20);
         for f in [authored.clone(), hosted.clone()] {
-            if let Ok(events) = self.client.fetch_events(f).timeout(Duration::from_secs(8)).await {
+            if let Ok(events) = self.ask(f, Duration::from_secs(8)).await {
                 self.announce(events.into_iter().collect());
             }
         }
@@ -228,7 +228,7 @@ impl Core {
     /// Who they follow, from their newest contact list.
     pub async fn profile_following(self: &Arc<Self>, pk: &PublicKey) -> Vec<PersonRow> {
         let f = Filter::new().author(*pk).kind(Kind::ContactList).limit(1);
-        if let Ok(events) = self.client.fetch_events(f.clone()).timeout(Duration::from_secs(8)).await {
+        if let Ok(events) = self.ask(f.clone(), Duration::from_secs(8)).await {
             self.announce(events.into_iter().collect());
         }
         let list = self.store.query(f).await.ok().and_then(|s| s.into_iter().max_by_key(|e| e.created_at));
@@ -242,7 +242,7 @@ impl Core {
     pub async fn profile_followers(self: &Arc<Self>, pk: &PublicKey) -> (Vec<PersonRow>, bool) {
         const CAP: usize = 1000;
         let f = Filter::new().pubkey(*pk).kind(Kind::ContactList).limit(CAP);
-        if let Ok(events) = self.client.fetch_events(f.clone()).timeout(Duration::from_secs(12)).await {
+        if let Ok(events) = self.ask(f.clone(), Duration::from_secs(12)).await {
             self.announce(events.into_iter().collect());
         }
         let lists = self.store.query(f).await.map(|s| s.into_iter().collect::<Vec<_>>()).unwrap_or_default();
@@ -278,7 +278,7 @@ impl Core {
         let vouches_about = Filter::new().pubkey(*pk).kind(Kind::from(nm_trust::attest::KIND_ATTESTATION));
         let vouches_by = Filter::new().author(*pk).kind(Kind::from(nm_trust::attest::KIND_ATTESTATION));
         if network {
-            let get = |f: Filter| async move { self.client.fetch_events(f).timeout(Duration::from_secs(5)).await };
+            let get = |f: Filter| async move { self.ask(f, Duration::from_secs(5)).await };
             let (a, b, c) = tokio::join!(get(zaps.clone()), get(vouches_about.clone()), get(vouches_by.clone()));
             for events in [a, b, c].into_iter().flatten() {
                 self.announce(events.into_iter().collect());

@@ -111,7 +111,7 @@ impl Core {
         let relays = self.poll_relays(poll).await;
         let relays = self.visit_relays(relays, 6, crate::visits::Stay::Once).await;
         let target = ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![filter.clone()])));
-        if let Ok(found) = self.client.fetch_events(target).timeout(Duration::from_secs(6)).await {
+        if let Ok(found) = self.ask(target, Duration::from_secs(6)).await {
             use nm_store::nostr_database::NostrDatabase;
             for v in found.iter() {
                 let _ = self.store.save_event(v).await;

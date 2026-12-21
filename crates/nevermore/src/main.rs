@@ -107,7 +107,12 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,nostr_sdk::relay=off".into()),
+                // A relay that is down, or answers a lookup with an error,
+                // is ordinary: not worth a line each. Once a minute
+                // `nm_core::relays` says how the relays are doing.
+                .unwrap_or_else(|_| {
+                    "warn,nostr_sdk::relay=off,nostr_sdk::client::api::fetch_events=off,nm_core::relays=info".into()
+                }),
         )
         .with_writer(std::io::stderr)
         .init();
