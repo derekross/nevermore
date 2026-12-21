@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -52,7 +53,7 @@ private fun JSONArray.items(): List<JSONObject> = (0 until length()).mapNotNull 
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WidgetPage(kind: String) {
+fun WidgetPage(kind: String, top: Dp = 0.dp) {
     val session = LocalSession.current
     val scope = rememberCoroutineScope()
     var data by remember(kind) { mutableStateOf<Any?>(null) }
@@ -86,7 +87,7 @@ fun WidgetPage(kind: String) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = top).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (kind == "summary") {

@@ -23,6 +23,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,11 +127,11 @@ class OpenColumns(private val core: Mobile) {
 }
 
 @Composable
-fun ColumnPage(open: OpenColumns, column: Column) = ColumnPage(open.of(column))
+fun ColumnPage(open: OpenColumns, column: Column, top: Dp = 0.dp) = ColumnPage(open.of(column), top = top)
 
-/** A column's rows. `header` scrolls away with them (a profile's top). */
+/** A column's rows. `header` scrolls away with them (a profile's top); `top` is room left for a bar over them. */
 @Composable
-fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showContext: Boolean = true) {
+fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showContext: Boolean = true, top: Dp = 0.dp) {
     val snapshot by live.snapshot.collectAsState()
     val rows = snapshot?.rows ?: emptyList()
     val list = live.list
@@ -161,6 +164,7 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
     // want to be sure.
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val pulled = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = {
@@ -168,9 +172,15 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
             Engine.nudge()
             scope.launch { delay(1200); refreshing = false }
         },
+        state = pulled,
+        indicator = {
+            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                state = pulled, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter).padding(top = top),
+            )
+        },
         modifier = Modifier.fillMaxSize(),
     ) {
-    LazyColumn(Modifier.fillMaxSize(), state = list) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = top)) {
         if (header != null) item(key = "header") { header() }
         items(rows, key = { it.key }) { row ->
             LaunchedEffect(row.id) { if (row.id.isNotEmpty()) live.wantCounts(row.id) }

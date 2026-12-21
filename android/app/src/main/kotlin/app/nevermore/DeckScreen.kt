@@ -37,6 +37,11 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -71,17 +76,11 @@ fun DeckScreen() {
     val all = session.decks?.decks ?: return
     val deck = all.getOrNull(session.active) ?: return
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        // The menu button and the deck's name both open the menu.
-        Row(
-            Modifier.fillMaxWidth().clickable { scope.launch { session.drawer.open() } }.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Glyph.menu, size = 24.dp, modifier = Modifier.padding(end = 14.dp).semantics { contentDescription = "Menu" })
-            Text(deck.name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+    // (Clipped: the bar slides away under the status bar, not over it.)
+    Box(Modifier.fillMaxSize().statusBarsPadding().clipToBounds()) {
         // Each deck keeps its own place.
-        if (deck.columns.isEmpty()) {
+        if (deck.columns.isEmpty()) Column {
+            DeckName(deck.name)
             Text("This deck has no columns yet.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else key(deck.id) {
             // Columns stay open while their deck is shown, so swiping back to
@@ -115,56 +114,82 @@ fun DeckScreen() {
                     }
                 }
             }
-            PrimaryScrollableTabRow(
-                selectedTabIndex = pager.currentPage,
-                edgePadding = 8.dp,
-                containerColor = MaterialTheme.colorScheme.background,
-                divider = {},
-            ) {
-                deck.columns.forEachIndexed { i, column ->
-                    Tab(
-                        selected = pager.currentPage == i,
-                        onClick = {
-                            // A tap on the column you're already on: back to its top.
-                            // (It used to take two quick taps, which nothing on
-                            // screen suggested and a screen reader couldn't do.)
-                            val twice = pager.currentPage == i
-                            // Asking for the top is asking for what's new: a relay that dropped out is tried again.
-                            if (twice) Engine.nudge()
-                            scope.launch {
-                                if (twice && !column.feed.startsWith("widget:")) open.of(column).list.animateScrollToItem(0)
-                                else pager.animateScrollToPage(i)
-                            }
-                        },
-                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        text = { Text(column.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-            }
-            HorizontalDivider()
-            // With notes already on screen, a dead connection looks like a quiet feed: say so.
-            val offline by Engine.offline.collectAsState()
-            if (offline) {
-                Text(
-                    "No connection. These are the notes saved on this phone; new ones arrive when you're back online.",
-                    Modifier.fillMaxWidth().background(Skin.raised).padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = Skin.muted, style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            // A note posted a moment ago, still being signed or sent.
-            if (session.sending > 0) {
-                Text(
-                    if (session.sending == 1) "Sending your note…" else "Sending ${session.sending} notes…",
-                    Modifier.fillMaxWidth().background(Skin.raised).padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = Skin.muted, style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f).nestedScroll(pull), key = { deck.columns[it].id }) { page ->
+            val bar = remember { HidingBar(scope) }
+            val room = with(LocalDensity.current) { bar.height.toDp() }
+            LaunchedEffect(pager.currentPage) { bar.show() }
+            HorizontalPager(pager, Modifier.fillMaxSize().nestedScroll(pull).nestedScroll(bar), key = { deck.columns[it].id }) { page ->
                 val column = deck.columns[page]
                 // Dashboard columns show a summary of something, not a feed.
-                if (column.feed.startsWith("widget:")) WidgetPage(column.feed.removePrefix("widget:")) else ColumnPage(open, column)
+                if (column.feed.startsWith("widget:")) WidgetPage(column.feed.removePrefix("widget:"), room) else ColumnPage(open, column, room)
+            }
+            // A surface, so taps on it don't reach the notes underneath.
+            Surface(
+                Modifier.fillMaxWidth().onSizeChanged { bar.height = it.height }.graphicsLayer { translationY = bar.offset },
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                Column {
+                    DeckName(deck.name)
+                    PrimaryScrollableTabRow(
+                        selectedTabIndex = pager.currentPage,
+                        edgePadding = 8.dp,
+                        containerColor = MaterialTheme.colorScheme.background,
+                        divider = {},
+                    ) {
+                        deck.columns.forEachIndexed { i, column ->
+                            Tab(
+                                selected = pager.currentPage == i,
+                                onClick = {
+                                    // A tap on the column you're already on: back to its top.
+                                    // (It used to take two quick taps, which nothing on
+                                    // screen suggested and a screen reader couldn't do.)
+                                    val twice = pager.currentPage == i
+                                    // Asking for the top is asking for what's new: a relay that dropped out is tried again.
+                                    if (twice) Engine.nudge()
+                                    scope.launch {
+                                        if (twice && !column.feed.startsWith("widget:")) open.of(column).list.animateScrollToItem(0)
+                                        else pager.animateScrollToPage(i)
+                                    }
+                                },
+                                selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = { Text(column.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                    // With notes already on screen, a dead connection looks like a quiet feed: say so.
+                    val offline by Engine.offline.collectAsState()
+                    if (offline) {
+                        Text(
+                            "No connection. These are the notes saved on this phone; new ones arrive when you're back online.",
+                            Modifier.fillMaxWidth().background(Skin.raised).padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = Skin.muted, style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    // A note posted a moment ago, still being signed or sent.
+                    if (session.sending > 0) {
+                        Text(
+                            if (session.sending == 1) "Sending your note…" else "Sending ${session.sending} notes…",
+                            Modifier.fillMaxWidth().background(Skin.raised).padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = Skin.muted, style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+/** The menu button and the deck's name: both open the menu. */
+@Composable
+private fun DeckName(name: String) {
+    val session = LocalSession.current
+    val scope = rememberCoroutineScope()
+    Row(
+        Modifier.fillMaxWidth().clickable { scope.launch { session.drawer.open() } }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Glyph.menu, size = 24.dp, modifier = Modifier.padding(end = 14.dp).semantics { contentDescription = "Menu" })
+        Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
