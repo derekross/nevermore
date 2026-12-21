@@ -1,0 +1,33 @@
+# Maintainer: Derek Ross
+# Installs the package that Nevermore's GitHub release built. It is linked
+# against the Qt and OpenSSL that Arch had on release day; if an update of
+# those breaks it before the next release, use the nevermore package.
+pkgname=nevermore-bin
+pkgver=1.0.14
+_build=r245.g1d782bd
+pkgrel=1
+pkgdesc="An assistant powered Nostr desktop client with columns and web of trust (prebuilt)"
+arch=('x86_64')
+url="https://github.com/derekross/nevermore"
+license=('MIT')
+depends=(
+  'qt6-base>=6.12' 'qt6-declarative>=6.12' 'qt6-multimedia' 'qt6-svg'
+  'opus' 'alsa-lib' 'libcrypto.so=4-64' 'hicolor-icon-theme' 'gcc-libs' 'glibc' 'mpv'
+)
+optdepends=(
+  'gnome-keyring: Secret Service keyring for sign-in secrets and the database key (or any other Secret Service provider)'
+  'kwallet6: alternative Secret Service provider'
+  'pipewire-alsa: audio rooms and voice notes through PipeWire'
+  'claude-code: the assistant (or OpenCode)'
+  'opencode: the assistant with a local model'
+)
+provides=("nevermore=$pkgver")
+conflicts=('nevermore')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/nevermore-$pkgver.$_build-1-x86_64.pkg.tar.zst")
+sha256sums=('b25e6801e5a719cfdbd992f96b4bee8e377c05bdfca7754a4e78fff891d4c0d9')
+
+package() {
+  cp -r --no-preserve=ownership usr "$pkgdir/"
+  mv "$pkgdir/usr/share/licenses/nevermore" "$pkgdir/usr/share/licenses/$pkgname"
+}

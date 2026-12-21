@@ -1,0 +1,61 @@
+# Maintainer: Derek Ross
+# Builds a tagged release from source. packaging/arch in the Nevermore
+# repository builds a local checkout instead.
+pkgname=nevermore
+pkgver=1.0.14
+pkgrel=1
+pkgdesc="An assistant powered Nostr desktop client with columns and web of trust"
+arch=('x86_64' 'aarch64')
+url="https://github.com/derekross/nevermore"
+license=('MIT')
+depends=(
+  'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg'
+  'opus' 'alsa-lib' 'openssl' 'hicolor-icon-theme' 'gcc-libs' 'glibc' 'mpv'
+)
+makedepends=('cargo' 'perl' 'qt6-shadertools')
+optdepends=(
+  'gnome-keyring: Secret Service keyring for sign-in secrets and the database key (or any other Secret Service provider)'
+  'kwallet6: alternative Secret Service provider'
+  'pipewire-alsa: audio rooms and voice notes through PipeWire'
+  'claude-code: the assistant (or OpenCode)'
+  'opencode: the assistant with a local model'
+)
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('a38f584eb94f2ff465db65f1857e53bb37c99b78ecfadcefb4408583e6c6f6f4')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Shown in Settings > About. Without it the build asks git, which would
+  # answer with the commit of the AUR clone this is built in.
+  export NEVERMORE_BUILD="v$pkgver"
+  # Keep build paths out of the binary.
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src/$pkgname"
+  cargo build --frozen --release -p nevermore
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Unit tests only (the end-to-end ones need a local relay and signer).
+  cargo test --frozen --release --workspace --exclude nevermore
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/nevermore "$pkgdir/usr/bin/nevermore"
+  install -Dm644 dist/nevermore.desktop "$pkgdir/usr/share/applications/nevermore.desktop"
+  install -Dm644 dist/nevermore.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/nevermore.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # The built-in English dictionary (SCOWL / Hunspell en_US).
+  install -Dm644 crates/nm-core/dictionaries/README_en_US.txt "$pkgdir/usr/share/licenses/$pkgname/README_en_US.txt"
+}
