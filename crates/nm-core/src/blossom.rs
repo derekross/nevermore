@@ -216,6 +216,8 @@ impl Core {
         let (servers, _) = self.blossom_servers().await;
         let http = crate::network::http()
             .timeout(Duration::from_secs(120))
+            // A server that doesn't answer is given up on soon: the next one is waiting.
+            .connect_timeout(Duration::from_secs(8))
             .build()
             .map_err(|e| CoreError::Publish(e.to_string()))?;
         let mut uploaded: Option<BlobDescriptor> = None;
@@ -236,7 +238,8 @@ impl Core {
             let mut resp = send().await;
             // The connection never got there or dropped (a phone changing
             // networks, a server hanging up): once more, after a moment.
-            if resp.as_ref().is_err_and(|e| e.is_connect() || e.is_request() || e.is_body()) {
+            // (Not one that timed out: waiting that long twice helps nobody.)
+            if resp.as_ref().is_err_and(|e| !e.is_timeout() && (e.is_connect() || e.is_request() || e.is_body())) {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 resp = send().await;
             }
@@ -259,23 +262,26 @@ impl Core {
 
         // Mirror to the other servers (BUD-04).
         progress.set_stage(UploadStage::Mirroring);
-        let mut mirrors = Vec::new();
-        for server in servers.iter().filter(|s| !first.url.starts_with(s.trim_end_matches('/'))) {
-            let resp = http
-                .put(format!("{}/mirror", server.trim_end_matches('/')))
-                .header("Authorization", &header)
-                .json(&serde_json::json!({ "url": first.url }))
-                .send()
-                .await;
-            if let Ok(r) = resp
-                && r.status().is_success()
-                && let Ok(d) = descriptor(r).await
-                && d.sha256.eq_ignore_ascii_case(&sha)
-                && served_safely(&d.url, server)
-            {
-                mirrors.push(d.url);
+        // All at once, and none waited on for long: the post is held up
+        // until they answer, and a copy that's slow to make is one the
+        // note can do without.
+        let asked = servers.iter().filter(|s| !first.url.starts_with(s.trim_end_matches('/'))).map(|server| {
+            let (http, header, sha, url) = (&http, &header, &sha, &first.url);
+            async move {
+                let r = http
+                    .put(format!("{}/mirror", server.trim_end_matches('/')))
+                    .timeout(Duration::from_secs(12))
+                    .header("Authorization", header)
+                    .json(&serde_json::json!({ "url": url }))
+                    .send()
+                    .await
+                    .ok()
+                    .filter(|r| r.status().is_success())?;
+                let d = descriptor(r).await.ok()?;
+                (d.sha256.eq_ignore_ascii_case(sha) && served_safely(&d.url, server)).then_some(d.url)
             }
-        }
+        });
+        let mirrors: Vec<String> = futures_util::future::join_all(asked).await.into_iter().flatten().collect();
         Ok(Uploaded { url: first.url, sha256: sha, size, mime: first.mime.unwrap_or(mime), mirrors })
     }
 
