@@ -467,6 +467,42 @@ impl Core {
     pub async fn wake(self: &Arc<Self>) {
         let rested = std::mem::take(&mut *self.rested.lock().expect("not poisoned"));
         self.bring_back(true, &rested).await;
+        let core = self.clone();
+        tokio::spawn(async move { core.refresh_signer().await });
+    }
+
+    /// A bunker is reached over relay connections of its own, which die in
+    /// the same sleep and which nothing above remakes: the first thing
+    /// signed after waking went into a dead connection and waited (a post
+    /// sat "sending" for a quarter of a minute and more) until a keep-alive
+    /// noticed. So the signer is connected afresh from its saved link, as
+    /// it is when the app starts. The old one is let go of a minute later,
+    /// in case something was being signed on it.
+    async fn refresh_signer(self: &Arc<Self>) {
+        let Some(old) = self.signer.read().await.clone() else { return };
+        if !old.over_relays() {
+            return;
+        }
+        match nm_signer::restore(&old.account(), &self.keyring, nm_signer::DEFAULT_TIMEOUT, self.device_signer()).await
+        {
+            Ok(Some(fresh)) => {
+                // (Unless the account changed meanwhile.)
+                let mut signer = self.signer.write().await;
+                if signer.as_ref().map(|s| s.account()) != Some(old.account()) {
+                    return;
+                }
+                self.auth.set_signer(Some(fresh.clone()));
+                *signer = Some(fresh);
+                drop(signer);
+                tracing::info!("woke: the signer's connection is made afresh");
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    old.close().await;
+                });
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("couldn't reconnect the signer on waking: {e}"),
+        }
     }
 
     /// Disconnect from every relay and stay that way until `wake`. For a

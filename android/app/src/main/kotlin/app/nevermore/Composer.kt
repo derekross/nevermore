@@ -264,7 +264,44 @@ fun Composer(screen: Screen.Write) {
         2 -> title.isNotBlank() && starts != null
         else -> voice != null
     }
+    // A note or a reply goes out behind you: the screen closes as you press
+    // Post, and signing and sending carry on. (Waiting here meant watching
+    // this screen for as long as your signer and your relays took, fifteen
+    // seconds and more just after the phone woke.) If it fails it's kept as
+    // a draft and you're told.
+    val sendBehind = {
+        val typed = text.text
+        val names = picked.entries.sortedByDescending { it.key.length }.map { it.key to it.value }
+        val (to, quote) = screen.to to screen.quote
+        val extra = Extras(if (warn) reason.trim() else null, emoji.values.toList(), pow)
+        val attached = media.toList()
+        val draft = asDraft()
+        val app = context.applicationContext
+        session.sending++
+        session.back()
+        session.scope.launch {
+            try {
+                // "@Name" goes out as the person's nostr: mention.
+                var body = typed
+                for ((name, uri) in names) body = body.replace("@$name", uri)
+                quote?.let { body = body.trimEnd() + "\n\n" + it.link.ifEmpty { session.core.quoteLink(it.id, it.pubkey) } }
+                if (to == null) session.core.post(body, attached, extra) else session.core.reply(to.id, body, attached, extra)
+                // Posted: it isn't a draft any more. Not waited for:
+                // removing it asks the relays for their copy first,
+                // which can take seconds, and the post is already out.
+                if (draft.d.isNotEmpty()) session.scope.launch { runCatching { session.core.deleteNoteDraft(draft.d) } }
+            } catch (e: Exception) {
+                val kept = typed.isNotBlank() && runCatching { session.core.keepNoteDraft(draft) }.isSuccess
+                android.widget.Toast.makeText(
+                    app, e.said("That didn't post") + if (kept) " It's in your drafts." else "", android.widget.Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                session.sending--
+            }
+        }
+    }
     val send: () -> Unit = {
+        if (tab == 0) sendBehind() else {
         busy = true
         error = ""
         session.scope.launch {
@@ -305,6 +342,7 @@ fun Composer(screen: Screen.Write) {
                 error = e.said("Couldn't post")
                 busy = false
             }
+        }
         }
     }
 

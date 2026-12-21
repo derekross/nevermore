@@ -234,6 +234,19 @@ impl RemoteSigner {
         self.account
     }
 
+    /// Is this signer reached over relays (a bunker), on a connection of
+    /// its own that can die while the device sleeps?
+    pub fn over_relays(&self) -> bool {
+        matches!(self.via, Via::Connect(_))
+    }
+
+    /// Let go of a bunker's relay connections (it has been replaced).
+    pub async fn close(self) {
+        if let Via::Connect(connect) = self.via {
+            connect.shutdown().await;
+        }
+    }
+
     /// Which account this is, is only the signer's word so far: a signer
     /// that names someone else's key would be saved as that account's signer
     /// and handed everything encrypted for it. Have it sign something only

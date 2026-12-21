@@ -308,8 +308,21 @@ impl Core {
         for relay in self.write_relays().await {
             let event = event.clone();
             tokio::spawn(async move {
-                if let Err(e) = relay.send_event(&event).await {
-                    tracing::debug!("{} didn't take it: {e}", relay.url());
+                // A relay that isn't connected this instant (the phone has
+                // just woken and every connection is being made afresh)
+                // gets the note as soon as it is: sent straight away it
+                // went nowhere, and nothing sent it again. And one whose
+                // connection turned out to be dead gets a second go.
+                for _ in 0..2 {
+                    let started = std::time::Instant::now();
+                    while relay.status() != RelayStatus::Connected && started.elapsed() < Duration::from_secs(25) {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                    }
+                    match relay.send_event(&event).await {
+                        Ok(_) => return,
+                        Err(e) => tracing::debug!("{} didn't take it: {e}", relay.url()),
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             });
         }

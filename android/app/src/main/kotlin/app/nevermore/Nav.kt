@@ -74,6 +74,9 @@ class Session(
     var decks by mutableStateOf<Decks?>(null)
     var active by mutableIntStateOf(0)
 
+    /** Notes on their way out (signing, sending) after their composer closed. */
+    var sending by mutableIntStateOf(0)
+
     /** Your account's preferences (reactions, proof of work…); null until loaded. */
     var prefs by mutableStateOf<Prefs?>(null)
 

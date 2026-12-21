@@ -152,6 +152,14 @@ fun DeckScreen() {
                     color = Skin.muted, style = MaterialTheme.typography.labelMedium,
                 )
             }
+            // A note posted a moment ago, still being signed or sent.
+            if (session.sending > 0) {
+                Text(
+                    if (session.sending == 1) "Sending your note…" else "Sending ${session.sending} notes…",
+                    Modifier.fillMaxWidth().background(Skin.raised).padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = Skin.muted, style = MaterialTheme.typography.labelMedium,
+                )
+            }
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f).nestedScroll(pull), key = { deck.columns[it].id }) { page ->
                 val column = deck.columns[page]
                 // Dashboard columns show a summary of something, not a feed.
