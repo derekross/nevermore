@@ -223,16 +223,23 @@ impl Core {
         progress.total.store(size, Ordering::Relaxed);
         progress.set_stage(UploadStage::Uploading);
         for server in &servers {
-            progress.sent.store(0, Ordering::Relaxed);
-            let resp = http
-                .put(format!("{}/upload", server.trim_end_matches('/')))
-                .header("Authorization", &header)
-                .header("Content-Type", &mime)
-                .header("X-SHA-256", &sha)
-                .header("Content-Length", size)
-                .body(counted_body(&bytes, progress))
-                .send()
-                .await;
+            let send = || {
+                progress.sent.store(0, Ordering::Relaxed);
+                http.put(format!("{}/upload", server.trim_end_matches('/')))
+                    .header("Authorization", &header)
+                    .header("Content-Type", &mime)
+                    .header("X-SHA-256", &sha)
+                    .header("Content-Length", size)
+                    .body(counted_body(&bytes, progress))
+                    .send()
+            };
+            let mut resp = send().await;
+            // The connection never got there or dropped (a phone changing
+            // networks, a server hanging up): once more, after a moment.
+            if resp.as_ref().is_err_and(|e| e.is_connect() || e.is_request() || e.is_body()) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                resp = send().await;
+            }
             match resp {
                 Ok(r) if r.status().is_success() => match descriptor(r).await {
                     Ok(d) if d.sha256.eq_ignore_ascii_case(&sha) && served_safely(&d.url, server) => {
@@ -243,7 +250,7 @@ impl Core {
                     Err(e) => errors.push(format!("{server}: {e}")),
                 },
                 Ok(r) => errors.push(format!("{server}: {}", r.status())),
-                Err(e) => errors.push(format!("{server}: {e}")),
+                Err(e) => errors.push(format!("{server}: {}", why(&e))),
             }
         }
         let Some(first) = uploaded else {
@@ -429,6 +436,28 @@ impl UploadProgress {
 
 /// The request body in 64 KiB pieces, counting what's been handed to the
 /// connection.
+/// Why a request failed, down to its cause: "error sending request" alone
+/// says nothing (no network, a certificate, a server that hung up?).
+fn why(e: &reqwest::Error) -> String {
+    let mut said = if e.is_timeout() {
+        "timed out".to_string()
+    } else if e.is_connect() {
+        "couldn't connect".to_string()
+    } else {
+        "the connection failed".to_string()
+    };
+    let mut cause = std::error::Error::source(e);
+    let mut last = String::new();
+    while let Some(c) = cause {
+        last = c.to_string();
+        cause = c.source();
+    }
+    if !last.is_empty() {
+        said.push_str(&format!(" ({last})"));
+    }
+    said
+}
+
 fn counted_body(bytes: &[u8], progress: &Arc<UploadProgress>) -> reqwest::Body {
     let chunks: Vec<bytes::Bytes> = bytes.chunks(64 * 1024).map(bytes::Bytes::copy_from_slice).collect();
     let progress = progress.clone();
