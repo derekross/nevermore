@@ -44,11 +44,12 @@ import uniffi.nm_mobile.Mobile
 class MainActivity : ComponentActivity() {
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-    /** Leaving the app while a stream plays: keep it in a small window (Android 11 and older; newer ones do it themselves). */
+    /** Leaving the app while something plays: keep it in a small window (Android 11 and older; newer ones do it themselves). */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (android.os.Build.VERSION.SDK_INT < 31 && Playing.current?.playing == true) runCatching {
-            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build())
+        val playing = Playing.current?.takeIf { it.playing } ?: return
+        if (android.os.Build.VERSION.SDK_INT < 31) runCatching {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(playing.ratio).build())
         }
     }
 
@@ -79,8 +80,23 @@ class MainActivity : ComponentActivity() {
             }.start()
         }
         setContent {
+            // Android 12 and newer shrink the app by themselves when you leave
+            // it, if told to: only while a video or stream plays. Said here,
+            // which is always on screen, so it's also taken back: a screen
+            // that turned it on and closed left it on for the whole app.
+            val now = Playing.current
+            val plays = now?.playing == true
+            val ratio = now?.ratio
+            LaunchedEffect(plays, ratio) {
+                if (Build.VERSION.SDK_INT >= 31) runCatching {
+                    setPictureInPictureParams(
+                        android.app.PictureInPictureParams.Builder().setAutoEnterEnabled(plays).apply { if (ratio != null) setAspectRatio(ratio) }.build(),
+                    )
+                }
+            }
             NevermoreTheme {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                InSmallWindow(now) {
+                  Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     App(signer, link, onSignedIn = {
                         NotifyWorker.schedule(applicationContext)
                         // Asked once, after saying what for (see NotifyAsk).
@@ -99,6 +115,7 @@ class MainActivity : ComponentActivity() {
                             dismissButton = { androidx.compose.material3.TextButton(onClick = answered) { Text("Not now") } },
                         )
                     }
+                  }
                 }
             }
         }

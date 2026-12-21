@@ -7,7 +7,8 @@ import app.nevermore
 // dots below. Click outside or press Escape to close.
 Popup {
     id: viewer
-    /// [{url, video}] in post order.
+    /// [{url, video, trusted}] in post order. A video that isn't trusted
+    /// waits for a click, as it does in the post.
     property var items: []
     property int index: 0
     property string caption: ""
@@ -72,7 +73,7 @@ Popup {
                     width: parent.width
                     height: Math.min(parent.height, width * 9 / 16)
                     url: modelData
-                    trusted: true
+                    trusted: !!(viewer.item && viewer.item.trusted)
                     onScreen: viewer.opened
                 }
             }

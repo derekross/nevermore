@@ -70,6 +70,8 @@ fun Shell() {
     val session = LocalSession.current
     val scope = rememberCoroutineScope()
     val onDeck = session.stack.isEmpty()
+    // The deck stays open under what covers it; a video in it shouldn't play on unseen.
+    LaunchedEffect(onDeck) { if (!onDeck) hushVideo() }
     // A tapped notification opens its note, over whatever was showing.
     val asked by Engine.asked.collectAsState()
     LaunchedEffect(asked) {

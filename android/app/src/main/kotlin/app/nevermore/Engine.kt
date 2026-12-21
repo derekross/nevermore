@@ -131,6 +131,8 @@ object Engine {
                 // GIFs move (pictures otherwise load as still images).
                 add(if (Build.VERSION.SDK_INT >= 28) AnimatedImageDecoder.Factory() else GifDecoder.Factory())
                 if (through != null) add(OkHttpNetworkFetcherFactory(callFactory = { through }))
+                add(FirstFrameKeyer())
+                add(FirstFrameFetcher.Factory(through ?: OkHttpClient()))
             }.build()
         }
         core = started

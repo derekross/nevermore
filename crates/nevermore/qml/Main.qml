@@ -59,7 +59,7 @@ Window {
                 composer.replyToNote({ id: "", author: "Test", content: "A note to reply to.", pubkey: root.arg("replyto") })
             if (Session.state === "signedIn" && root.arg("open") === "quote") quoteTimer.start()
             if (Session.state === "signedIn" && root.arg("gallery").length > 0)
-                testGallery.showAll(root.arg("gallery").split(",").map(u => ({ url: u, video: /\.(mp4|webm|mov)$/i.test(u) })), 1, "Test")
+                testGallery.showAll(root.arg("gallery").split(",").map(u => ({ url: u, video: /\.(mp4|webm|mov)$/i.test(u), trusted: true })), 1, "Test")
             if (Session.state === "signedIn" && root.arg("ask").length > 0) columnBuilder.describe(root.arg("ask"))
             if (Session.state === "signedIn" && root.arg("switchdecks").length > 0) Qt.callLater(() => root.startSwitchTest())
             // Test hook: start with another column active (screenshots).

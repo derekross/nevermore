@@ -25,11 +25,11 @@ ColumnLayout {
 
     // Everything in the post for the large view: pictures, then videos.
     function gallery() {
-        return strip.images.map(u => ({ url: u, video: false })).concat(strip.videos.map(u => ({ url: u, video: true })))
+        return strip.images.map(u => ({ url: u, video: false })).concat(strip.videos.map(u => ({ url: u, video: true, trusted: strip.allowed })))
     }
     function openAt(i, url) {
         const list = gallery()
-        if (url) list[i] = { url: url, video: list[i].video }  // a Blossom spare in use
+        if (url) list[i] = { url: url, video: list[i].video, trusted: true }  // a Blossom spare in use, or a video you started
         viewerLoader.active = true
         viewerLoader.item.showAll(list, i, "From " + strip.hostOf(list[i].url))
     }
@@ -146,7 +146,7 @@ ColumnLayout {
                 anchors { top: parent.top; right: parent.right; margins: 6 }
                 iconPath: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"
                 label: strip.images.length + strip.videos.length > 1 ? "View large (all media in this post)" : "View large"
-                onClicked: strip.openAt(strip.images.length + clip.index)
+                onClicked: strip.openAt(strip.images.length + clip.index, clip.started ? clip.url : "")
             }
         }
     }

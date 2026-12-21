@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import coil3.decode.BitmapFactoryDecoder
@@ -154,14 +156,18 @@ fun Viewer(urls: List<String>, start: Int, close: () -> Unit) {
 /** The one note video allowed to play: starting another pauses it. */
 private var nowPlaying by mutableStateOf<Any?>(null)
 
+/** Pause the note video that is playing, if one is. (Songs and voice notes carry on: they're for listening.) */
+fun hushVideo() { Playing.current?.player?.pause() }
+
 /**
- * A video: nothing is fetched until you tap play, unless `start`. In a note
+ * A video: nothing is fetched until you tap play, unless `start`, or
+ * `preview`, which shows its first frame until then. In a note
  * (`stream` is null) it starts muted if that's your setting, and only one
  * plays at a time.
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun Video(url: String, start: Boolean = false, label: String = "▶  Play video", stream: Playing? = null, shape: Float = 0f) {
+fun Video(url: String, start: Boolean = false, label: String = "▶  Play video", stream: Playing? = null, shape: Float = 0f, preview: Boolean = false) {
     val context = LocalContext.current
     var playing by remember(url) { mutableStateOf(start) }
     val fill = stream?.fills == true
@@ -175,12 +181,31 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
         Box(
             Modifier.fillMaxWidth().aspectRatio(box).background(Skin.raised).border(1.dp, Skin.line).clickable { playing = true },
             contentAlignment = Alignment.Center,
-        ) { Text(label, color = Skin.text, style = MaterialTheme.typography.titleMedium) }
+        ) {
+            var drawn by remember(url) { mutableStateOf(false) }
+            val frame = remember(url, preview) { if (preview) FirstFrame.of(url) else null }
+            if (frame != null) AsyncImage(
+                frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                onSuccess = {
+                    drawn = true
+                    // The note didn't say what shape it is: the frame does.
+                    if (known <= 0f && it.result.image.height > 0) known = it.result.image.width.toFloat() / it.result.image.height
+                },
+            )
+            // Over a picture the words need a dark patch to be readable.
+            Text(
+                label,
+                if (drawn) Modifier.background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 6.dp) else Modifier,
+                color = if (drawn) Color.White else Skin.text, style = MaterialTheme.typography.titleMedium,
+            )
+        }
         return
     }
     val inNote = stream == null
     val me = remember(url) { Any() }
     var muted by remember(url) { mutableStateOf(inNote && Skin.videoMuted) }
+    // What the small window (picture-in-picture) is told about this video.
+    val shown = remember(url) { stream ?: Playing() }
     val player = remember(url) {
         ExoPlayer.Builder(context).apply {
             // With your proxy covering everything, video goes through it too.
@@ -190,8 +215,17 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
             prepare()
             volume = if (muted) 0f else 1f
             playWhenReady = true
+            addListener(object : Player.Listener {
+                // Playing, or about to: not paused, finished or failed.
+                override fun onEvents(player: Player, events: Player.Events) {
+                    shown.playing = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+                }
+                override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                    if (size.width > 0 && size.height > 0) shown.shape = size.width * size.pixelWidthHeightRatio / size.height
+                }
+            })
             if (inNote) addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) nowPlaying = me }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { nowPlaying = me; Playing.current = shown } }
                 override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
                     // (As displayed: a phone's upright video is often stored on its side.)
                     if (size.width > 0 && size.height > 0) known = size.width * size.pixelWidthHeightRatio / size.height
@@ -214,13 +248,19 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
     }
     // Scrolled away or closed: the player lets go of the network and the decoder.
     DisposableEffect(url) {
-        stream?.playing = true
-        onDispose { stream?.playing = false; if (nowPlaying === me) nowPlaying = null; player.release() }
+        if (inNote) shown.player = player
+        onDispose {
+            shown.playing = false
+            shown.player = null
+            if (inNote && Playing.current === shown) Playing.current = null
+            if (nowPlaying === me) nowPlaying = null
+            player.release()
+        }
     }
     Box {
         AndroidView(
             factory = {
-                PlayerView(it).apply {
+                (if (inNote) notePlayer(it) else PlayerView(it)).apply {
                     this.player = player
                     setShowNextButton(false)
                     setShowPreviousButton(false)
@@ -228,7 +268,11 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
                 }
             },
             // In the small window there's no room for buttons.
-            update = { it.useController = stream?.small != true },
+            update = {
+                it.useController = !shown.small
+                // The small window has a picture of its own (InSmallWindow); this one takes it back after.
+                if (inNote) it.player = if (shown.small) null else player
+            },
             modifier = (if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(box)).background(Color.Black),
         )
         // Sound on or off; your choice is how the next video starts.
@@ -244,21 +288,57 @@ fun Video(url: String, start: Boolean = false, label: String = "▶  Play video"
     }
 }
 
+private fun notePlayer(context: android.content.Context) = android.view.LayoutInflater.from(context).inflate(R.layout.note_player, null) as PlayerView
+
 /**
- * How a live stream's player is being shown: full screen, or in the small
- * window that stays when you leave the app (picture-in-picture).
+ * How a video or live stream is being shown: full screen (streams), or in
+ * the small window that stays when you leave the app (picture-in-picture).
  */
 class Playing {
     /** Asked for with the player's full-screen button. */
     var full by mutableStateOf(false)
     /** The app is in its small window. */
     var small by mutableStateOf(false)
+    /** It is playing now, not just open: only then does leaving the app make a small window. */
     var playing by mutableStateOf(false)
+    /** Width / height, once known. */
+    var shape by mutableFloatStateOf(16f / 9f)
+    /** A note's video, for the small window to show on its own (a stream's page does that itself). */
+    var player by mutableStateOf<Player?>(null)
+    /** The small window's shape. (Android refuses anything narrower or wider than about 1 : 2.39.) */
+    val ratio get() = android.util.Rational((shape.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000)
     val fills get() = full || small
 
     companion object {
-        /** The stream on screen, if one is: the activity asks it when you leave the app. */
-        var current: Playing? = null
+        /** The stream on screen, or the note video that played last: the activity asks it when you leave the app. */
+        var current by mutableStateOf<Playing?>(null)
+    }
+}
+
+/**
+ * The app, or in the small window only the note video that is playing. The
+ * app keeps its full size underneath: made small, its lists would drop the
+ * very note whose video is playing.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun InSmallWindow(now: Playing?, app: @Composable () -> Unit) {
+    val player = now?.player.takeIf { now?.small == true }
+    val size = remember { intArrayOf(0, 0) }
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.layout { it, room ->
+                if (player == null || size[0] == 0) { size[0] = room.maxWidth; size[1] = room.maxHeight }
+                val placed = it.measure(Constraints.fixed(size[0], size[1]))
+                layout(room.maxWidth, room.maxHeight) { placed.place(0, 0) }
+            },
+        ) { app() }
+        if (player != null) AndroidView(
+            factory = { notePlayer(it).apply { useController = false } },
+            update = { it.player = player },
+            onRelease = { it.player = null },
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+        )
     }
 }
 

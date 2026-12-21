@@ -4,7 +4,8 @@ import QtMultimedia
 import app.nevermore
 
 // Inline video. From people you follow it autoplays (muted at first) while on
-// screen; from others it waits for a click, since loading it reveals your IP.
+// screen, and shows its first frame while it waits; from others nothing is
+// loaded until a click, since loading it reveals your IP.
 // Only one video plays at a time. Unmuting remembers "start with sound".
 Rectangle {
     id: player
@@ -67,6 +68,14 @@ Rectangle {
     // your address).
     readonly property bool blocked: Session.proxyEverything && /^https?:/i.test(url)
 
+    /// The first frame of a video that hasn't been played, only from people
+    /// whose media loads by itself (Settings › Media). Fetched when its card
+    /// first comes near the screen. Not for streams: a live one has no first
+    /// frame, and would keep downloading.
+    property bool near: false
+    readonly property bool preview: trusted && near && !claim && !/\.m3u8([?#]|$)/i.test(url)
+    readonly property bool hasFrame: output.sourceRect.width > 0
+
     function measure() {
         if (!onScreen || !player.visible || !player.Window.window || width <= 0 || height <= 0) return false
         const win = player.Window.window
@@ -93,7 +102,8 @@ Rectangle {
     }
     // Cheap: runs only for the few players whose card is near the screen.
     Timer { interval: 200; repeat: true; running: player.started && player.onScreen; triggeredOnStart: true; onTriggered: player.check() }
-    onOnScreenChanged: if (!onScreen) check()
+    onOnScreenChanged: { if (onScreen) near = true; else check() }
+    Component.onCompleted: if (onScreen) near = true
     Component.onDestruction: {
         if (fullscreen) setFullscreen(false)
         if (!claim && (MediaPrefs.playing === url || MediaPrefs.playing === "paused:" + url)) MediaPrefs.playing = ""
@@ -115,12 +125,18 @@ Rectangle {
 
     MediaPlayer {
         id: media
-        source: player.started && !player.mpvMode && !player.blocked ? player.url : ""
+        source: (player.started || player.preview) && !player.mpvMode && !player.blocked ? player.url : ""
         loops: MediaPlayer.Infinite
         videoOutput: output
         audioOutput: AudioOutput { muted: MediaPrefs.videoMuted }
         // play() can run before the source is set: start once it's loaded.
-        onMediaStatusChanged: if (player.active && mediaStatus === MediaPlayer.LoadedMedia) play()
+        // One that isn't playing is paused at the start, which draws its
+        // first frame (a stopped player draws nothing).
+        onMediaStatusChanged: {
+            if (mediaStatus !== MediaPlayer.LoadedMedia) return
+            if (player.active) play()
+            else if (player.preview) pause()
+        }
     }
   // Everything you see; in full screen it covers the whole window.
   Item {
@@ -186,8 +202,16 @@ Rectangle {
         }
         contentItem: Text {
             textFormat: Text.PlainText; text: playButton.text; color: "white"; font.family: Skin.bodyFont; font.pixelSize: 14
-            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideMiddle }
-        background: Rectangle { color: "#111"; border.width: playButton.visualFocus ? 2 : 0; border.color: Skin.link }
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideMiddle
+            // Readable over any picture.
+            Rectangle {
+                z: -1; visible: player.hasFrame
+                anchors.centerIn: parent
+                width: Math.min(parent.width, parent.contentWidth + 28); height: parent.contentHeight + 16; radius: height / 2
+                color: Qt.rgba(0, 0, 0, 0.6)
+            }
+        }
+        background: Rectangle { color: player.hasFrame ? "transparent" : "#111"; border.width: playButton.visualFocus ? 2 : 0; border.color: Skin.link }
     }
 
     Row {

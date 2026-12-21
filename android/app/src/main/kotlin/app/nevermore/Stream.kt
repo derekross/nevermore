@@ -93,14 +93,6 @@ fun StreamScreen(address: String) {
         Playing.current = stage
         onDispose { if (Playing.current === stage) Playing.current = null }
     }
-    // Leaving the app while it plays keeps it in a small window (Android 12+ does this by itself once told).
-    LaunchedEffect(stage.playing) {
-        if (android.os.Build.VERSION.SDK_INT >= 31) runCatching {
-            activity?.setPictureInPictureParams(
-                android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).setAutoEnterEnabled(stage.playing).build(),
-            )
-        }
-    }
     // Full screen: sideways, without the status and navigation bars.
     DisposableEffect(stage.full) {
         val window = activity?.window
