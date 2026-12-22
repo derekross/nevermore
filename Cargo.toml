@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "1.0.16"
+version = "1.0.17"
 edition = "2024"
 license = "MIT"
 rust-version = "1.90"
