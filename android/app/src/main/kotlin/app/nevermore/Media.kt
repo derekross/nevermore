@@ -378,8 +378,8 @@ private fun clock(ms: Long): String {
 }
 
 /**
- * A song or an episode from Wavlake or Fountain: its cover, a play button
- * and where it has got to. Nothing is fetched until you press play, and
+ * A song, an episode or an album from Wavlake or Fountain: its cover, a play
+ * button and where it has got to. An album plays through its tracks. Nothing is fetched until you press play, and
  * only one thing plays at a time. Its title opens it where it came from.
  */
 @OptIn(UnstableApi::class)
@@ -393,6 +393,7 @@ private fun SongCard(p: Preview) {
     var failed by remember(p.audio) { mutableStateOf(false) }
     var at by remember(p.audio) { mutableStateOf(0L) }
     var length by remember(p.audio) { mutableStateOf(0L) }
+    var track by remember(p.audio) { mutableStateOf(0) }
     val toggle = {
         val now = player
         if (now == null) {
@@ -401,14 +402,15 @@ private fun SongCard(p: Preview) {
                 // With your proxy covering everything, audio goes through it too.
                 Engine.web?.let { setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(it))) }
             }.build().apply {
-                setMediaItem(MediaItem.fromUri(p.audio))
+                setMediaItems(p.tracks.map { it.audio }.ifEmpty { listOf(p.audio) }.map(MediaItem::fromUri), track, 0L)
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) nowPlaying = me }
                     override fun onPlaybackStateChanged(state: Int) {
                         waiting = state == Player.STATE_BUFFERING
                         // At the end: back to the start, ready to play again.
-                        if (state == Player.STATE_ENDED) { pause(); seekTo(0) }
+                        if (state == Player.STATE_ENDED) { pause(); seekTo(0, 0L) }
                     }
+                    override fun onMediaItemTransition(item: MediaItem?, reason: Int) { track = currentMediaItemIndex; at = 0; length = 0 }
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }
                 })
                 prepare()
@@ -473,6 +475,22 @@ private fun SongCard(p: Preview) {
                     modifier = Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = "Position in the song" },
                 )
                 Text(clock(at) + if (length > 0) " / " + clock(length) else "", color = Skin.muted, style = MaterialTheme.typography.labelSmall)
+            }
+            // An album: which track, and the ones either side.
+            if (p.tracks.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                val go = { to: Int -> track = to; player?.let { failed = false; it.seekTo(to, 0L); if (it.playerError != null) it.prepare(); it.play() } ?: toggle() }
+                @Composable
+                fun step(mark: String, label: String, to: Int) = Box(
+                    Modifier.size(40.dp).clickable(enabled = to in p.tracks.indices, onClickLabel = label, role = androidx.compose.ui.semantics.Role.Button) { go(to) }
+                        .semantics { contentDescription = label },
+                    contentAlignment = Alignment.Center,
+                ) { Text(mark, color = if (to in p.tracks.indices) Skin.link else Skin.line, style = MaterialTheme.typography.titleMedium) }
+                step("‹", "Previous track", track - 1)
+                Text(
+                    "${track + 1} of ${p.tracks.size}  ·  ${p.tracks[track].title}", Modifier.weight(1f),
+                    color = Skin.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                step("›", "Next track", track + 1)
             }
         }
     }

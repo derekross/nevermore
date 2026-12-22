@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Core, CoreError};
 
 const MAX_PAGE: usize = 512 * 1024;
+const MAX_TRACKS: usize = 100;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LinkPreview {
@@ -26,7 +27,18 @@ pub struct LinkPreview {
     /// A YouTube video that can play in the app.
     pub youtube: bool,
     /// A song or episode that can play in the app: its audio (https), from
-    /// a Wavlake or Fountain page. "" for none.
+    /// a Wavlake or Fountain page. "" for none. An album's is its first track.
+    pub audio: String,
+    /// An album's tracks, in order. Empty for anything else.
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+}
+
+/// One track of an album.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub title: String,
+    /// https, on the public web.
     pub audio: String,
 }
 
@@ -46,14 +58,68 @@ fn cache() -> &'static Mutex<HashMap<String, Option<LinkPreview>>> {
     C.get_or_init(Default::default)
 }
 
-/// A link to one song or one episode on a music site (not an album, a show
-/// or an artist): the kind of link whose card is a player.
+/// The first part of a link's path: "track" of `/track/abc`.
+fn section(url: &str) -> Option<String> {
+    nostr_sdk::prelude::Url::parse(url).ok()?.path_segments()?.next().map(str::to_string)
+}
+
+/// A Fountain album. (Its page names no `og:audio`, but does list its tracks.)
+fn album_link(url: &str) -> bool {
+    music_site(url) && !url.contains("wavlake.com") && section(url).as_deref() == Some("album")
+}
+
+/// A link to a song, an episode or a Fountain album (not a show or an
+/// artist): the kind of link whose card is a player.
 pub fn song_link(url: &str) -> bool {
-    music_site(url)
-        && nostr_sdk::prelude::Url::parse(url)
-            .ok()
-            .and_then(|u| u.path_segments().and_then(|mut s| s.next().map(str::to_string)))
-            .is_some_and(|first| first == "track" || first == "episode")
+    album_link(url) || music_site(url) && matches!(section(url).as_deref(), Some("track" | "episode"))
+}
+
+/// An audio address a page chose, if it may be played: https, on the public
+/// web. (It's only fetched when you press play.)
+fn playable(audio: &str) -> bool {
+    audio.starts_with("https://") && crate::network::public_web(audio)
+}
+
+/// The JavaScript string that starts right after its opening quote.
+fn js_string(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    loop {
+        match chars.next()? {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' | 'r' | 't' => out.push(' '),
+                c @ ('u' | 'x') => {
+                    let hex: String = chars.by_ref().take(if c == 'u' { 4 } else { 2 }).collect();
+                    out.push(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
+                }
+                c => out.push(c),
+            },
+            c => out.push(c),
+        }
+    }
+}
+
+/// An album's tracks, from the data in Fountain's page. (Inside a string a
+/// quote is escaped, so `audio:"` is always a real field.)
+fn album_tracks(html: &str) -> Vec<Track> {
+    let Some(list) = html.find("tracks:$R[").map(|i| &html[i..]) else { return Vec::new() };
+    let field = |part: &str, name: &str| part.find(name).and_then(|i| js_string(&part[i + name.len()..]));
+    list.split("_type:\"TRACK\"")
+        .skip(1)
+        .filter_map(|part| {
+            let audio = field(part, "audio:\"").filter(|a| playable(a))?;
+            Some(Track { title: clip(&field(part, "title:\"").unwrap_or_default(), 200), audio })
+        })
+        .take(MAX_TRACKS)
+        .collect()
+}
+
+/// The page of an album's first track.
+fn first_track_page(url: &str, html: &str) -> Option<String> {
+    let at = html.find("href=\"/track/")? + "href=\"".len();
+    let path = &html[at..at + html[at..].find('"')?];
+    Some(nostr_sdk::prelude::Url::parse(url).ok()?.join(path).ok()?.to_string())
 }
 
 /// The video id of a YouTube watch/short/youtu.be link.
@@ -158,14 +224,16 @@ pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
     // A song or an episode: the audio the page names, if it's somewhere on
     // the public web over https (the page chooses it; it's only fetched
     // when you press play).
+    let tracks = if album_link(url) { album_tracks(html) } else { Vec::new() };
     let audio = music_site(url)
         .then(|| get(&["og:audio:secure_url", "og:audio", "og:audio:url"]))
         .flatten()
-        .filter(|a| a.starts_with("https://") && crate::network::public_web(a))
+        .filter(|a| playable(a))
+        .or_else(|| tracks.first().map(|t| t.audio.clone()))
         .unwrap_or_default();
     let title = get(&["og:title", "twitter:title"]).or(title_tag).unwrap_or_default();
     // "Song • Artist • Listen on Fountain": the last part is an advert.
-    let title = if audio.is_empty() {
+    let title = if audio.is_empty() && !album_link(url) {
         title
     } else {
         [" • Listen on Fountain", " • Watch on Fountain"]
@@ -193,6 +261,7 @@ pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
         image,
         youtube: youtube_id(url).is_some(),
         audio,
+        tracks,
     }
 }
 
@@ -276,8 +345,25 @@ async fn fetch_preview(url: &str) -> Option<LinkPreview> {
             image: if o.thumbnail_url.starts_with("https://") { o.thumbnail_url } else { String::new() },
             youtube: true,
             audio: String::new(),
+            tracks: Vec::new(),
         });
     }
+    let html = fetch_page(&client, url).await?;
+    let mut page = parse_page(url, &html);
+    // An album whose tracks couldn't be read (the page changed): its first
+    // track's own page still names that one's audio.
+    if album_link(url)
+        && page.audio.is_empty()
+        && let Some(track) = first_track_page(url, &html)
+        && let Some(html) = fetch_page(&client, &track).await
+    {
+        page.audio = parse_page(&track, &html).audio;
+    }
+    (!page.title.is_empty()).then_some(page)
+}
+
+/// A page's HTML, up to [`MAX_PAGE`].
+async fn fetch_page(client: &reqwest::Client, url: &str) -> Option<String> {
     let mut res = client.get(url).header("Accept", "text/html").send().await.ok()?.error_for_status().ok()?;
     let html_type = res
         .headers()
@@ -294,8 +380,7 @@ async fn fetch_preview(url: &str) -> Option<LinkPreview> {
             break;
         }
     }
-    let page = parse_page(url, &String::from_utf8_lossy(&body));
-    (!page.title.is_empty()).then_some(page)
+    Some(String::from_utf8_lossy(&body).into_owned())
 }
 
 #[cfg(test)]
@@ -330,6 +415,27 @@ mod tests {
         assert!(music_site("https://play.fountain.fm/episode/x") && !music_site("https://notwavlake.com/track/1"));
         assert!(song_link("https://www.fountain.fm/track/abc") && song_link("https://wavlake.com/track/1?x=1"));
         assert!(!song_link("https://fountain.fm/show/abc") && !song_link("https://wavlake.com/album/1"));
+    }
+
+    #[test]
+    fn a_fountain_album_plays_its_tracks() {
+        // As its pages are: no og:audio, the tracks in a script.
+        let album = r#"<head><meta property="og:title" content="Longy • An Album • Listen on Fountain"/></head>
+            <a class="x" href="/track/AAA1">One</a><script>x={title:"An Album",tracks:$R[3]=[
+            $R[4]={_id:"AAA1",_type:"TRACK",info:$R[5]={title:"One \"live\" \u0026 loud",description:"audio:\"https://evil.example/x.mp3\"",audio:"https://cdn.example/1.mp3",duration:2}},
+            $R[6]={_id:"AAA2",_type:"TRACK",info:$R[7]={title:"Inside",audio:"https://192.168.1.1/2.mp3"}},
+            $R[8]={_id:"AAA3",_type:"TRACK",info:$R[9]={title:"Three",audio:"https://cdn.example/3.mp3"}}]}</script>"#;
+        let url = "https://fountain.fm/album/AoemBmmpJgJSLc3JSuyN";
+        let p = parse_page(url, album);
+        let got: Vec<_> = p.tracks.iter().map(|t| (t.title.as_str(), t.audio.as_str())).collect();
+        assert_eq!(got, [("One \"live\" & loud", "https://cdn.example/1.mp3"), ("Three", "https://cdn.example/3.mp3")]);
+        assert_eq!((p.audio.as_str(), p.title.as_str()), ("https://cdn.example/1.mp3", "Longy • An Album"));
+        assert!(song_link(url));
+        // If that script ever changes: the first track's page.
+        assert_eq!(first_track_page(url, album).as_deref(), Some("https://fountain.fm/track/AAA1"));
+        // The same page anywhere else has no player.
+        assert!(parse_page("https://evil.example/album/1", album).tracks.is_empty());
+        assert!(album_tracks("tracks:$R[1]=[_type:\"TRACK\" audio:\"https://cut.example/o").is_empty());
     }
 
     #[test]

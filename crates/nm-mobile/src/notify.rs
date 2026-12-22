@@ -118,6 +118,15 @@ pub struct Preview {
     pub image: String,
     /// A song or episode (Wavlake, Fountain) that can play here: its audio. "" for none.
     pub audio: String,
+    /// An album's tracks, in order. Empty for anything else.
+    pub tracks: Vec<Track>,
+}
+
+/// One track of an album.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Track {
+    pub title: String,
+    pub audio: String,
 }
 
 /// A Lightning invoice found in a note.
@@ -143,6 +152,7 @@ impl Mobile {
             description: p.description,
             image: p.image,
             audio: p.audio,
+            tracks: p.tracks.into_iter().map(|t| Track { title: t.title, audio: t.audio }).collect(),
         })
     }
 

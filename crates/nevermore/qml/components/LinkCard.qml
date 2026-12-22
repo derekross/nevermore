@@ -7,7 +7,7 @@ import app.nevermore
 // A preview card for the first link in a post. Fetching the preview contacts
 // the site, so it loads by itself only where media would (you and people you
 // follow); otherwise it waits for a click. YouTube links play in the app,
-// and so do songs and episodes from Wavlake and Fountain.
+// and so do songs and episodes from Wavlake and Fountain, and Fountain albums.
 Rectangle {
     id: card
     property string url: ""
@@ -21,11 +21,15 @@ Rectangle {
     readonly property bool isSong: ready && preview.audio.length > 0
     // The audio loads only when you press play (its server sees your address).
     property bool songStarted: false
-    property bool inner: false
+    // An album plays through its tracks; a song is a list of one.
+    readonly property var tracks: preview.tracks.length > 0 ? JSON.parse(preview.tracks) : []
+    property int track: 0
+    readonly property string audio: tracks.length > track ? tracks[track].audio : preview.audio
+    property bool switching: false
     // With the proxy set to "Everything" the player can't use it: the song
     // opens in the browser instead.
     readonly property bool songBlocked: Session.proxyEverything
-    readonly property bool songActive: songStarted && MediaPrefs.playing === preview.audio
+    readonly property bool songActive: songStarted && MediaPrefs.playing === card.audio
     readonly property bool songPlaying: song.playbackState === MediaPlayer.PlayingState
     onSongActiveChanged: if (!songActive && songPlaying) song.pause()
     function clock(ms) {
@@ -35,16 +39,32 @@ Rectangle {
     function toggleSong() {
         if (songBlocked) { Qt.openUrlExternally(card.url); return }
         if (songPlaying) { song.pause(); return }
-        MediaPrefs.playing = preview.audio
+        MediaPrefs.playing = card.audio
         if (!songStarted) songStarted = true
         else song.play()
     }
+    /// Play another track of the album.
+    function goTo(n) {
+        if (songBlocked || n < 0 || n >= tracks.length) return
+        switching = true
+        songStarted = true
+        MediaPrefs.playing = tracks[n].audio
+        track = n
+    }
+    /// What a press at `p` was on: one handler for the whole card, as two
+    /// that both take the press would cancel each other.
+    function on(item, p) { return item.visible && item.contains(card.mapToItem(item, p)) }
     MediaPlayer {
         id: song
-        source: card.songStarted && card.isSong && !card.songBlocked ? preview.audio : ""
+        source: card.songStarted && card.isSong && !card.songBlocked ? card.audio : ""
         audioOutput: AudioOutput {}
-        onMediaStatusChanged: if (card.songActive && mediaStatus === MediaPlayer.LoadedMedia) play()
-        onPlaybackStateChanged: if (playbackState === MediaPlayer.StoppedState && card.songActive && position > 0) MediaPrefs.playing = ""
+        onMediaStatusChanged: if (card.songActive && mediaStatus === MediaPlayer.LoadedMedia) { card.switching = false; play() }
+        onPlaybackStateChanged: {
+            if (playbackState !== MediaPlayer.StoppedState || !card.songActive || card.switching || position <= 0) return
+            // The end: the album's next track, if there is one.
+            if (card.track + 1 < card.tracks.length) Qt.callLater(card.goTo, card.track + 1)
+            else { MediaPrefs.playing = ""; card.track = 0 }
+        }
     }
 
     function hostOf(u) { const m = /^https?:\/\/(?:www\.)?([^\/?#]+)/.exec(u); return m ? m[1] : u }
@@ -63,17 +83,23 @@ Rectangle {
     // whose author becomes trusted loads by itself.
     Component.onCompleted: if (trusted) preview.load()
     // After the preview's own url binding has caught up (same change).
-    onUrlChanged: { card.songStarted = false; Qt.callLater(() => card.trusted ? preview.load() : preview.clear()) }
+    onUrlChanged: { card.songStarted = false; card.track = 0; card.switching = false; Qt.callLater(() => card.trusted ? preview.load() : preview.clear()) }
     onTrustedChanged: if (trusted) Qt.callLater(() => preview.load())
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler {
         enabled: !card.playing
-        onTapped: {
-            // The press was on one of the card's own controls (the progress
-            // bar, "Open on…"): theirs, not a press on the card.
-            if (card.inner) { card.inner = false; return }
-            if (preview.state === "") preview.load()
+        // Takes the press for itself: by default the note behind would open too.
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onTapped: (ev) => {
+            const p = ev.position
+            if (card.on(seek, p)) {
+                if (song.duration > 0) song.position = song.duration * Math.max(0, Math.min(1, card.mapToItem(bar, p).x / bar.width))
+            }
+            else if (card.on(before, p)) card.goTo(card.track - 1)
+            else if (card.on(after, p)) card.goTo(card.track + 1)
+            else if (card.on(openOn, p)) Qt.openUrlExternally(card.url)
+            else if (preview.state === "") preview.load()
             else if (card.isYoutube && card.ready) preview.play()
             else if (card.isSong) card.toggleSong()
             else Qt.openUrlExternally(card.url)
@@ -203,6 +229,7 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: 8
                     Rectangle {
+                        id: bar
                         Layout.fillWidth: true
                         Layout.preferredHeight: 4
                         radius: 2
@@ -211,13 +238,7 @@ Rectangle {
                             width: song.duration > 0 ? parent.width * song.position / song.duration : 0
                             height: parent.height; radius: 2; color: Skin.accent
                         }
-                        MouseArea {
-                            anchors.fill: parent
-                            anchors.margins: -8
-                            cursorShape: Qt.PointingHandCursor
-                            onPressed: card.inner = true
-                            onClicked: (m) => { if (song.duration > 0) song.position = song.duration * Math.max(0, Math.min(1, (m.x - 8) / parent.width)) }
-                        }
+                        Item { id: seek; anchors.fill: parent; anchors.margins: -8 }
                     }
                     Text {
                         textFormat: Text.PlainText
@@ -225,14 +246,38 @@ Rectangle {
                         color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
                     }
                 }
+                // An album: which track, and the ones either side.
+                RowLayout {
+                    visible: card.isSong && card.tracks.length > 1 && !card.songBlocked
+                    Layout.fillWidth: true
+                    spacing: 4
+                    component Step: Text {
+                        property int to: 0
+                        readonly property bool can: to >= 0 && to < card.tracks.length
+                        textFormat: Text.PlainText
+                        opacity: can ? 1 : 0.3
+                        color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 18
+                        leftPadding: 6; rightPadding: 6
+                        Accessible.role: Accessible.Button
+                        Accessible.onPressAction: card.goTo(to)
+                    }
+                    Step { id: before; text: "‹"; to: card.track - 1; Accessible.name: "Previous track" }
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        text: (card.track + 1) + " of " + card.tracks.length + (card.tracks.length > card.track ? "  ·  " + card.tracks[card.track].title : "")
+                        elide: Text.ElideRight
+                        color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12
+                    }
+                    Step { id: after; text: "›"; to: card.track + 1; Accessible.name: "Next track" }
+                }
                 Text {
+                    id: openOn
                     visible: card.isSong
                     textFormat: Text.PlainText
                     text: card.songBlocked ? "Not played here: audio can't go through your proxy. Opens in your browser."
                         : "Open on " + card.hostOf(card.url) + " ↗"
                     color: Skin.link; font.family: Skin.bodyFont; font.pixelSize: 12
-                    TapHandler { onPressedChanged: if (pressed) card.inner = true; onTapped: Qt.openUrlExternally(card.url) }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
                 }
                 Text {
                     textFormat: Text.PlainText
