@@ -23,11 +23,11 @@ pub mod qobject {
         #[qinvokable]
         fn fetch(self: &Nav, link: &QString);
 
-        /// `nostr:` link for a hex id: kind "note" (event) or "npub" (person).
+        /// `nostr:` link for a hex id: kind "npub" (person).
         #[qinvokable]
         fn link(self: &Nav, kind: &QString, hex: &QString) -> QString;
-        /// `nostr:nevent…` for quoting a note (with its author, so clients
-        /// can find it and tag them).
+        /// `nostr:nevent…` for quoting or copying a note (with its author, so
+        /// clients can find it and tag them).
         #[qinvokable]
         #[cxx_name = "quoteLink"]
         fn quote_link(self: &Nav, id: &QString, author: &QString) -> QString;
@@ -191,7 +191,6 @@ impl qobject::Nav {
     pub fn link(&self, kind: &QString, hex: &QString) -> QString {
         let hex = hex.to_string();
         let bech = match kind.to_string().as_str() {
-            "note" => EventId::from_hex(&hex).ok().and_then(|id| id.to_bech32().ok()),
             "npub" => PublicKey::from_hex(&hex).ok().and_then(|pk| pk.to_bech32().ok()),
             _ => None,
         };

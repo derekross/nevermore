@@ -17,13 +17,23 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.name: loaded ? "Quoted note by " + quote.note.author : "Quoted note"
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: quote.open("thread:" + quote.note.id) }
+    // Takes the press for itself: by default the note behind would act on it
+    // too. One handler for the name as well: two like this cancel each other.
+    TapHandler {
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onTapped: (ev) => {
+            const p = quote.mapToItem(who, ev.position)
+            if ((quote.note.pubkey || "").length > 0 && who.contains(p)) quote.open("profile:" + quote.note.pubkey)
+            else quote.open("thread:" + quote.note.id)
+        }
+    }
 
     ColumnLayout {
         id: body
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
         spacing: 4
         Text {
+            id: who
             Layout.fillWidth: true
             text: quote.loaded ? quote.note.author : "Loading quoted note…"
             textFormat: Text.PlainText
@@ -31,10 +41,6 @@ Rectangle {
             color: Skin.textMuted
             font.family: Skin.bodyFont
             font.pixelSize: Skin.bodySize - 2
-            TapHandler {
-                enabled: (quote.note.pubkey || "").length > 0
-                onTapped: quote.open("profile:" + quote.note.pubkey)
-            }
         }
         Text {
             Layout.fillWidth: true

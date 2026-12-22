@@ -213,7 +213,7 @@ Item {
             shape: card.shape
             name: card.author
             allowed: card.autoload || MediaPrefs.strangerMedia
-            TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
         }
     }
 
@@ -268,7 +268,7 @@ Item {
                         ? " " + (card.showReactionImage ? card.action.replace(/\s*:[^:\s]+:$/, "") : card.action) : "")
                       + (card.showReactionImage ? "" : headerRest.text)
                 // Author opens their profile.
-                TapHandler { onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (card.pubkey.length > 0) card.linkActivated("profile:" + card.pubkey) }
                 HoverHandler { cursorShape: card.pubkey.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 color: Skin.textMuted
                 font.family: Skin.bodyFont
@@ -534,7 +534,7 @@ Item {
                             text: saved ? "Remove bookmark" : "Bookmark (private)"
                             onTriggered: Actions.bookmark(card.eventId, !saved) }
                         PopItem { visible: card.action === "shared a column"; height: visible ? implicitHeight : 0
-                            text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.link("note", card.eventId)) }
+                            text: "Add this column…"; onTriggered: card.Window.window.importColumn(Nav.quoteLink(card.eventId, card.pubkey)) }
                         // Streams and rooms: share them by their address.
                         PopItem { readonly property var info: card.kindCard.length > 0 ? JSON.parse(card.kindCard) : ({})
                             visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
@@ -544,7 +544,7 @@ Item {
                             visible: (info.naddr || "").length > 0; height: visible ? implicitHeight : 0
                             text: "Share as a note…"
                             onTriggered: card.Window.window.quoteAddress(info.naddr, info.title || (info.type === "room" ? "Audio room" : "Live stream"), card.author) }
-                        PopItem { text: "Copy event"; onTriggered: card.Window.window.copyText(Nav.link("note", card.eventId)) }
+                        PopItem { text: "Copy event"; onTriggered: card.Window.window.copyText(Nav.quoteLink(card.eventId, card.pubkey)) }
                         PopItem { text: "Show JSON"; onTriggered: card.Window.window.showJson(card.eventId) }
                         PopItem { text: "Broadcast to my relays"; onTriggered: Actions.broadcastEvent(card.eventId) }
                         PopItem { text: "Open " + card.author; onTriggered: card.linkActivated("profile:" + card.pubkey) }
