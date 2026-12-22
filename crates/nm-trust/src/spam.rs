@@ -50,6 +50,13 @@ impl Duplicates {
         }
         let mut h = DefaultHasher::new();
         e.content.trim().hash(&mut h);
+        // A picture or video post is what it shows: the same caption (often
+        // the same hashtags) under different pictures isn't a repeat.
+        if matches!(e.kind.as_u16(), 20 | 21 | 22 | 34235 | 34236) {
+            for t in e.tags.iter().filter(|t| t.kind() == "imeta") {
+                t.as_slice().iter().find(|f| f.starts_with("url ")).hash(&mut h);
+            }
+        }
         // Over a long session this would otherwise only grow: past a
         // bound, texts seen just once are forgotten (the repeats, which are
         // what this is for, are kept), and if that's not enough, everything.
@@ -162,6 +169,26 @@ mod tests {
             assert!(!d.observe(&note(&human, "GM", vec![], 2000 + i)));
         }
         assert!(!d.is_flooding(&human.public_key()));
+    }
+
+    #[test]
+    fn one_caption_under_different_pictures_is_not_a_flood() {
+        let (artist, bot) = (Keys::generate(), Keys::generate());
+        let caption = "#photography #art #nature #nostr #photostr #blackandwhite #streetphotography";
+        let picture = |k: &Keys, file: u64, at: u64| {
+            EventBuilder::new(Kind::from(20), caption)
+                .tag(Tag::parse(["imeta", &format!("url https://x.example/{file}.jpg"), "m image/jpeg"]).unwrap())
+                .custom_created_at(Timestamp::from_secs(at))
+                .finalize(k)
+                .unwrap()
+        };
+        let mut d = Duplicates::default();
+        for i in 0..20 {
+            assert!(!d.observe(&picture(&artist, i, 1000 + i)));
+            d.observe(&picture(&bot, 99, 1000 + i));
+        }
+        assert!(!d.is_flooding(&artist.public_key()));
+        assert!(d.is_flooding(&bot.public_key()), "the same picture over and over is one");
     }
 
     #[test]

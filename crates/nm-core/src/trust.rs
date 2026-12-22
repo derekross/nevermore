@@ -266,7 +266,8 @@ impl Core {
             score,
             safelisted: t.safelist.contains(&event.pubkey),
             muted: t.mutes.hides(event),
-            flooding: t.duplicates.is_flooding(&event.pubkey),
+            // (Nor a flooder: people you follow are exempt, once they're known.)
+            flooding: t.ready && t.duplicates.is_flooding(&event.pubkey),
             parent_created_at,
             nspam_flag,
             pow_pass,
