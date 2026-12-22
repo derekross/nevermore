@@ -170,7 +170,7 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
     }
     // The usual tabs at once; the ones this person has content for when their relays answer.
     var tabs by remember { mutableStateOf(session.core.usualProfileTabs(pubkey)) }
-    var tab by remember { mutableStateOf("notes") }
+    var tab by entry::tab
     LaunchedEffect(pubkey) { runCatching { session.core.profileTabs(pubkey) }.onSuccess { if (it.isNotEmpty()) tabs = it } }
     Titled(person?.name ?: "Profile") {
         val header: @Composable () -> Unit = header@{
@@ -260,6 +260,7 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
 
 /** Search: people whose names match, then notes and articles. "#tag" opens the hashtag. */
 @Composable
+            current.key == "media" -> PictureGrid(entry.open.of("tab:media", current.feed), header)
 private fun SearchScreen(entry: Entry) {
     val session = LocalSession.current
     var typed by remember { mutableStateOf("") }

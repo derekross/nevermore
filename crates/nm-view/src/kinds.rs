@@ -178,6 +178,11 @@ pub fn card(e: &Event) -> Option<Value> {
         20 => {
             put("title", json!(title));
             put("summary", json!(cap(&e.content, 600)));
+            // NIP-36: covered in a gallery until the post is opened.
+            if let Some(t) = e.tags.iter().find(|t| t.kind() == "content-warning") {
+                let why = cap(t.content().unwrap_or_default(), 80);
+                put("warning", json!(if why.is_empty() { "Content warning".to_string() } else { why }));
+            }
             "picture"
         }
         21 | 22 | 34235 | 34236 => {
@@ -501,6 +506,10 @@ mod tests {
         let c = card(&pic).unwrap();
         assert_eq!(c["type"], "picture");
         assert_eq!(c["title"], "Evening");
+        assert!(c.get("warning").is_none());
+        let warned = |reason: &[&str]| card(&ev(20, "", &[reason])).unwrap()["warning"].clone();
+        assert_eq!(warned(&["content-warning", "spiders"]), "spiders");
+        assert_eq!(warned(&["content-warning"]), "Content warning");
         let vid = ev(34236, "", &[&["imeta", "url https://x.test/v", "m video/mp4"], &["duration", "75"]]);
         assert_eq!(imeta_media(&vid).1, vec!["https://x.test/v"]);
         assert_eq!(card(&vid).unwrap()["meta"], json!(["1:15", "Short"]));

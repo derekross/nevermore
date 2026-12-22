@@ -76,7 +76,8 @@ pub fn tab_spec(pk: &PublicKey, tab: &str) -> Option<FeedSpec> {
     let (sources, filters) = match tab {
         "notes" => (vec![q(&[1, 6, 16, 1222])], PostFilters { replies: Replies::Hide, ..Default::default() }),
         "replies" => (vec![q(&[1, 1111, 1244])], PostFilters { replies: Replies::Only, ..Default::default() }),
-        "media" => (vec![q(&[1, 20, 21, 22, 34235, 34236])], PostFilters { media_only: true, ..Default::default() }),
+        // A gallery of their picture posts (NIP-68).
+        "media" => (vec![q(&[20])], PostFilters::default()),
         "articles" => (vec![q(&[30023])], PostFilters::default()),
         "live" => {
             // Streams name their host in a `p` tag (the service may sign them).
@@ -377,9 +378,9 @@ mod tests {
         let live = tab_spec(&pk, "live").unwrap();
         assert_eq!(live.sources[1].tags["p"], vec![pk.to_hex()], "streams they host");
         let media = tab_spec(&pk, "media").unwrap();
-        let pic = EventBuilder::new(Kind::TextNote, "https://x.example/a.png").finalize(&k).unwrap();
-        let text = EventBuilder::new(Kind::TextNote, "words").finalize(&k).unwrap();
-        assert!(media.passes(&pic) && !media.passes(&text));
+        assert_eq!(media.all_kinds(), vec![20], "picture posts only");
+        let pic = EventBuilder::new(Kind::from(20), "sunset").finalize(&k).unwrap();
+        assert!(media.passes(&pic));
         // Every optional tab has kinds; every feed tab has a spec.
         for (key, _, optional) in TABS {
             assert_eq!(*optional, !kinds_of(key).is_empty());

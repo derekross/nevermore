@@ -25,6 +25,7 @@ const QML: &[&str] = &[
     "qml/components/EmojiPicker.qml",
     "qml/components/ImageViewer.qml",
     "qml/components/MediaStrip.qml",
+    "qml/components/PictureGrid.qml",
     "qml/components/NoteCard.qml",
     "qml/components/PeopleList.qml",
     "qml/components/Notice.qml",

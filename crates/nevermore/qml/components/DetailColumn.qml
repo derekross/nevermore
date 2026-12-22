@@ -118,6 +118,8 @@ Item {
                 property var timeline: null
                 function reopen() {
                     if (timeline) timeline.destroy()
+                /// The Media tab: a grid of picture posts instead of a list.
+                readonly property bool isGallery: isProfile && tab === "media"
                     timeline = null
                     if (!feedTab) return
                     timeline = timelineComponent.createObject(col)
@@ -130,9 +132,9 @@ Item {
                 title: detail.titleFor(spec)
                 active: true
                 focusId: spec.startsWith("thread:") ? spec.slice(7) : ""
-                model: timeline
+                model: isGallery ? null : timeline
                 banner: isProfile ? profileBanner : null
-                body: isDrafts ? draftsBody : spec === "messages" ? messagesBody : spec.startsWith("dm:") ? conversationBody : isArticle ? articleBody : (!isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody))
+                body: isDrafts ? draftsBody : spec === "messages" ? messagesBody : spec.startsWith("dm:") ? conversationBody : isArticle ? articleBody : isGallery ? galleryBody : (!isProfile || feedTab ? null : (tab === "about" ? aboutBody : peopleBody))
                 titleActions: actionsRow
                 onReplyRequested: (note) => detail.replyRequested(note)
                 onLinkActivated: (link) => detail.linkActivated(link)
@@ -154,6 +156,16 @@ Item {
                 Component {
                     id: peopleBody
                     PeopleList {
+                Component {
+                    id: galleryBody
+                    PictureGrid {
+                        feed: col.timeline
+                        profile: col.profileObject
+                        onScrolledChanged: col.bodyScrolled = scrolled
+                        Component.onDestruction: col.bodyScrolled = false
+                        onOpenPost: (id) => detail.open("thread:" + id)
+                    }
+                }
                         profile: col.profileObject
                         which: col.tab
                         onOpenProfile: (hex) => detail.open("profile:" + hex)

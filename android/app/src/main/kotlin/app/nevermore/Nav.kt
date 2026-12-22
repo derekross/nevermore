@@ -55,6 +55,8 @@ fun NoteRow.ref() = NoteRef(id, pubkey, author, text, "")
 /** A screen on the stack, with the column it shows kept while it's there. */
 class Entry(val screen: Screen, core: Mobile) {
     val open = OpenColumns(core)
+    /** A profile's tab, so coming back to it from a post finds it where it was. */
+    var tab by mutableStateOf("notes")
 }
 
 /** The signed-in app: the core, and the stack of screens over the deck. */

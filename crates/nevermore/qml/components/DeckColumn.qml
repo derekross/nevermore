@@ -20,6 +20,8 @@ FocusScope {
     // A banner that can shrink (profiles) does once you scroll into the
     // list, and opens again back at the top.
     property bool bannerCompact: false
+    /// The same for a `body` that scrolls under the banner and says when.
+    property bool bodyScrolled: false
     property alias model: list.model
     property alias listView: list
     property alias currentIndex: list.currentIndex
@@ -142,7 +144,7 @@ FocusScope {
             when: bannerLoader.item !== null && bannerLoader.item.compact !== undefined
             target: bannerLoader.item
             property: "compact"
-            value: column.bannerCompact && column.body === null
+            value: column.body === null ? column.bannerCompact : column.bodyScrolled
         }
         Rectangle {
             anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom }

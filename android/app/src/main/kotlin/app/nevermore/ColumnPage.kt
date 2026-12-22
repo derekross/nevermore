@@ -51,6 +51,8 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
 
     /** Where the reader is, kept while the column is open. */
     val list = LazyListState()
+    /** The same, for a column shown as a grid of pictures. */
+    val grid = androidx.compose.foundation.lazy.grid.LazyGridState()
 
     init {
         scope.launch {
