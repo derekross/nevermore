@@ -19,6 +19,8 @@ Item {
     property var images: []
     property bool autoload: false
     property string quotes: "[]"
+    /// Articles linked in the text (JSON), shown as cards.
+    property string articles: "[]"
     /// The note a like, zap or reply is about (JSON, "" for none).
     property string context: ""
     property int kind: 1
@@ -342,6 +344,22 @@ Item {
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 note: modelData
+                onOpen: (spec) => card.linkActivated(spec)
+            }
+        }
+        Repeater {
+            model: card.collapsed ? [] : JSON.parse(card.articles)
+            ArticleCard {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                at: modelData.at
+                title: modelData.title
+                summary: modelData.summary
+                image: modelData.image
+                author: modelData.author
+                allowed: modelData.load || MediaPrefs.strangerMedia
+                onScreen: card.onScreen
                 onOpen: (spec) => card.linkActivated(spec)
             }
         }

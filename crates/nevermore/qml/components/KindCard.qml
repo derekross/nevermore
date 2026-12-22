@@ -32,7 +32,7 @@ ColumnLayout {
     // video skip it: the media is the card).
     Rectangle {
         Layout.fillWidth: true
-        visible: kc.type !== "picture" && kc.type !== "video" && kc.type !== "highlight"
+        visible: kc.type !== "picture" && kc.type !== "video" && kc.type !== "highlight" && kc.type !== "article"
         implicitHeight: inner.implicitHeight + 24
         color: Skin.inset
         radius: Skin.pill > 0 ? 14 : Skin.radius / 3
@@ -49,7 +49,7 @@ ColumnLayout {
                 spacing: 10
                 // Small square image beside the title (apps, listings, streams).
                 Rectangle {
-                    visible: (kc.info.image || "").length > 0 && kc.type !== "calendar"
+                    visible: (kc.info.image || "").length > 0 && kc.type !== "calendar" && kc.type !== "article"
                     Layout.preferredWidth: 56
                     Layout.preferredHeight: 56
                     radius: Skin.pill > 0 ? 12 : 2
@@ -57,7 +57,7 @@ ColumnLayout {
                     clip: true
                     Image {
                         anchors.fill: parent
-                        source: kc.allowed && kc.onScreen ? (kc.info.image || "") : ""
+                        source: kc.allowed && kc.onScreen && kc.type !== "article" ? (kc.info.image || "") : ""
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         sourceSize.width: 112
@@ -201,6 +201,21 @@ ColumnLayout {
                     }
                 }
             }
+        }
+    }
+
+    Loader {
+        Layout.fillWidth: true
+        active: kc.type === "article"
+        visible: active
+        sourceComponent: ArticleCard {
+            at: kc.eventId
+            title: kc.info.title || ""
+            summary: kc.info.summary || ""
+            image: kc.info.image || ""
+            allowed: kc.allowed
+            onScreen: kc.onScreen
+            onOpen: (spec) => kc.open(spec)
         }
     }
 

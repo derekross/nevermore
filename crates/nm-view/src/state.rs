@@ -99,8 +99,23 @@ impl Rows {
                 }
             }
             Update::Deleted { gone, keep_through } => self.deleted(&gone, keep_through),
-            Update::Quotes(found) => self.quotes(&found),
-            Update::Reposts(originals) => self.reposts(&originals),
+            Update::Quotes(found) => {
+                for row in &mut self.rows {
+                    row.fill_quotes(&found);
+                }
+            }
+            Update::Articles(found) => {
+                for row in &mut self.rows {
+                    row.fill_articles(&found);
+                }
+            }
+            Update::Reposts(originals) => {
+                for row in self.rows.iter_mut().filter(|r| r.waits_for_original()) {
+                    if let Some(o) = row.subject.and_then(|s| originals.get(&s)) {
+                        row.fill_original(o);
+                    }
+                }
+            }
             Update::Stats(counts) => self.stats.extend(counts),
         }
     }
@@ -170,40 +185,6 @@ impl Rows {
             }
             if let Some(shape) = shape {
                 self.shapes.insert(pk, shape);
-            }
-        }
-    }
-
-    /// Quoted notes arrived: fill them into the rows that quote them.
-    fn quotes(&mut self, found: &HashMap<EventId, (PublicKey, String)>) {
-        for row in &mut self.rows {
-            for (id, q) in row.quoted.iter_mut() {
-                if q.is_none() {
-                    *q = found.get(id).cloned();
-                }
-            }
-            if let Some(c) = row.context.as_mut()
-                && c.found.is_none()
-            {
-                c.found = found.get(&c.id).cloned();
-            }
-        }
-    }
-
-    /// Originals of reposts arrived: show them in place of "Loading…".
-    fn reposts(&mut self, originals: &HashMap<EventId, Event>) {
-        for row in &mut self.rows {
-            if row.reposted_by.is_some()
-                && row.content.is_none()
-                && let Some(o) = row.subject.and_then(|s| originals.get(&s))
-            {
-                let mut filled = rows::row(o);
-                filled.id = row.id;
-                filled.created_at = row.created_at;
-                filled.reposted_by = row.reposted_by;
-                filled.subject = Some(o.id);
-                filled.hidden = row.hidden.clone();
-                *row = filled;
             }
         }
     }

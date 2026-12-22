@@ -84,6 +84,21 @@ pub struct Inner {
     pub text: String,
 }
 
+/// An article linked in a note, shown as a card.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LinkedArticle {
+    /// Its address: opens it, found or not.
+    pub at: String,
+    /// Empty until the article is found.
+    pub pubkey: String,
+    pub author: String,
+    pub title: String,
+    pub summary: String,
+    pub image: String,
+    /// The picture loads without asking.
+    pub load: bool,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Counts {
     pub replies: u32,
@@ -133,6 +148,7 @@ pub struct NoteRow {
     pub reply_to: String,
     pub reposted_by: String,
     pub quotes: Vec<Inner>,
+    pub articles: Vec<LinkedArticle>,
     pub context: Option<Inner>,
     pub kind: u16,
     /// A typed card for kinds beyond notes, as JSON ("" for none).
@@ -176,7 +192,7 @@ fn pieces(state: &Rows, segs: &[Seg]) -> Vec<Piece> {
                 Seg::Mention(pk) => Piece::Mention { pubkey: pk.to_hex(), name: state.name(pk) },
                 Seg::Reference(bech32, label) => Piece::Reference { bech32: bech32.clone(), label: label.clone() },
                 // Shown as a card below the text.
-                Seg::Quote(_) => return None,
+                Seg::Quote(_) | Seg::Article(_) => return None,
                 Seg::Link(url) => Piece::Link { url: url.to_string(), label: content::link_label(url) },
                 Seg::Hashtag(tag) => Piece::Hashtag { tag: tag.clone() },
                 Seg::Emoji { code, url } => Piece::Emoji { code: code.clone(), url: url.clone() },
@@ -228,6 +244,19 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
         reply_to: r.reply_to.map(|pk| state.name(&pk)).unwrap_or_default(),
         reposted_by: r.reposted_by.map(|pk| state.name(&pk)).unwrap_or_default(),
         quotes: r.quoted.iter().map(|(id, q)| inner(state, id, q)).collect(),
+        articles: r
+            .linked(|pk| state.name(pk), |pk| state.trusts(pk))
+            .into_iter()
+            .map(|a| LinkedArticle {
+                at: a.at,
+                pubkey: a.pubkey,
+                author: a.author,
+                title: a.title,
+                summary: a.summary,
+                image: a.image,
+                load: a.load,
+            })
+            .collect(),
         context: r.context.as_ref().map(|c| inner(state, &c.id, &c.found)),
         kind: r.kind,
         card: r.card.clone(),

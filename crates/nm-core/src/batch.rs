@@ -46,10 +46,13 @@ pub(crate) struct Batch<K> {
     /// Whether a miss is remembered. (Not for things that change, like how
     /// many replies a note has: nothing found now says nothing about later.)
     remember_misses: bool,
+    /// How many requests may be out together. What's asked for meanwhile
+    /// gathers until there's room.
+    room: Arc<tokio::sync::Semaphore>,
 }
 
 impl<K: Copy + Eq + Hash + Send + 'static> Batch<K> {
-    pub(crate) fn new(remember_misses: bool) -> Self {
+    pub(crate) fn new(remember_misses: bool, at_once: usize) -> Self {
         Self {
             state: Mutex::new(State {
                 gathering: HashSet::new(),
@@ -59,6 +62,7 @@ impl<K: Copy + Eq + Hash + Send + 'static> Batch<K> {
             }),
             answered: tokio::sync::watch::channel(0).0,
             remember_misses,
+            room: Arc::new(tokio::sync::Semaphore::new(at_once)),
         }
     }
 
@@ -70,13 +74,38 @@ impl<K: Copy + Eq + Hash + Send + 'static> Batch<K> {
         }
     }
 
+    /// A request was answered: remember what it didn't find, and wake
+    /// whoever is waiting.
+    fn note(&self, batch: &[K], found: &HashSet<K>) {
+        {
+            let mut s = self.state.lock().expect("not poisoned");
+            let now = Instant::now();
+            for k in batch {
+                s.out.remove(k);
+                if found.contains(k) {
+                    s.missed.remove(k);
+                } else if self.remember_misses {
+                    let times = s.missed.get(k).map_or(0, |m| m.1) + 1;
+                    s.missed.insert(*k, (now, times));
+                }
+            }
+            if s.missed.len() > MISSES_KEPT {
+                let mut ages: Vec<Instant> = s.missed.values().map(|m| m.0).collect();
+                ages.sort();
+                let middle = ages[ages.len() / 2];
+                s.missed.retain(|_, m| m.0 > middle);
+            }
+        }
+        self.answered.send_modify(|n| *n += 1);
+    }
+
     /// Look these up, along with whatever else is asked for in the next
     /// moment, and return when they've been answered (found or not).
     /// `run` sends one request for a batch and says which it found.
     pub(crate) async fn ask<F, Fut>(self: &Arc<Self>, keys: Vec<K>, run: F)
     where
         F: Fn(Vec<K>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = HashSet<K>> + Send,
+        Fut: Future<Output = HashSet<K>> + Send + 'static,
     {
         let mut answered = self.answered.subscribe();
         let (mine, send) = {
@@ -106,9 +135,11 @@ impl<K: Copy + Eq + Hash + Send + 'static> Batch<K> {
         }
         if send {
             let me = self.clone();
+            let run = Arc::new(run);
             tokio::spawn(async move {
                 tokio::time::sleep(GATHER).await;
                 loop {
+                    let room = me.room.clone().acquire_owned().await.expect("never closed");
                     let batch: Vec<K> = {
                         let mut s = me.state.lock().expect("not poisoned");
                         let batch: Vec<K> = s.gathering.iter().take(MOST).copied().collect();
@@ -122,27 +153,12 @@ impl<K: Copy + Eq + Hash + Send + 'static> Batch<K> {
                         }
                         batch
                     };
-                    let found = run(batch.clone()).await;
-                    {
-                        let mut s = me.state.lock().expect("not poisoned");
-                        let now = Instant::now();
-                        for k in &batch {
-                            s.out.remove(k);
-                            if found.contains(k) {
-                                s.missed.remove(k);
-                            } else if me.remember_misses {
-                                let times = s.missed.get(k).map_or(0, |m| m.1) + 1;
-                                s.missed.insert(*k, (now, times));
-                            }
-                        }
-                        if s.missed.len() > MISSES_KEPT {
-                            let mut ages: Vec<Instant> = s.missed.values().map(|m| m.0).collect();
-                            ages.sort();
-                            let middle = ages[ages.len() / 2];
-                            s.missed.retain(|_, m| m.0 > middle);
-                        }
-                    }
-                    me.answered.send_modify(|n| *n += 1);
+                    let (me, run) = (me.clone(), run.clone());
+                    tokio::spawn(async move {
+                        let found = run(batch.clone()).await;
+                        me.note(&batch, &found);
+                        drop(room);
+                    });
                 }
             });
         }
@@ -184,7 +200,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn many_asks_make_one_request() {
-        let batch = Arc::new(Batch::<u32>::new(true));
+        let batch = Arc::new(Batch::<u32>::new(true, 1));
         let (requests, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
         let mut waiting = Vec::new();
         for i in 0..50u32 {
@@ -203,7 +219,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_miss_is_not_asked_for_again_straight_away() {
-        let batch = Arc::new(Batch::<u32>::new(true));
+        let batch = Arc::new(Batch::<u32>::new(true, 1));
         let (requests, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
         batch.ask(vec![1, 2], runner(requests.clone(), asked.clone(), |k| k == 1)).await;
         batch.ask(vec![2], runner(requests.clone(), asked.clone(), |k| k == 1)).await;
@@ -215,7 +231,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn what_changes_is_asked_for_each_time() {
-        let batch = Arc::new(Batch::<u32>::new(false));
+        let batch = Arc::new(Batch::<u32>::new(false, 1));
         let (requests, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
         batch.ask(vec![7], runner(requests.clone(), asked.clone(), |_| false)).await;
         batch.ask(vec![7], runner(requests.clone(), asked.clone(), |_| false)).await;
@@ -224,10 +240,28 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_big_pile_goes_out_in_pieces() {
-        let batch = Arc::new(Batch::<u32>::new(true));
+        let batch = Arc::new(Batch::<u32>::new(true, 1));
         let (requests, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
         batch.ask((0..450).collect(), runner(requests.clone(), asked.clone(), |_| true)).await;
         assert_eq!(requests.load(Ordering::Relaxed), 3);
         assert_eq!(asked.lock().unwrap().len(), 450);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_one_does_not_hold_up_the_next() {
+        let batch = Arc::new(Batch::<u32>::new(true, 2));
+        let run = |batch: Vec<u32>| async move {
+            tokio::time::sleep(Duration::from_secs(if batch.contains(&1) { 8 } else { 1 })).await;
+            batch.into_iter().collect::<HashSet<u32>>()
+        };
+        let slow = tokio::spawn({
+            let batch = batch.clone();
+            async move { batch.ask(vec![1], run).await }
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let began = Instant::now();
+        batch.ask(vec![2], run).await;
+        assert!(began.elapsed() < Duration::from_secs(2), "answered while the first is still out");
+        slow.await.unwrap();
     }
 }

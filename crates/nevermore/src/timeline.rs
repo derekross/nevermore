@@ -147,6 +147,8 @@ const ROLE_STATS: i32 = 0x0116;
 const ROLE_REACTION_IMAGE: i32 = 0x0117;
 /// Lightning invoices in the text, shown as cards.
 const ROLE_INVOICES: i32 = 0x0118;
+/// Linked articles, as cards: [{at, pubkey, author, title, summary, image, load}].
+const ROLE_ARTICLES: i32 = 0x0119;
 
 pub struct TimelineRust {
     loading: bool,
@@ -331,12 +333,17 @@ impl qobject::Timeline {
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| trusted.contains(&r.author) != self.trusted.contains(&r.author))
+            .filter(|(_, r)| {
+                std::iter::once(&r.author)
+                    .chain(r.articles.iter().map(|(at, _)| &at.public_key))
+                    .any(|pk| trusted.contains(pk) != self.trusted.contains(pk))
+            })
             .map(|(i, _)| i as i32)
             .collect();
         self.as_mut().rust_mut().trusted = trusted;
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_AUTOLOAD);
+        roles.append(ROLE_ARTICLES);
         for i in changed {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -352,17 +359,10 @@ impl qobject::Timeline {
         {
             let mut r = self.as_mut().rust_mut();
             for (i, row) in r.rows.iter_mut().enumerate() {
-                if row.reposted_by.is_some()
-                    && row.content.is_none()
+                if row.waits_for_original()
                     && let Some(o) = row.subject.and_then(|s| originals.get(&s))
                 {
-                    let mut filled = crate::rows::row(o);
-                    filled.id = row.id;
-                    filled.created_at = row.created_at;
-                    filled.reposted_by = row.reposted_by;
-                    filled.subject = Some(o.id);
-                    filled.hidden = row.hidden.clone();
-                    *row = filled;
+                    row.fill_original(o);
                     touched.push(i as i32);
                 }
             }
@@ -374,38 +374,16 @@ impl qobject::Timeline {
         }
     }
 
-    /// Quoted notes arrived: fill them into the rows that quote them.
-    fn quotes(mut self: Pin<&mut Self>, found: HashMap<EventId, (PublicKey, String)>) {
-        if found.is_empty() {
-            return;
-        }
-        let mut touched = Vec::new();
-        {
+    /// Quoted notes or linked articles arrived: `fill` puts them in the
+    /// rows that show them, and says which rows those are.
+    fn fill(mut self: Pin<&mut Self>, fill: impl Fn(&mut Row) -> bool) {
+        let touched: Vec<i32> = {
             let mut r = self.as_mut().rust_mut();
-            for (i, row) in r.rows.iter_mut().enumerate() {
-                let mut hit = false;
-                for (id, q) in row.quoted.iter_mut() {
-                    if q.is_none()
-                        && let Some(v) = found.get(id)
-                    {
-                        *q = Some(v.clone());
-                        hit = true;
-                    }
-                }
-                if let Some(c) = row.context.as_mut()
-                    && c.found.is_none()
-                    && let Some(v) = found.get(&c.id)
-                {
-                    c.found = Some(v.clone());
-                    hit = true;
-                }
-                if hit {
-                    touched.push(i as i32);
-                }
-            }
-        }
+            r.rows.iter_mut().enumerate().filter_map(|(i, row)| fill(row).then_some(i as i32)).collect()
+        };
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_QUOTES);
+        roles.append(ROLE_ARTICLES);
         roles.append(ROLE_CONTEXT);
         roles.append(ROLE_REPLY_TO);
         roles.append(ROLE_AVATAR);
@@ -501,6 +479,7 @@ impl qobject::Timeline {
                     || r.reposted_by.is_some_and(|pk| who.contains_key(&pk))
                     || r.content.as_ref().is_some_and(|c| c.mentions.iter().any(|m| names.contains_key(m)))
                     || r.quoted.iter().any(|(_, q)| q.as_ref().is_some_and(|(pk, _)| names.contains_key(pk)))
+                    || r.articles.iter().any(|(at, _)| names.contains_key(&at.public_key))
                     // (Only a context by one of these people: "any context"
                     // made every row of Notifications redraw for each
                     // profile that arrived, whoever's it was.)
@@ -514,6 +493,7 @@ impl qobject::Timeline {
         roles.append(ROLE_AUTHOR);
         roles.append(ROLE_HTML);
         roles.append(ROLE_QUOTES);
+        roles.append(ROLE_ARTICLES);
         roles.append(ROLE_CONTEXT);
         roles.append(ROLE_REPLY_TO);
         roles.append(ROLE_AVATAR);
@@ -672,6 +652,21 @@ impl qobject::Timeline {
                 }
                 None => s(""),
             },
+            ROLE_ARTICLES if r.articles.is_empty() => s("[]"),
+            ROLE_ARTICLES => {
+                let name = |pk: &PublicKey| self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk));
+                let list: Vec<serde_json::Value> = r
+                    .linked(name, |pk| self.trusted.contains(pk))
+                    .into_iter()
+                    .map(|a| {
+                        serde_json::json!({
+                            "at": a.at, "pubkey": a.pubkey, "author": a.author, "title": a.title,
+                            "summary": a.summary, "image": a.image, "load": a.load,
+                        })
+                    })
+                    .collect();
+                s(&serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()))
+            }
             ROLE_QUOTES => {
                 let list: Vec<serde_json::Value> = r
                     .quoted
@@ -707,6 +702,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_PUBKEY, QByteArray::from("pubkey"));
         roles.insert(ROLE_HIDDEN, QByteArray::from("hidden"));
         roles.insert(ROLE_QUOTES, QByteArray::from("quotes"));
+        roles.insert(ROLE_ARTICLES, QByteArray::from("articles"));
         roles.insert(ROLE_REPLY_TO, QByteArray::from("replyTo"));
         roles.insert(ROLE_AVATAR, QByteArray::from("avatar"));
         roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
@@ -755,7 +751,8 @@ impl qobject::Timeline {
             Update::Remove(ids) => self.remove_rows(&ids),
             Update::Rejudge(verdicts) => self.rejudge(verdicts),
             Update::Deleted { gone, keep_through } => self.drop_deleted(&gone, keep_through),
-            Update::Quotes(found) => self.quotes(found),
+            Update::Quotes(found) => self.fill(|row| row.fill_quotes(&found)),
+            Update::Articles(found) => self.fill(|row| row.fill_articles(&found)),
             Update::Reposts(originals) => self.fill_reposts(originals),
             Update::Stats(counts) => {
                 self.set_stats(counts.iter().map(|(id, e)| (*id, stats_json(e))).collect());

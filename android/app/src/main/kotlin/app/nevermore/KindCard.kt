@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,12 +19,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import org.json.JSONArray
@@ -33,6 +38,35 @@ import java.util.Date
 
 private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
 private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+/**
+ * An article: its header picture, title and summary. The same card in the
+ * Articles column and in a note that links one. `author`: who wrote it, where
+ * the row around the card doesn't already say.
+ */
+@Composable
+fun ArticleCard(title: String, summary: String, image: String, load: Boolean, author: String = "", open: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, Skin.line).clickable(onClickLabel = "read the article", onClick = open).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (load && image.isNotEmpty()) {
+            var failed by remember(image) { mutableStateOf(false) }
+            if (!failed) {
+                AsyncImage(image, null, Modifier.fillMaxWidth().aspectRatio(1 / 0.45f), contentScale = ContentScale.Crop, onError = { failed = true })
+            }
+        }
+        Text(
+            if (author.isEmpty()) "Article" else "Article  ·  $author",
+            color = Skin.accent, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        // Not found (yet): opening it looks further.
+        Text(title.ifEmpty { "Read the article" }, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (summary.isNotEmpty()) {
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = Skin.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
 
 /**
  * A typed card for kinds beyond notes (highlights, articles' cousins, polls,
@@ -48,6 +82,10 @@ fun KindCard(json: String, autoload: Boolean, id: String = "") {
     val quote = card.optString("quote")
     val title = card.optString("title")
     val summary = card.optString("summary")
+    if (type == "article") {
+        ArticleCard(title, summary, card.optString("image"), autoload || Skin.strangerMedia) { session.open(Screen.Article(id)) }
+        return
+    }
     Column(Modifier.fillMaxWidth().border(1.dp, Skin.line).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.titleMedium)
         if (quote.isNotEmpty()) {

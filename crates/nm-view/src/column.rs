@@ -42,6 +42,8 @@ pub enum Update {
     },
     /// Quoted notes and what rows are about, by id: (author, preview).
     Quotes(HashMap<EventId, (PublicKey, String)>),
+    /// Linked articles' cards, by address.
+    Articles(HashMap<Coordinate, String>),
     /// Originals of reposts that weren't embedded.
     Reposts(HashMap<EventId, Event>),
     /// Counts under notes.
@@ -73,6 +75,20 @@ pub async fn feed<S: Sink>(
     }
     if !sink.send(vec![Update::Status { loading: true, text: "Loading".into() }]) {
         return;
+    }
+    // A conversation: what's here of it now, before looking for the rest.
+    // (Finding the notes above it can take a while, if someone lost one.)
+    if let FeedKind::Thread(id) = &kind {
+        let stored = core.stored_thread(*id).await;
+        let rows = judged_rows(&core, &kind, &stored).await;
+        if !rows.is_empty() {
+            let (rows, names, wants) = paint_prep(&core, rows).await;
+            let trusted = core.media_trusted().await;
+            if !sink.send(vec![Update::Trusted(trusted), Update::Names(names), Update::Rows(rows)]) {
+                return;
+            }
+            resolve(&core, &sink, wants);
+        }
     }
     let feed = match core.open_feed_as(kind.clone(), pinned).await {
         Ok(f) => f,
@@ -114,7 +130,7 @@ pub async fn feed<S: Sink>(
         Update::Rows(first),
         Update::Status { loading: empty, text: if empty { "Looking on your relays…" } else { "" }.into() },
     ]);
-    resolve_quotes(&core, &sink, wants);
+    resolve(&core, &sink, wants);
     // Threads: the note that was opened, and a placeholder for what it
     // answers if its author deleted it.
     let focus_at: Option<Timestamp> = match &kind {
@@ -147,7 +163,7 @@ pub async fn feed<S: Sink>(
         track(&rows, &mut shown, &mut lookups);
         let (rows, names, wants) = paint_prep(&core, rows).await;
         sink.send(vec![Update::Names(names), Update::Rows(rows)]);
-        resolve_quotes(&core, &sink, wants);
+        resolve(&core, &sink, wants);
     }
     // Were any of these deleted? (Like Amethyst: asked by the ids
     // shown, not by every author's deletions.)
@@ -181,15 +197,11 @@ pub async fn feed<S: Sink>(
                 let rows = judged_rows(&core, &kind, &page).await;
                 track(&rows, &mut shown, &mut lookups);
                 watched.add(std::mem::take(&mut lookups));
-                let wants = quote_wants(&rows);
-                let authors: Vec<PublicKey> =
-                    rows.iter().map(|r| r.author).collect::<HashSet<_>>().into_iter().collect();
-                let names = names_for(&core.profiles(&authors).await);
-                core.fetch_missing_profiles(authors);
+                let (rows, names, wants) = paint_prep(&core, rows).await;
                 if !sink.send(vec![Update::Names(names), Update::Older(rows)]) {
                     break;
                 }
-                resolve_quotes(&core, &sink, wants);
+                resolve(&core, &sink, wants);
                 continue;
             }
         };
@@ -269,24 +281,11 @@ pub async fn feed<S: Sink>(
             track(&fresh, &mut shown, &mut lookups);
             watched.add(std::mem::take(&mut lookups));
         }
-        let wants = quote_wants(&fresh);
-        let new_authors: Vec<PublicKey> = fresh
-            .iter()
-            .flat_map(|r| {
-                std::iter::once(r.author)
-                    .chain(r.reply_to)
-                    .chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
-            })
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        // Names for new authors: from the store if we have their
-        // profile, otherwise fetched (and announced when they land).
+        // Names from profiles that just came, and for the new rows (from the
+        // store if we have them, otherwise fetched and announced).
         let mut names = names_for(&profiles);
-        if !new_authors.is_empty() {
-            names.extend(names_for(&core.profiles(&new_authors).await));
-            core.fetch_missing_profiles(new_authors);
-        }
+        let (fresh, theirs, wants) = paint_prep(&core, fresh).await;
+        names.extend(theirs);
         if fresh.is_empty() && names.is_empty() {
             continue;
         }
@@ -301,9 +300,48 @@ pub async fn feed<S: Sink>(
         if !sink.send(batch) {
             break; // the column was closed
         }
-        resolve_quotes(&core, &sink, wants);
+        resolve(&core, &sink, wants);
     }
     core.close_feed(&feed).await;
+}
+
+/// Stored notes that judging a page needs, read together: what its replies
+/// answer, and the originals of reposts that only name them.
+struct Around(HashMap<EventId, Event>);
+
+impl Around {
+    async fn of(
+        core: &std::sync::Arc<nm_core::Core>,
+        policy: nm_core::nm_trust::verdict::Policy,
+        events: &[Event],
+    ) -> Self {
+        let ids: HashSet<EventId> = events
+            .iter()
+            .filter_map(|e| match e.kind {
+                Kind::Repost | Kind::GenericRepost => rows::reposted_id(e),
+                _ if policy.min_rank > 0 => nm_core::reply_parents(e).last().copied(),
+                _ => None,
+            })
+            .collect();
+        let ids: Vec<EventId> = ids.into_iter().collect();
+        Self(core.stored(&ids).await.into_iter().map(|e| (e.id, e)).collect())
+    }
+
+    /// For replies, when the parent was posted (instant-reply check).
+    fn parent_at(&self, e: &Event) -> Option<Timestamp> {
+        if matches!(e.kind, Kind::Repost | Kind::GenericRepost) {
+            return None;
+        }
+        self.0.get(nm_core::reply_parents(e).last()?).map(|p| p.created_at)
+    }
+
+    /// The note a repost shows: the one inside it, or the stored one it names.
+    fn original(&self, e: &Event) -> Option<Event> {
+        if !matches!(e.kind, Kind::Repost | Kind::GenericRepost) {
+            return None;
+        }
+        rows::embedded_original(e).or_else(|| self.0.get(&rows::reposted_id(e)?).cloned())
+    }
 }
 
 /// Rows for events, judged by the trust layer for this column. Muted authors
@@ -316,6 +354,7 @@ pub async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, 
         _ => None,
     };
     let mutes = core.mutes().await;
+    let around = Around::of(core, policy, events).await;
     let mut out = Vec::with_capacity(events.len());
     for e in events {
         let rank = match &ranks {
@@ -325,19 +364,10 @@ pub async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, 
             },
             None => 0,
         };
-        // For replies, when the parent was posted (instant-reply check).
-        let parent_at = if policy.min_rank > 0 {
-            match nm_core::reply_parents(e).last() {
-                Some(p) => core.event(p).await.map(|p| p.created_at),
-                None => None,
-            }
-        } else {
-            None
-        };
+        let parent_at = around.parent_at(e);
         // Reposts show the original; muting either the reposter or the
         // original's author hides it.
-        let original =
-            if matches!(e.kind, Kind::Repost | Kind::GenericRepost) { rows::embedded_original(e) } else { None };
+        let original = around.original(e);
         let Some(hidden) = verdict_for(core, policy, &mutes, e, original.as_ref(), parent_at).await else { continue };
         let mut r = if matches!(e.kind, Kind::Repost | Kind::GenericRepost) {
             rows::repost_row(e, original.as_ref())
@@ -395,18 +425,11 @@ async fn verdicts(
     events: &[Event],
 ) -> HashMap<EventId, Option<String>> {
     let policy = kind.policy();
+    let around = Around::of(core, policy, events).await;
     let mut out = HashMap::with_capacity(events.len());
     for e in events {
-        let parent_at = if policy.min_rank > 0 {
-            match nm_core::reply_parents(e).last() {
-                Some(p) => core.event(p).await.map(|p| p.created_at),
-                None => None,
-            }
-        } else {
-            None
-        };
-        let original =
-            if matches!(e.kind, Kind::Repost | Kind::GenericRepost) { rows::embedded_original(e) } else { None };
+        let parent_at = around.parent_at(e);
+        let original = around.original(e);
         if let Some(hidden) = verdict_for(core, policy, mutes, e, original.as_ref(), parent_at).await {
             out.insert(e.id, hidden);
         }
@@ -414,32 +437,84 @@ async fn verdicts(
     out
 }
 
-/// Quoted notes, reposted originals and what likes/replies are about, for
-/// these rows. Take it before the rows are handed to the model, and pass it
-/// to `resolve_quotes` only after queueing them: results applied before the
-/// rows exist would find nothing to fill ("Loading the reposted note…").
-struct QuoteWants {
-    wanted: Vec<(EventId, Vec<RelayUrl>)>,
-    originals: Vec<EventId>,
+/// What rows show of other events and don't have yet: quoted notes,
+/// reposted originals, what likes and replies are about, linked articles.
+#[derive(Default)]
+struct Wants {
+    notes: Vec<(EventId, Vec<RelayUrl>)>,
+    /// Those of `notes` that a repost shows in full.
+    originals: HashSet<EventId>,
+    articles: Vec<(Coordinate, Vec<RelayUrl>)>,
 }
 
-fn quote_wants(rows: &[Row]) -> QuoteWants {
-    let mut wanted: Vec<(EventId, Vec<RelayUrl>)> =
-        rows.iter().flat_map(|r| r.content.iter().flat_map(|c| c.quotes.iter().cloned())).collect();
-    // Reposts whose original wasn't embedded.
-    let originals: Vec<EventId> = rows
-        .iter()
-        .filter(|r| r.reposted_by.is_some() && r.content.is_none() && r.action.is_empty())
-        .filter_map(|r| r.subject)
-        .collect();
-    wanted.extend(originals.iter().map(|id| (*id, Vec::new())));
-    // What likes, zaps and replies are about.
-    wanted.extend(rows.iter().filter_map(|r| r.context.as_ref()).map(|c| (c.id, c.relays.clone())));
-    QuoteWants { wanted, originals }
+impl Wants {
+    fn of(rows: &[Row]) -> Self {
+        let mut w = Self::default();
+        for r in rows {
+            if r.waits_for_original()
+                && let Some(id) = r.subject
+            {
+                w.notes.push((id, Vec::new()));
+                w.originals.insert(id);
+            }
+            let content = r.content.iter();
+            w.notes.extend(content.clone().flat_map(|c| c.quotes.iter().cloned()));
+            w.articles.extend(content.flat_map(|c| c.articles.iter().cloned()));
+            w.notes.extend(r.context.iter().map(|c| (c.id, c.relays.clone())));
+        }
+        w
+    }
+
+    fn is_empty(&self) -> bool {
+        self.notes.is_empty() && self.articles.is_empty()
+    }
+
+    /// The ones among these events. They're no longer wanted.
+    fn take(&mut self, events: &[Event]) -> Found {
+        let mut found = Found::default();
+        let (ids, at): (HashSet<EventId>, HashSet<Coordinate>) =
+            (self.notes.iter().map(|(id, _)| *id).collect(), self.articles.iter().map(|(at, _)| at.clone()).collect());
+        for e in events {
+            if ids.contains(&e.id) {
+                found.people.extend(std::iter::once(e.pubkey).chain(e.tags.public_keys().take(20)));
+                found.quotes.insert(e.id, rows::quote_preview(e));
+                if self.originals.contains(&e.id) {
+                    found.originals.insert(e.id, e.clone());
+                }
+            }
+            if e.kind == Kind::LongFormTextNote {
+                let address = nm_core::articles::article_address(e);
+                if at.contains(&address) {
+                    found.people.push(e.pubkey);
+                    found.articles.insert(address, rows::article_card(e));
+                }
+            }
+        }
+        self.notes.retain(|(id, _)| !found.quotes.contains_key(id));
+        self.articles.retain(|(at, _)| !found.articles.contains_key(at));
+        found
+    }
+
+    /// The ones already stored.
+    async fn take_stored(&mut self, core: &nm_core::Core) -> Found {
+        let ids: Vec<EventId> = self.notes.iter().map(|(id, _)| *id).collect();
+        let at: Vec<Coordinate> = self.articles.iter().map(|(at, _)| at.clone()).collect();
+        let (mut events, articles) = tokio::join!(core.stored(&ids), core.stored_articles(&at));
+        events.extend(articles);
+        self.take(&events)
+    }
 }
 
-/// Resolve what `quote_wants` found: from the store now, the rest fetched in
-/// the background (using nevent relay hints) and applied when they land.
+/// Events that rows wanted, as the rows show them.
+#[derive(Default)]
+struct Found {
+    quotes: HashMap<EventId, (PublicKey, String)>,
+    originals: HashMap<EventId, Event>,
+    articles: HashMap<Coordinate, String>,
+    /// Their authors, and people mentioned in them (shown as @name).
+    people: Vec<PublicKey>,
+}
+
 /// The events a column shows, watched for deletions for as long as the
 /// column is open (dropped with its task).
 struct Watched {
@@ -532,28 +607,76 @@ async fn deleted_ancestors(
     out
 }
 
-fn resolve_quotes<S: Sink>(core: &std::sync::Arc<nm_core::Core>, sink: &S, wants: QuoteWants) {
-    let QuoteWants { wanted, originals } = wants;
-    if wanted.is_empty() {
+/// Look for what `paint_prep` didn't find in the store, in the background,
+/// and show each as it lands. Call it only after the rows were sent: results
+/// applied before the rows exist would find nothing to fill.
+fn resolve<S: Sink>(core: &std::sync::Arc<nm_core::Core>, sink: &S, wants: Wants) {
+    resolve_through(core, sink, wants, true);
+}
+
+/// `deeper`: a reposted note that lands is looked through for quotes of its
+/// own (once: what those quote isn't shown).
+fn resolve_through<S: Sink>(core: &std::sync::Arc<nm_core::Core>, sink: &S, mut wants: Wants, deeper: bool) {
+    if wants.is_empty() {
         return;
     }
     let (core, sink) = (core.clone(), sink.clone());
     tokio::spawn(async move {
-        let ids: Vec<EventId> = wanted.iter().map(|(id, _)| *id).collect();
-        let hints: Vec<RelayUrl> = wanted.iter().flat_map(|(_, h)| h.iter().cloned()).collect();
-        let events = core.fetch_by_ids(&ids, &hints).await;
-        // Authors, and people mentioned in those notes (shown as @name).
-        let mut authors: Vec<PublicKey> = events.iter().map(|e| e.pubkey).collect();
-        authors.extend(events.iter().flat_map(|e| e.tags.public_keys()).take(200));
-        authors.sort();
-        authors.dedup();
-        core.fetch_missing_profiles(authors.clone());
-        let names = names_for(&core.profiles(&authors).await);
-        let found: HashMap<EventId, (PublicKey, String)> =
-            events.iter().map(|e| (e.id, rows::quote_preview(e))).collect();
-        let fetched_originals: HashMap<EventId, Event> =
-            events.into_iter().filter(|e| originals.contains(&e.id)).map(|e| (e.id, e)).collect();
-        sink.send(vec![Update::Names(names), Update::Reposts(fetched_originals), Update::Quotes(found)]);
+        let mut landed = core.subscribe();
+        let ids: Vec<EventId> = wants.notes.iter().map(|(id, _)| *id).collect();
+        let hints: Vec<RelayUrl> = wants.notes.iter().flat_map(|(_, h)| h.iter().cloned()).collect();
+        let at: Vec<Coordinate> = wants.articles.iter().map(|(at, _)| at.clone()).collect();
+        let at_hints: Vec<RelayUrl> = wants.articles.iter().flat_map(|(_, h)| h.iter().cloned()).collect();
+        let fetch = async {
+            let (mut notes, articles) =
+                tokio::join!(core.fetch_by_ids(&ids, &hints), core.fetch_articles(&at, &at_hints));
+            notes.extend(articles);
+            notes
+        };
+        tokio::pin!(fetch);
+        loop {
+            let (events, done) = tokio::select! {
+                all = &mut fetch => (all, true),
+                ev = landed.recv() => match ev {
+                    Ok(CoreEvent::Stored(batch)) => (batch, false),
+                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                },
+            };
+            let mut found = wants.take(&events);
+            if !found.quotes.is_empty() || !found.articles.is_empty() {
+                let inner: Vec<Row> = found.originals.values().map(row).collect();
+                let mut theirs = Wants::of(&inner);
+                let stored = theirs.take_stored(&core).await;
+                found.quotes.extend(stored.quotes);
+                found.articles.extend(stored.articles);
+                found.people.extend(stored.people);
+                found.people.extend(inner.iter().flat_map(people));
+                let updates = vec![
+                    Update::Names(names_of(&core, found.people).await),
+                    Update::Reposts(found.originals),
+                    Update::Quotes(found.quotes),
+                    Update::Articles(found.articles),
+                ];
+                if !sink.send(updates) {
+                    return;
+                }
+                if deeper {
+                    resolve_through(&core, &sink, theirs, false);
+                }
+            }
+            if done && !at.is_empty() {
+                // The first version to land may not have been the newest.
+                let newest = core.stored_articles(&at).await;
+                sink.send(vec![Update::Articles(
+                    newest.iter().map(|e| (nm_core::articles::article_address(e), rows::article_card(e))).collect(),
+                )]);
+            }
+            // (A dropped article lookup would miss that newer version.)
+            if done || (wants.is_empty() && at.is_empty()) {
+                return;
+            }
+        }
     });
 }
 
@@ -567,22 +690,40 @@ const TRUST_COALESCE: std::time::Duration = std::time::Duration::from_secs(2);
 /// And at least this long between two re-judgings of one column.
 const TRUST_REST: std::time::Duration = std::time::Duration::from_secs(6);
 
-/// Quotes, names and missing profiles for rows about to be shown.
+/// Everyone a row names.
+fn people(r: &Row) -> impl Iterator<Item = PublicKey> + '_ {
+    std::iter::once(r.author).chain(r.reply_to).chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
+}
+
+/// Names from the store; the missing profiles are fetched, and announced
+/// when they land.
+async fn names_of(
+    core: &std::sync::Arc<nm_core::Core>,
+    people: impl IntoIterator<Item = PublicKey>,
+) -> HashMap<PublicKey, Who> {
+    let people: Vec<PublicKey> = people.into_iter().collect::<HashSet<_>>().into_iter().collect();
+    if people.is_empty() {
+        return HashMap::new();
+    }
+    let names = names_for(&core.profiles(&people).await);
+    core.fetch_missing_profiles(people);
+    names
+}
+
+/// Rows about to be shown, with everything the store has for them filled in
+/// (quoted notes, what they answer, linked articles), and names. What's left
+/// to look for goes to `resolve`, once the rows are sent.
 async fn paint_prep(
     core: &std::sync::Arc<nm_core::Core>,
-    rows: Vec<Row>,
-) -> (Vec<Row>, HashMap<PublicKey, Who>, QuoteWants) {
-    let wants = quote_wants(&rows);
-    let authors: Vec<PublicKey> = rows
-        .iter()
-        .flat_map(|r| {
-            std::iter::once(r.author).chain(r.reply_to).chain(r.content.iter().flat_map(|c| c.mentions.iter().copied()))
-        })
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let names = names_for(&core.profiles(&authors).await);
-    core.fetch_missing_profiles(authors);
+    mut rows: Vec<Row>,
+) -> (Vec<Row>, HashMap<PublicKey, Who>, Wants) {
+    let mut wants = Wants::of(&rows);
+    let found = wants.take_stored(core).await;
+    for r in &mut rows {
+        r.fill_quotes(&found.quotes);
+        r.fill_articles(&found.articles);
+    }
+    let names = names_of(core, rows.iter().flat_map(people).chain(found.people)).await;
     (rows, names, wants)
 }
 

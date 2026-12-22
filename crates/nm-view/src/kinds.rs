@@ -1,4 +1,4 @@
-//! Cards for kinds beyond notes: pictures, video, highlights, polls,
+//! Cards for kinds beyond notes: articles, pictures, video, highlights, polls,
 //! calendar events, listings, git, apps, nsites, emoji sets, live streams,
 //! rooms, follow packs and themes. One shape for all, so one QML component
 //! draws them:
@@ -175,6 +175,14 @@ pub fn card(e: &Event) -> Option<Value> {
     let mut links: Vec<Value> = Vec::new();
     let link = |label: &str, url: String| json!({ "label": label, "url": url });
     let ty = match k {
+        30023 => {
+            put("title", json!(title.unwrap_or_else(|| "Untitled article".into())));
+            // Its first words, if it has no summary.
+            put("summary", json!(summary.unwrap_or_else(|| cap(&e.content, 200))));
+            // The header picture loads by itself: encrypted, public web only.
+            put("image", json!(tag(e, "image").and_then(media)));
+            "article"
+        }
         20 => {
             put("title", json!(title));
             put("summary", json!(cap(&e.content, 600)));

@@ -192,6 +192,7 @@ FocusScope {
                 pubkey: model.pubkey
                 hidden: model.hidden
                 quotes: model.quotes
+                articles: model.articles
                 replyTo: model.replyTo
                 avatar: model.avatar
                 repostedBy: model.repostedBy

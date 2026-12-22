@@ -1,5 +1,6 @@
 //! Long-form articles (NIP-23, kind 30023) opened for reading.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,6 +41,14 @@ impl ArticleRef {
     }
 }
 
+/// How long to wait for a newer version once one has arrived.
+const NEWER: Duration = Duration::from_secs(1);
+
+/// An article's address.
+pub fn article_address(e: &Event) -> Coordinate {
+    Coordinate::new(e.kind, e.pubkey).identifier(e.tags.identifier().unwrap_or_default())
+}
+
 impl Core {
     /// The article: from the store when we have it, else from relays (the
     /// author's outbox relays for an address).
@@ -50,10 +59,67 @@ impl Core {
         {
             return Some(e);
         }
-        let events = self.ask(at.filter(), Duration::from_secs(8)).await.ok()?;
-        let found = newest(events.into_iter().collect())?;
-        self.announce(vec![found.clone()]);
-        Some(found)
+        // An id names one version; an address may have a newer one.
+        let settle = if matches!(at, ArticleRef::Id(_)) { Duration::ZERO } else { NEWER };
+        newest(self.ask_until(at.filter(), Duration::from_secs(8), settle, |_| true).await.ok()?)
+    }
+
+    /// Articles by address from the store alone: never waits for a relay.
+    pub async fn stored_articles(&self, at: &[Coordinate]) -> Vec<Event> {
+        if at.is_empty() {
+            return Vec::new();
+        }
+        // One read for the lot. It can bring an author's article that only
+        // shares its name with another one asked for: left out.
+        let filter = Filter::new()
+            .kind(Kind::LongFormTextNote)
+            .authors(at.iter().map(|c| c.public_key))
+            .identifiers(at.iter().map(|c| c.identifier.clone()));
+        let found = self.store.query(filter).await.unwrap_or_default();
+        found.into_iter().filter(|e| at.contains(&article_address(e))).collect()
+    }
+
+    /// Look for articles on their authors' relays, your own, and the ones
+    /// the links name. What lands is announced as it lands.
+    pub async fn fetch_articles(self: &Arc<Self>, at: &[Coordinate], hints: &[RelayUrl]) -> Vec<Event> {
+        if at.is_empty() {
+            return Vec::new();
+        }
+        let filters: Vec<Filter> = at.iter().map(|c| ArticleRef::Address(c.clone()).filter()).collect();
+        let all = || {
+            let mut left: HashSet<Coordinate> = at.iter().cloned().collect();
+            move |e: &Event| {
+                left.remove(&article_address(e));
+                left.is_empty()
+            }
+        };
+        // Hints come from whoever wrote the link: a few, asked for this and
+        // nothing else (see `visits`).
+        let mut named = self.visit_relays(hints.iter().cloned(), crate::visits::HINTS, crate::visits::Stay::Once).await;
+        named.extend(self.bootstrap_relays.iter().cloned());
+        named.sort();
+        named.dedup();
+        let named = ReqTarget::manual(named.into_iter().map(|r| (r, filters.clone())));
+        let wait = Duration::from_secs(8);
+        // Whichever has them all first; if neither does, both to the end.
+        let routed = self.ask_until(ReqTarget::auto(filters.clone()), wait, NEWER, all());
+        let named = self.ask_until(named, wait, NEWER, all());
+        tokio::pin!(routed, named);
+        let whole = |found: &Vec<Event>| {
+            let mut enough = all();
+            found.iter().any(&mut enough)
+        };
+        let (mut found, first_was_routed) = tokio::select! {
+            r = &mut routed => (r.unwrap_or_default(), true),
+            r = &mut named => (r.unwrap_or_default(), false),
+        };
+        if !whole(&found) {
+            let rest = if first_was_routed { named.await } else { routed.await };
+            found.extend(rest.unwrap_or_default());
+        }
+        // Newest last, so it's the one that stays.
+        found.sort_by_key(|e| e.created_at);
+        found
     }
 }
 

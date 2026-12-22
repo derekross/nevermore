@@ -146,3 +146,34 @@ store that can take some seconds.
   parsing a page is no longer a measurable share of the time; revisit if a
   profile says otherwise.
 
+## Notes inside notes (2026-12-22)
+
+After Derek's report of "Loading…" all over a freshly opened app. Quoted
+notes, reposted notes, what a reply answers and linked articles were looked
+up only after the rows were on screen, and shown only once *all* of them
+were answered for: one note nobody has held back the rest.
+
+| `crates/nm-view/tests/from_store.rs` (debug build) | Before | After |
+|---|---|---|
+| Still "Loading…" when the first 40 rows show, everything stored | 40 of 40 | 0 |
+| Stored ones filled in, with one lost note among them | 11 s | 6 ms |
+| A stored thread whose root is lost | 8.2 s | 6 ms |
+| A missing note, on a relay that never says it's done | never (15 s limit) | 3.2 s |
+
+- Rows are filled from the store (one read) before they're first sent.
+- What's missing shows as each lands, and a lookup ends once it has
+  everything instead of waiting for the slowest relay.
+- Three note lookups can be out at once, so a lost note doesn't hold up others.
+- Threads paint what's stored before looking for the rest.
+
+Read for comparison: Wisp (MIT, Android). It feels fast for the same
+reasons: at launch it loads its newest 2,000 stored posts and their profiles
+into memory before asking a relay, quoted notes come from memory or the
+store first, and each fills in by itself when it arrives.
+
+**Still slow, in the SDK (0.45.7):** `RelayPool::sync` holds the relay list's
+read lock while it waits for relays, so once anything calls `add_relay`,
+every other request waits too. At launch that's the relay-list (gossip) sync:
+up to `sync_initial_timeout` (3 s) if one relay doesn't answer. It's most of
+the 3.2 s above. Lowering it to 1 s isn't the fix: a relay that misses it is
+asked again in chunks of 10 people, one after another.

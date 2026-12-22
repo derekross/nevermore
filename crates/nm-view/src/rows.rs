@@ -23,6 +23,8 @@ pub struct Row {
     pub reply_to: Option<PublicKey>,
     /// Quoted notes, filled in when they're available: (id, author, text).
     pub quoted: Vec<(EventId, Option<(PublicKey, String)>)>,
+    /// Articles linked in the text, each its card (JSON) once found.
+    pub articles: Vec<(Coordinate, Option<String>)>,
     /// For reposts: who reposted it. The row then shows the original note.
     pub reposted_by: Option<PublicKey>,
     /// For reposts: the original's id. Actions (reply, like…) apply to it.
@@ -81,6 +83,57 @@ impl Row {
     pub fn target(&self) -> EventId {
         self.subject.unwrap_or(self.id)
     }
+
+    /// A repost whose original isn't here yet ("Loading the reposted note…").
+    pub fn waits_for_original(&self) -> bool {
+        self.reposted_by.is_some()
+            && self.content.is_none()
+            && self.action.is_empty()
+            && matches!(Kind::from(self.kind), Kind::Repost | Kind::GenericRepost)
+    }
+
+    /// The reposted note arrived: show it in place of "Loading…". Its own
+    /// quotes that `self` can't know about yet stay to be filled.
+    pub fn fill_original(&mut self, original: &Event) {
+        let mut filled = row(original);
+        filled.id = self.id;
+        filled.created_at = self.created_at;
+        filled.reposted_by = self.reposted_by;
+        filled.subject = Some(original.id);
+        filled.hidden = self.hidden.take();
+        filled.rank = self.rank;
+        *self = filled;
+    }
+
+    /// Fill in quoted notes, and what this row is about. Did any fit?
+    pub fn fill_quotes(&mut self, found: &std::collections::HashMap<EventId, (PublicKey, String)>) -> bool {
+        let quoted = self.quoted.iter_mut().map(|(id, q)| (*id, q));
+        let context = self.context.iter_mut().map(|c| (c.id, &mut c.found));
+        let mut hit = false;
+        for (id, slot) in quoted.chain(context) {
+            if slot.is_none()
+                && let Some(v) = found.get(&id)
+            {
+                *slot = Some(v.clone());
+                hit = true;
+            }
+        }
+        hit
+    }
+
+    /// Fill in linked articles (again, if a newer version came).
+    pub fn fill_articles(&mut self, found: &std::collections::HashMap<Coordinate, String>) -> bool {
+        let mut hit = false;
+        for (at, card) in self.articles.iter_mut() {
+            if let Some(new) = found.get(at)
+                && card.as_ref() != Some(new)
+            {
+                *card = Some(new.clone());
+                hit = true;
+            }
+        }
+        hit
+    }
 }
 
 /// The original inside a repost, if it's embedded and genuine: the signature
@@ -116,6 +169,7 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             hidden: None,
             reply_to: None,
             quoted: Vec::new(),
+            articles: Vec::new(),
             reposted_by: None,
             subject: None,
             pow: 0,
@@ -146,6 +200,51 @@ pub fn quote_preview(e: &Event) -> (PublicKey, String) {
         _ => e.content.chars().take(2000).collect(),
     };
     (e.pubkey, text)
+}
+
+/// A linked article's card: what the Articles column shows for it, with
+/// who wrote it (`pubkey`).
+pub fn article_card(e: &Event) -> String {
+    let mut card = crate::kinds::card(e).unwrap_or_default();
+    card["pubkey"] = e.pubkey.to_hex().into();
+    card.to_string()
+}
+
+/// A linked article for the apps: `at` opens it, `load` says whether its
+/// picture loads without asking. Until it's found only `at` is set.
+pub struct Linked {
+    pub at: String,
+    pub pubkey: String,
+    pub author: String,
+    pub title: String,
+    pub summary: String,
+    pub image: String,
+    pub load: bool,
+}
+
+impl Row {
+    /// The articles this row links. As with a link's preview, the picture
+    /// loads if you trust whoever shared it, or whoever wrote it.
+    pub fn linked(&self, name: impl Fn(&PublicKey) -> String, trusts: impl Fn(&PublicKey) -> bool) -> Vec<Linked> {
+        self.articles
+            .iter()
+            .map(|(at, card)| {
+                let card: serde_json::Value =
+                    card.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+                let field = |k: &str| card[k].as_str().unwrap_or_default().to_string();
+                let found = !card.is_null();
+                Linked {
+                    at: at.to_string(),
+                    pubkey: field("pubkey"),
+                    author: if found { name(&at.public_key) } else { String::new() },
+                    title: field("title"),
+                    summary: field("summary"),
+                    image: field("image"),
+                    load: trusts(&self.author) || trusts(&at.public_key),
+                }
+            })
+            .collect()
+    }
 }
 
 /// Someone else's text on one line, for places where it sits beside
@@ -238,6 +337,7 @@ pub fn deleted_placeholder(id: EventId, author: PublicKey, created_at: Timestamp
         hidden: None,
         reply_to: None,
         quoted: Vec::new(),
+        articles: Vec::new(),
         reposted_by: None,
         subject: None,
         pow: 0,
@@ -313,6 +413,8 @@ pub fn row(event: &Event) -> Row {
     let content = matches!(event.kind, Kind::TextNote | Kind::Comment)
         .then(|| crate::content::parse_with_emoji(&event.content, &crate::content::emoji_tags(event)));
     let quoted = content.as_ref().map(|c| c.quotes.iter().map(|(id, _)| (*id, None)).collect()).unwrap_or_default();
+    let articles =
+        content.as_ref().map(|c| c.articles.iter().map(|(at, _)| (at.clone(), None)).collect()).unwrap_or_default();
     Row {
         id: event.id,
         author,
@@ -324,6 +426,7 @@ pub fn row(event: &Event) -> Row {
         hidden: None,
         reply_to: reply_target(event),
         quoted,
+        articles,
         reposted_by: None,
         // A like or zap opens the note it's about (NIP-25: the last e tag).
         subject: if matches!(event.kind, Kind::Reaction | Kind::ZapReceipt) {

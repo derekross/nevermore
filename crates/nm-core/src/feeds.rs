@@ -361,6 +361,17 @@ pub fn reply_parents(event: &Event) -> Vec<EventId> {
     out
 }
 
+/// The replies to a note.
+fn thread_replies(focus: EventId) -> [Filter; 2] {
+    [
+        Filter::new().event(focus).kinds([Kind::TextNote, Kind::Comment, Kind::from(KIND_VOICE_REPLY)]),
+        // Opened at the root: the whole conversation under it.
+        Filter::new()
+            .custom_tag(SingleLetterTag::from_char('E').expect("E is a valid tag"), focus.to_hex())
+            .kinds([Kind::Comment, Kind::from(KIND_VOICE_REPLY)]),
+    ]
+}
+
 impl Core {
     /// People the account follows, from its newest contact list in the store.
     pub async fn follows(&self, account: &PublicKey) -> Vec<PublicKey> {
@@ -383,7 +394,6 @@ impl Core {
         }
     }
 
-    /// Fetch specific events by id (store first, then relays incl. hints).
     /// The ancestors of a note, root first (at most 40), fetching each from
     /// its tag's relay hint and its author's outbox relays as needed.
     pub async fn thread_ancestors(self: &Arc<Self>, id: EventId) -> Vec<EventId> {
@@ -429,15 +439,22 @@ impl Core {
         }
     }
 
-    pub async fn fetch_by_ids(self: &Arc<Self>, ids: &[EventId], hints: &[RelayUrl]) -> Vec<Event> {
-        let mut found: Vec<Event> = Vec::new();
-        let mut missing: Vec<EventId> = Vec::new();
-        for id in ids {
-            match self.event(id).await {
-                Some(e) => found.push(e),
-                None => missing.push(*id),
-            }
+    /// Events by id from the store alone, in one read: never waits for a relay.
+    pub async fn stored(&self, ids: &[EventId]) -> Vec<Event> {
+        if ids.is_empty() {
+            return Vec::new();
         }
+        let filter = Filter::new().ids(ids.iter().copied());
+        self.store.query(filter).await.map(|s| s.into_iter().collect()).unwrap_or_default()
+    }
+
+    /// Fetch specific events by id (store first, then relays incl. hints).
+    /// Returns once all are found or given up on; what lands before that is
+    /// announced as it lands (`CoreEvent::Stored`).
+    pub async fn fetch_by_ids(self: &Arc<Self>, ids: &[EventId], hints: &[RelayUrl]) -> Vec<Event> {
+        let mut found = self.stored(ids).await;
+        let have: HashSet<EventId> = found.iter().map(|e| e.id).collect();
+        let missing: Vec<EventId> = ids.iter().filter(|id| !have.contains(id)).copied().collect();
         if missing.is_empty() {
             return found;
         }
@@ -465,24 +482,39 @@ impl Core {
                     targets.sort();
                     targets.dedup();
                     let target = ReqTarget::manual(targets.into_iter().map(|r| (r, vec![filter.clone()])));
-                    match core.ask(target, Duration::from_secs(8)).await {
-                        Ok(events) => {
-                            let events: Vec<Event> = events.into_iter().collect();
-                            let got: HashSet<EventId> = events.iter().map(|e| e.id).collect();
-                            core.announce(events);
-                            got
-                        }
-                        Err(_) => HashSet::new(),
-                    }
+                    let mut left: HashSet<EventId> = ids.iter().copied().collect();
+                    let all = |e: &Event| {
+                        left.remove(&e.id);
+                        left.is_empty()
+                    };
+                    let answer = core.ask_until(target, Duration::from_secs(8), Duration::ZERO, all).await;
+                    answer.unwrap_or_default().iter().map(|e| e.id).collect()
                 }
             })
             .await;
-        for id in &missing {
-            if let Some(e) = self.event(id).await {
-                found.push(e);
-            }
-        }
+        found.extend(self.stored(&missing).await);
         found
+    }
+
+    /// What's stored of a conversation: the notes above this one, as far up
+    /// as they're here, the note itself and its replies. Never waits for a
+    /// relay (`open_feed` goes looking for the rest).
+    pub async fn stored_thread(&self, id: EventId) -> Vec<Event> {
+        let Some(focus) = self.event(&id).await else { return Vec::new() };
+        let mut out: Vec<Event> = vec![focus];
+        while let Some(parent) = out.last().and_then(reply_parent) {
+            if out.len() > 40 || out.iter().any(|e| e.id == parent.id) {
+                break;
+            }
+            let Some(e) = self.event(&parent.id).await else { break };
+            out.push(e);
+        }
+        let mut seen: HashSet<EventId> = out.iter().map(|e| e.id).collect();
+        for filter in thread_replies(id) {
+            let found = self.store.query(filter.limit(300)).await.unwrap_or_default();
+            out.extend(found.into_iter().filter(|e| seen.insert(e.id)));
+        }
+        out
     }
 
     /// Open a feed: build its filters and start the relay subscription.
@@ -574,14 +606,9 @@ impl Core {
                 // the replies to it.
                 let chain = self.thread_ancestors(*id).await;
                 let focus = *id;
-                vec![
-                    Filter::new().ids(chain.iter().copied().chain([focus])),
-                    Filter::new().event(focus).kinds([Kind::TextNote, Kind::Comment, Kind::from(KIND_VOICE_REPLY)]),
-                    // Opened at the root: the whole conversation under it.
-                    Filter::new()
-                        .custom_tag(SingleLetterTag::from_char('E').expect("E is a valid tag"), focus.to_hex())
-                        .kinds([Kind::Comment, Kind::from(KIND_VOICE_REPLY)]),
-                ]
+                let mut filters = vec![Filter::new().ids(chain.iter().copied().chain([focus]))];
+                filters.extend(thread_replies(focus));
+                filters
             }
             FeedKind::Hashtag(tag) => {
                 vec![Filter::new().hashtag(tag).kinds([Kind::TextNote, Kind::Comment, Kind::from(KIND_VOICE)])]

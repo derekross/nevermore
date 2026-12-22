@@ -17,6 +17,8 @@ pub enum Seg {
     Reference(String, String),
     /// A quoted note, shown as an embedded card below the text.
     Quote(EventId),
+    /// An article (its address), shown as an embedded card below the text.
+    Article(Coordinate),
     Link(Url),
     Hashtag(String),
     /// NIP-30 custom emoji. The image only loads for trusted authors.
@@ -37,6 +39,8 @@ pub struct Content {
     pub mentions: Vec<PublicKey>,
     /// Quoted notes, in order, with relay hints from `nevent`s.
     pub quotes: Vec<(EventId, Vec<RelayUrl>)>,
+    /// Articles linked by address, in order, with the links' relay hints.
+    pub articles: Vec<(Coordinate, Vec<RelayUrl>)>,
     /// Lightning invoices pulled out of the text, shown as cards below it.
     pub invoices: Vec<String>,
 }
@@ -133,6 +137,15 @@ fn push_nostr(c: &mut Content, n: Nip21) {
                 c.quotes.push((e.event_id, e.relays.clone()));
             }
             c.segs.push(Seg::Quote(e.event_id));
+        }
+        Nip21::Coordinate(a)
+            if a.coordinate.kind == Kind::LongFormTextNote
+                && (c.articles.len() < 4 || c.articles.iter().any(|(at, _)| *at == a.coordinate)) =>
+        {
+            if !c.articles.iter().any(|(at, _)| *at == a.coordinate) {
+                c.articles.push((a.coordinate.clone(), a.relays.clone()));
+            }
+            c.segs.push(Seg::Article(a.coordinate));
         }
         Nip21::Coordinate(a) => {
             let label = reference_label(a.coordinate.kind.as_u16());
@@ -328,7 +341,7 @@ pub fn to_styled(segs: &[Seg], name: impl Fn(&PublicKey) -> Option<String>, show
                 out.push_str(&anchor(&format!("nostr:{bech}"), &format!("↗ {label}"), LINK_STYLE));
             }
             // Shown as a card below the text.
-            Seg::Quote(_) => {}
+            Seg::Quote(_) | Seg::Article(_) => {}
             Seg::Link(url) => {
                 out.push_str(&anchor(url.as_str(), &link_label(url), LINK_STYLE));
             }
@@ -371,6 +384,7 @@ pub fn to_plain(text: &str, name: impl Fn(&PublicKey) -> Option<String>, max: us
             }
             Seg::Reference(_, label) => out.push_str(label),
             Seg::Quote(_) => {}
+            Seg::Article(_) => out.push_str(&reference_label(30023)),
             Seg::Link(url) => out.push_str(&link_label(url)),
             Seg::Hashtag(h) => {
                 out.push('#');
@@ -553,5 +567,16 @@ mod tests {
         let html = to_styled(&c.segs, |_| None, false);
         assert!(!html.contains("href=\"javascript"));
         assert!(!html.contains("href=\"ftp"));
+    }
+
+    #[test]
+    fn article_links_are_cards() {
+        let at = Coordinate::new(Kind::LongFormTextNote, Keys::generate().public_key()).identifier("post");
+        let naddr = at.to_bech32().unwrap();
+        let c = parse(&format!("read this\nnostr:{naddr} or https://njump.me/{naddr}"));
+        assert_eq!(c.articles.iter().map(|(a, _)| a).collect::<Vec<_>>(), [&at], "one card, however often it's linked");
+        let shown = to_styled(&c.segs, |_| None, false);
+        assert!(shown.starts_with("read this") && !shown.contains("article"), "{shown}");
+        assert_eq!(to_plain(&format!("see nostr:{naddr}"), |_| None, 80), "see an article");
     }
 }

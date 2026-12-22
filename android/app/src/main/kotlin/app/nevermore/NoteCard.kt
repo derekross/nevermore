@@ -270,6 +270,9 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                 )
                 for (invoice in row.invoices.take(2)) InvoiceCard(invoice)
                 for (quote in row.quotes) InnerCard(quote)
+                for (a in row.articles) {
+                    ArticleCard(a.title, a.summary, a.image, a.load || Skin.strangerMedia, a.author) { session.open(Screen.Article(a.at)) }
+                }
                 if (failed.isNotEmpty()) Text(failed, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
                 // Notes and comments can be answered, reposted and liked.
                 if (live && row.action.isEmpty()) {

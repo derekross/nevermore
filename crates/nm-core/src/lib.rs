@@ -60,6 +60,7 @@ pub mod widgets;
 pub mod writing;
 pub mod zaps;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -317,6 +318,55 @@ impl Core {
         self.client.fetch_events(target).timeout(wait).await
     }
 
+    /// The same, for something particular: what lands is announced as it
+    /// lands, and it ends `settle` after `enough` first says so instead of
+    /// waiting for every relay to finish (one slow relay is all it takes).
+    pub(crate) async fn ask_until<'a, T>(
+        &self,
+        target: T,
+        wait: Duration,
+        settle: Duration,
+        mut enough: impl FnMut(&Event) -> bool,
+    ) -> Result<Vec<Event>, nostr_sdk::error::Error>
+    where
+        T: Into<ReqTarget<'a>>,
+    {
+        /// More than any such lookup should bring.
+        const MOST: usize = 2000;
+        let target: ReqTarget<'a> = target.into();
+        let _turn = self.gate.enter(false).await;
+        let mut stream = self.client.stream_events(target).timeout(wait).await?;
+        let mut seen: HashSet<EventId> = HashSet::new();
+        let mut found: Vec<Event> = Vec::new();
+        let mut told = 0;
+        let mut end: Option<tokio::time::Instant> = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(50));
+        while found.len() < MOST {
+            tokio::select! {
+                next = stream.next() => match next {
+                    Some((_, Ok(e))) => {
+                        if seen.insert(e.id) {
+                            if end.is_none() && enough(&e) {
+                                end = Some(tokio::time::Instant::now() + settle);
+                            }
+                            found.push(e);
+                        }
+                    }
+                    // One relay failing doesn't stop the others.
+                    Some((_, Err(_))) => {}
+                    None => break,
+                },
+                _ = tick.tick(), if told < found.len() => {
+                    self.announce(found[told..].to_vec());
+                    told = found.len();
+                }
+                _ = async { tokio::time::sleep_until(end.expect("guarded")).await }, if end.is_some() => break,
+            }
+        }
+        self.announce(found[told..].to_vec());
+        Ok(found)
+    }
+
     /// The same, for what nobody is waiting on (profiles, counts,
     /// deletions): fewer at once, and never in the way of the other kind.
     pub(crate) async fn ask_quietly<'a, T>(
@@ -461,9 +511,10 @@ impl Core {
             device_signer: std::sync::RwLock::new(None),
             auth,
             gate: Default::default(),
-            profile_batch: Arc::new(batch::Batch::new(true)),
-            note_batch: Arc::new(batch::Batch::new(true)),
-            count_batch: Arc::new(batch::Batch::new(false)),
+            profile_batch: Arc::new(batch::Batch::new(true, 1)),
+            // A note nobody has takes a while to give up on: others needn't wait.
+            note_batch: Arc::new(batch::Batch::new(true, 3)),
+            count_batch: Arc::new(batch::Batch::new(false, 1)),
             note_hints: Default::default(),
             network_saved: std::sync::RwLock::new(network.clone()),
             network,
