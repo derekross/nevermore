@@ -13,11 +13,15 @@ pub mod qobject {
         #[qml_singleton]
         type Nav = super::NavRust;
 
-        /// `nostr:`/bech32 or `hashtag:` link → a column spec:
+        /// `nostr:`, njump, bech32 or `hashtag:` link → a column spec:
         /// "profile:<hex>", "thread:<hex>", "hashtag:<tag>", "secret" (a
         /// secret key was shared; never used), or "" if not understood.
         #[qinvokable]
         fn resolve(self: &Nav, link: &QString) -> QString;
+
+        /// A link is being opened: look for its note on the relays it names too.
+        #[qinvokable]
+        fn fetch(self: &Nav, link: &QString);
 
         /// `nostr:` link for a hex id: kind "note" (event) or "npub" (person).
         #[qinvokable]
@@ -169,6 +173,12 @@ impl qobject::Nav {
 }
 
 impl qobject::Nav {
+    pub fn fetch(&self, link: &QString) {
+        let Some(core) = app::core() else { return };
+        let link = link.to_string();
+        app::spawn(async move { core.fetch_link(&link).await });
+    }
+
     pub fn quote_link(&self, id: &QString, author: &QString) -> QString {
         let Ok(id) = EventId::from_hex(&id.to_string()) else { return QString::default() };
         let mut ev = Nip19Event::new(id);

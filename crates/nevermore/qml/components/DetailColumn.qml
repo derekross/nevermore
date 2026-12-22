@@ -67,6 +67,8 @@ Item {
         if (m) { const t = lastTabs; t[m[1]] = m[2]; lastTabs = t; link = "profile:" + m[1] }
         // Specs from the app itself pass straight through; links get resolved.
         const spec = (link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("dm:") || link.startsWith("live:") || link === "bookmarks" || link === "messages" || link === "notifications" || link === "drafts") ? link : Nav.resolve(link)
+        // A web page (or an njump one with nothing Nevermore can show).
+        if (/^https?:/i.test(link) && (spec.length === 0 || spec === "unsupported")) { Qt.openUrlExternally(link); return }
         if (spec === "secret") {
             Actions.notify("That link is a secret key. Never share it, and treat that key as compromised.")
             return
@@ -76,6 +78,7 @@ Item {
             return
         }
         if (spec.length === 0 || spec === current) return
+        if (spec !== link && spec.startsWith("thread:")) Nav.fetch(link)
         stack = stack.concat([spec])
     }
     function back() { stack = stack.slice(0, -1) }
@@ -115,11 +118,11 @@ Item {
                 readonly property bool isMessages: spec === "messages" || spec.startsWith("dm:")
                 readonly property bool isDrafts: spec === "drafts"
                 readonly property bool feedTab: !isArticle && !isMessages && !isDrafts && (!isProfile || ["following", "followers", "about"].indexOf(tab) < 0)
+                /// The Media tab: a grid of picture posts instead of a list.
+                readonly property bool isGallery: isProfile && tab === "media"
                 property var timeline: null
                 function reopen() {
                     if (timeline) timeline.destroy()
-                /// The Media tab: a grid of picture posts instead of a list.
-                readonly property bool isGallery: isProfile && tab === "media"
                     timeline = null
                     if (!feedTab) return
                     timeline = timelineComponent.createObject(col)
@@ -154,9 +157,6 @@ Item {
                 }
                 property var profileObject: null
                 Component {
-                    id: peopleBody
-                    PeopleList {
-                Component {
                     id: galleryBody
                     PictureGrid {
                         feed: col.timeline
@@ -166,6 +166,9 @@ Item {
                         onOpenPost: (id) => detail.open("thread:" + id)
                     }
                 }
+                Component {
+                    id: peopleBody
+                    PeopleList {
                         profile: col.profileObject
                         which: col.tab
                         onOpenProfile: (hex) => detail.open("profile:" + hex)

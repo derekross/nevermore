@@ -61,6 +61,9 @@ object Engine {
     /** A notification was tapped: the note to open, until a screen takes it. */
     val asked = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
+    /** A Nostr link was opened from another app, until a screen takes it (see LinkActivity). */
+    val askedLink = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     /** Asked for what's new: relays that aren't connected are tried again now. */
     fun nudge() {
         val running = core ?: return

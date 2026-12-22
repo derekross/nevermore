@@ -28,6 +28,7 @@ mod nest;
 mod note_drafts;
 mod omarchy;
 mod omarchy_theme;
+mod open_link;
 mod poll;
 mod profile;
 mod qr;
@@ -96,6 +97,10 @@ fn main() {
             std::process::exit(2);
         };
         println!("{}", nm_core::client_tag::handler_event(pk).as_json());
+        return;
+    }
+    // Started for a link while Nevermore is open: that one opens it.
+    if open_link::handed_over() {
         return;
     }
     // First, while Nevermore is still one thread: the interface size, and

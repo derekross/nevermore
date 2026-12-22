@@ -82,6 +82,15 @@ fun Shell() {
             Engine.asked.value = null
         }
     }
+    val askedLink by Engine.askedLink.collectAsState()
+    val said = LocalContext.current
+    LaunchedEffect(askedLink) {
+        askedLink?.let {
+            if (!session.openLink(it)) said.say("Nevermore can't open that kind of link yet")
+            scope.launch { session.drawer.close() }
+            Engine.askedLink.value = null
+        }
+    }
     BackHandler(session.drawer.isOpen) { scope.launch { session.drawer.close() } }
     ModalNavigationDrawer(
         drawerState = session.drawer,
@@ -251,6 +260,7 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
         val current = tabs.firstOrNull { it.key == tab } ?: tabs.firstOrNull()
         when {
             current == null -> header()
+            current.key == "media" -> PictureGrid(entry.open.of("tab:media", current.feed), header)
             current.feed.isNotEmpty() -> key(current.key) { ColumnPage(entry.open.of("tab:${current.key}", current.feed), header) }
             current.key == "about" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { header(); AboutTab(pubkey) }
             else -> PeopleList(pubkey, current.key == "followers", header)
@@ -260,7 +270,6 @@ private fun ProfileScreen(entry: Entry, pubkey: String) {
 
 /** Search: people whose names match, then notes and articles. "#tag" opens the hashtag. */
 @Composable
-            current.key == "media" -> PictureGrid(entry.open.of("tab:media", current.feed), header)
 private fun SearchScreen(entry: Entry) {
     val session = LocalSession.current
     var typed by remember { mutableStateOf("") }

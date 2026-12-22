@@ -111,6 +111,47 @@ fn split_emoji(text: &str, emoji: &std::collections::HashMap<String, String>, se
     push_text(segs, rest);
 }
 
+/// A person, a note or an address named in the text.
+fn push_nostr(c: &mut Content, n: Nip21) {
+    match n {
+        Nip21::Pubkey(pk) => {
+            c.mentions.push(pk);
+            c.segs.push(Seg::Mention(pk));
+        }
+        Nip21::Profile(p) => {
+            c.mentions.push(p.public_key);
+            c.segs.push(Seg::Mention(p.public_key));
+        }
+        Nip21::EventId(id) => {
+            if !c.quotes.iter().any(|(q, _)| *q == id) && c.quotes.len() < 4 {
+                c.quotes.push((id, Vec::new()));
+            }
+            c.segs.push(Seg::Quote(id));
+        }
+        Nip21::Event(e) => {
+            if !c.quotes.iter().any(|(q, _)| *q == e.event_id) && c.quotes.len() < 4 {
+                c.quotes.push((e.event_id, e.relays.clone()));
+            }
+            c.segs.push(Seg::Quote(e.event_id));
+        }
+        Nip21::Coordinate(a) => {
+            let label = reference_label(a.coordinate.kind.as_u16());
+            let bech = a.to_bech32().unwrap_or_default();
+            c.segs.push(Seg::Reference(bech, label));
+        }
+    }
+}
+
+/// What an njump link shows, if Nevermore has a screen for it. It's then
+/// treated as the `nostr:` link it stands for; other links stay links.
+fn njump_target(url: &Url) -> Option<Nip21> {
+    let n = Nip21::parse(&format!("nostr:{}", nm_core::nostr_code(url.as_str())?)).ok()?;
+    match &n {
+        Nip21::Coordinate(a) if !matches!(a.coordinate.kind.as_u16(), 30023 | 30311 | 30312) => None,
+        _ => Some(n),
+    }
+}
+
 /// Parse note text (without custom emoji).
 #[cfg(test)]
 pub fn parse(text: &str) -> Content {
@@ -140,7 +181,9 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
             Token::LineBreak => c.segs.push(Seg::Break),
             Token::Hashtag(h) => c.segs.push(Seg::Hashtag(h.to_string())),
             Token::Url(url) => {
-                if matches!(url.scheme(), "http" | "https") {
+                if let Some(n) = njump_target(&url) {
+                    push_nostr(&mut c, n);
+                } else if matches!(url.scheme(), "http" | "https") {
                     // Media loads by itself, so only from the public,
                     // encrypted web; anything else stays a link to click.
                     let loads = nm_core::network::public_web(url.as_str());
@@ -155,33 +198,7 @@ pub fn parse_with_emoji(text: &str, emoji: &std::collections::HashMap<String, St
                     push_text(&mut c.segs, url.as_str());
                 }
             }
-            Token::Nostr(n) => match n {
-                Nip21::Pubkey(pk) => {
-                    c.mentions.push(pk);
-                    c.segs.push(Seg::Mention(pk));
-                }
-                Nip21::Profile(p) => {
-                    c.mentions.push(p.public_key);
-                    c.segs.push(Seg::Mention(p.public_key));
-                }
-                Nip21::EventId(id) => {
-                    if !c.quotes.iter().any(|(q, _)| *q == id) && c.quotes.len() < 4 {
-                        c.quotes.push((id, Vec::new()));
-                    }
-                    c.segs.push(Seg::Quote(id));
-                }
-                Nip21::Event(e) => {
-                    if !c.quotes.iter().any(|(q, _)| *q == e.event_id) && c.quotes.len() < 4 {
-                        c.quotes.push((e.event_id, e.relays.clone()));
-                    }
-                    c.segs.push(Seg::Quote(e.event_id));
-                }
-                Nip21::Coordinate(a) => {
-                    let label = reference_label(a.coordinate.kind.as_u16());
-                    let bech = a.to_bech32().unwrap_or_default();
-                    c.segs.push(Seg::Reference(bech, label));
-                }
-            },
+            Token::Nostr(n) => push_nostr(&mut c, n),
         }
     }
     // Drop trailing breaks left behind by image-only lines.
@@ -375,6 +392,25 @@ pub fn to_plain(text: &str, name: impl Fn(&PublicKey) -> Option<String>, max: us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn njump_links_are_what_they_show() {
+        let pk = Keys::generate().public_key();
+        let id = EventId::from_byte_array([7; 32]);
+        let c = parse(&format!(
+            "by https://njump.me/{} see https://njump.to/{}",
+            pk.to_bech32().unwrap(),
+            id.to_bech32().unwrap()
+        ));
+        assert!(c.segs.contains(&Seg::Mention(pk)) && c.segs.contains(&Seg::Quote(id)), "{:?}", c.segs);
+        assert_eq!(c.quotes.len(), 1);
+        assert!(links(&c).is_empty());
+        // Nothing here shows a follow set, and njump's front page is a page.
+        let set = Coordinate::new(Kind::FollowSet, pk).identifier("x").to_bech32().unwrap();
+        for link in [format!("https://njump.me/{set}"), "https://njump.me/about".into()] {
+            assert_eq!(links(&parse(&link)).len(), 1, "{link}");
+        }
+    }
 
     #[test]
     fn link_labels_never_hide_where_a_link_goes() {

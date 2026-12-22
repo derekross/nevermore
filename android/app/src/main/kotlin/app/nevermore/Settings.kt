@@ -445,6 +445,14 @@ private fun AboutPage() {
             TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$repo/issues"))) } }) { Text("Report a problem") }
         }
         TextButton(onClick = { context.copy("Nevermore ${BuildConfig.VERSION_NAME} (build $build) on $platform", "Version info copied") }) { Text("Copy version info") }
+        Heading("Links from other apps")
+        Hint("nostr: links open in Nevermore by themselves. For njump.me and njump.to links, Android wants you to allow it: open the page below, choose \"Add link\" and tick both.")
+        TextButton(onClick = {
+            val here = Uri.parse("package:${context.packageName}")
+            runCatching {
+                context.startActivity(Intent(if (Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, here))
+            }.onFailure { context.say("Open Android's settings › Apps › Nevermore › Open by default") }
+        }) { Text("Open njump links here") }
         Hint("Built with Rust, Jetpack Compose and rust-nostr. Icons from Lucide (ISC). Version info contains nothing about your account, so it's safe to paste into a bug report.")
     }
 }

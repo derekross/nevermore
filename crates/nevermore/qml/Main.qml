@@ -30,6 +30,7 @@ Window {
         target: Session
         function onChanged() {
             if (Session.state === "signedIn" && Session.npub !== root.lastNpub) root.addingAccount = false
+            root.openWaitingLink()
             if (Session.state === "signedIn") { root.lastNpub = Session.npub; Session.refreshSettings(); NoteDrafts.refresh() }
             if (Session.state === "signedIn" && root.arg("open") === "write" && !articleEditor.visible) { articleEditor.startNew(); articleEditor.open() }
             if (Session.state === "signedIn" && root.arg("open").startsWith("edit:") && !articleEditor.visible) articleEditor.editArticle(root.arg("open").slice(5))
@@ -482,14 +483,34 @@ Window {
         }
     }
 
-    // Links from note content. nostr: and hashtag: stay in the app.
+    // Links from outside (a browser, a chat): kept until you're signed in.
+    property string linkWaiting: ""
+    LinkInbox {
+        id: linkInbox
+        onArrived: (link) => {
+            root.linkWaiting = link
+            root.openWaitingLink()
+            if (root.visibility === Window.Minimized) root.showNormal()
+            root.raise()
+            root.requestActivate()
+        }
+    }
+    function openWaitingLink() {
+        if (linkWaiting.length === 0 || Session.state !== "signedIn") return
+        const link = linkWaiting
+        linkWaiting = ""
+        openLink(link)
+    }
+
+    // Links from note content. nostr:, njump and hashtag: stay in the app.
     function openLink(link) {
         if (link === "assistant") { lenore.show(); return }
         if (link.startsWith("assistant:")) { lenore.ask(link.slice(10)); return }
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
             || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant")
             || link === "bookmarks" || link === "messages" || link === "drafts") detail.open(link)
-        else if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link)
+        // njump pages open here too; other pages in your browser.
+        else if (link.startsWith("https://") || link.startsWith("http://")) detail.open(link)
     }
 
     CommandPalette {
@@ -753,6 +774,7 @@ Window {
         return a ? a.substring(prefix.length) : ""
     }
     Component.onCompleted: {
+        linkInbox.start()
         // Tooltips often carry other people's text (a link, a GIF's title):
         // the one shared tooltip shows it as plain text, never as markup
         // (which could style a fake destination or fetch an image on hover).

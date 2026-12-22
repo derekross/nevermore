@@ -103,7 +103,7 @@ pub(crate) fn blocks(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> V
 
 #[uniffi::export]
 pub fn link_target(link: String) -> Target {
-    let link = link.trim().trim_start_matches("nostr:");
+    let link = nm_core::nostr_code(&link).unwrap_or(link.trim());
     match Nip19::from_bech32(link) {
         Ok(Nip19::Pubkey(pk)) => Target::Profile { pubkey: pk.to_hex() },
         Ok(Nip19::Profile(p)) => Target::Profile { pubkey: p.public_key.to_hex() },
@@ -123,6 +123,11 @@ pub fn link_target(link: String) -> Target {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl Mobile {
+    /// A link was opened: also look for its note on the relays it names.
+    pub async fn fetch_link(&self, link: String) {
+        self.core.fetch_link(&link).await;
+    }
+
     /// An article to read: `at` is its id, its address (`30023:<key>:<d>`)
     /// or a link to it.
     pub async fn article(&self, at: String) -> Result<Article, MobileError> {
@@ -260,5 +265,7 @@ mod tests {
         let list = Coordinate::new(Kind::FollowSet, keys.public_key()).identifier("x");
         assert!(matches!(link_target(list.to_bech32().unwrap()), Target::Other));
         assert!(matches!(link_target("https://example.com".into()), Target::Other));
+        assert!(matches!(link_target(format!("https://njump.to/{npub}")), Target::Profile { .. }));
+        assert!(matches!(link_target(format!("https://example.com/{npub}")), Target::Other));
     }
 }

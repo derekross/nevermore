@@ -177,9 +177,36 @@ pub enum LinkTarget {
     SecretKey,
 }
 
-/// Resolve `nostr:…` or a bare `npub…`/`note…`/`nevent…`/`nprofile…`/`naddr…`.
+/// Web pages that show the Nostr post or person named in their address.
+const NOSTR_PAGES: &[&str] = &["njump.me", "njump.to"];
+
+/// The `npub…`/`nevent…`/… a link stands for: a `nostr:` link, or a page on
+/// njump.me or njump.to (which show what's named in the address). `None` for
+/// any other link, and for njump's own pages.
+pub fn nostr_code(link: &str) -> Option<&str> {
+    let link = link.trim();
+    let after =
+        |scheme: &str| link.get(..scheme.len()).filter(|s| s.eq_ignore_ascii_case(scheme)).map(|s| &link[s.len()..]);
+    if let Some(rest) = after("nostr:") {
+        return Some(rest.trim_start_matches('/').trim_end_matches('/'));
+    }
+    let rest = after("https://").or_else(|| after("http://"))?;
+    let (host, path) = rest.split_once('/')?;
+    let host = host.to_ascii_lowercase();
+    if !NOSTR_PAGES.contains(&host.strip_prefix("www.").unwrap_or(&host)) {
+        return None;
+    }
+    let code = path.split(['/', '?', '#']).next()?;
+    ["npub1", "nprofile1", "note1", "nevent1", "naddr1", "nsec1", "ncryptsec1"]
+        .iter()
+        .any(|p| code.starts_with(p))
+        .then_some(code)
+}
+
+/// Resolve a `nostr:` or njump link, or a bare
+/// `npub…`/`note…`/`nevent…`/`nprofile…`/`naddr…`.
 pub fn resolve_link(link: &str) -> Option<LinkTarget> {
-    let bare = link.trim().trim_start_matches("nostr:");
+    let bare = nostr_code(link).unwrap_or(link.trim());
     if bare.starts_with("nsec") || bare.starts_with("ncryptsec") {
         return Some(LinkTarget::SecretKey);
     }
@@ -392,6 +419,14 @@ impl Core {
         let found = events.into_iter().find(|e| e.id == parent.id)?;
         self.announce(vec![found.clone()]);
         Some(found)
+    }
+
+    /// A link was opened: look for its note on the relays the link names too.
+    /// Links from outside often point at notes your own relays don't have.
+    pub async fn fetch_link(self: &Arc<Self>, link: &str) {
+        if let Some(LinkTarget::Event { id, relays, .. }) = resolve_link(link) {
+            self.fetch_by_ids(&[id], &relays).await;
+        }
     }
 
     pub async fn fetch_by_ids(self: &Arc<Self>, ids: &[EventId], hints: &[RelayUrl]) -> Vec<Event> {
@@ -989,6 +1024,37 @@ mod tests {
         let note = EventId::from_byte_array([0; 32]).to_bech32().unwrap();
         assert!(matches!(resolve_link(&note), Some(LinkTarget::Event { .. })));
         assert_eq!(resolve_link("nostr:garbage"), None);
+    }
+
+    #[test]
+    fn njump_pages_are_the_post_they_show() {
+        let keys = Keys::generate();
+        let npub = keys.public_key().to_bech32().unwrap();
+        let person = Some(LinkTarget::Profile { pubkey: keys.public_key(), relays: vec![] });
+        for link in [
+            format!("https://njump.me/{npub}"),
+            format!("https://njump.to/{npub}"),
+            format!("http://www.njump.me/{npub}/"),
+            format!("https://NJUMP.to/{npub}?lang=en#top"),
+            format!("nostr://{npub}"),
+            format!("NOSTR:{npub}"),
+        ] {
+            assert_eq!(resolve_link(&link), person, "{link}");
+        }
+        for link in [
+            format!("https://njump.me.evil.example/{npub}"),
+            format!("https://evil.example/njump.me/{npub}"),
+            format!("https://njump.me@evil.example/{npub}"),
+            "https://njump.me/".into(),
+            "https://njump.me".into(),
+            "https://njump.me/someone@example.com".into(),
+            "https://njump.me/npub1broken".into(),
+            "https://é".into(),
+        ] {
+            assert_eq!(resolve_link(&link), None, "{link}");
+        }
+        let nsec = keys.secret_key().to_bech32().unwrap();
+        assert_eq!(resolve_link(&format!("https://njump.me/{nsec}")), Some(LinkTarget::SecretKey));
     }
 
     #[test]

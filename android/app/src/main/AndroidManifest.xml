@@ -43,6 +43,32 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Links tapped in other apps: nostr: ones, and the njump pages that
+             show a person or a post (Android asks you to allow those, in
+             the app's "Open by default" settings). -->
+        <activity android:name=".LinkActivity" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" android:taskAffinity=""
+            android:excludeFromRecents="true" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nostr" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="njump.me" />
+                <data android:host="njump.to" />
+                <data android:pathPrefix="/npub1" />
+                <data android:pathPrefix="/nprofile1" />
+                <data android:pathPrefix="/note1" />
+                <data android:pathPrefix="/nevent1" />
+                <data android:pathPrefix="/naddr1" />
+            </intent-filter>
+        </activity>
         <!-- The "Reply" and "Mark as read" buttons on a notification. -->
         <receiver android:name=".NotifyActions" android:exported="false" />
         <service android:name=".RoomService" android:exported="false"

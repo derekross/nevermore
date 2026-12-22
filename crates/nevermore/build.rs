@@ -172,6 +172,7 @@ fn main() {
             "src/actions.rs",
             "src/decks.rs",
             "src/links.rs",
+            "src/open_link.rs",
             "src/article.rs",
             "src/messages.rs",
             "src/poll.rs",

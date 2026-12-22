@@ -374,7 +374,7 @@ Item {
             color: Skin.link
             font.family: header.bodyFont
             font.pixelSize: 13
-            TapHandler { onTapped: Qt.openUrlExternally(profile.website) }
+            TapHandler { onTapped: header.openLink(profile.website) }
             HoverHandler { cursorShape: Qt.PointingHandCursor }
         }
         // Tabs: always-on ones, plus optional ones they have content for.

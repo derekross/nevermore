@@ -104,7 +104,7 @@ fun KindCard(json: String, autoload: Boolean, id: String = "") {
             val open: (() -> Unit)? = when {
                 url.startsWith("thread:") -> ({ session.open(Screen.Thread(url.removePrefix("thread:"))) })
                 url.startsWith("profile:") -> ({ session.open(Screen.Profile(url.removePrefix("profile:"))) })
-                url.startsWith("https://") -> ({ browser.openUri(url) })
+                url.startsWith("https://") -> ({ if (!session.openLink(url)) browser.openUri(url) })
                 url.startsWith("article:") -> ({ session.open(Screen.Article(url.removePrefix("article:"))) })
                 else -> null
             }

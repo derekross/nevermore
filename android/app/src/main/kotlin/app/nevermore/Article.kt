@@ -66,11 +66,15 @@ import java.util.Date
 
 private fun Color.css() = "#%06x".format(toArgb() and 0xFFFFFF)
 
-/** Open what a `nostr:` link points at; false if there's no screen for it. */
+/** Open what a `nostr:` or njump link points at; false if there's no screen for it. */
 fun Session.openLink(link: String): Boolean {
     when (val to = linkTarget(link)) {
         is Target.Profile -> open(Screen.Profile(to.pubkey))
-        is Target.Note -> open(Screen.Thread(to.id))
+        is Target.Note -> {
+            // It may be on relays that aren't yours: the link says which.
+            scope.launch { runCatching { core.fetchLink(link) } }
+            open(Screen.Thread(to.id))
+        }
         is Target.Article -> open(Screen.Article(to.at))
         is Target.Stream -> open(Screen.Stream(to.address))
         is Target.Other -> return false
@@ -110,7 +114,7 @@ fun ArticleBlocks(blocks: List<ArticleBlock>, pictures: Boolean) {
                             val url = (link as? LinkAnnotation.Url)?.url ?: return@fromHtml
                             if (url.startsWith("nostr:")) {
                                 if (!session.openLink(url)) context.say("Nevermore can't open that kind of link yet")
-                            } else runCatching { browser.openUri(url) }
+                            } else if (!session.openLink(url)) runCatching { browser.openUri(url) }
                         }
                     }
                     Text(text, style = MaterialTheme.typography.bodyLarge)
