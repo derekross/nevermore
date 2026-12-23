@@ -197,6 +197,7 @@ FocusScope {
                 avatar: model.avatar
                 repostedBy: model.repostedBy
                 videos: model.videos
+                videoShapes: model.videoShapes
                 link: model.link
                 invoices: model.invoices
                 context: model.context

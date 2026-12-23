@@ -10,6 +10,8 @@ ColumnLayout {
     id: strip
     property var images: []
     property var videos: []
+    /// Each video's width / height where the note states it ("0.5625,0").
+    property string videoShapes: ""
     property bool autoload: false
     /// Hex pubkey of the note's author, for Blossom fallbacks.
     property string author: ""
@@ -132,21 +134,31 @@ ColumnLayout {
 
     Repeater {
         model: strip.videos
-        VideoPlayer {
-            id: clip
+        // The full width of the note; the video takes what its shape needs.
+        Item {
+            id: slot
             required property string modelData
             required property int index
             Layout.fillWidth: true
-            url: modelData
-            trusted: strip.allowed
-            onScreen: strip.onScreen && !(viewerLoader.item && viewerLoader.item.opened)
-            // Open it (and the post's other media) large.
-            IconButton {
-                visible: strip.allowed || clip.started
-                anchors { top: parent.top; right: parent.right; margins: 6 }
-                iconPath: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"
-                label: strip.images.length + strip.videos.length > 1 ? "View large (all media in this post)" : "View large"
-                onClicked: strip.openAt(strip.images.length + clip.index, clip.started ? clip.url : "")
+            Layout.preferredHeight: clip.box.height
+            VideoPlayer {
+                id: clip
+                // Tall videos stop at most of the window's height, to stay in view whole.
+                readonly property size box: fitted(slot.width, Math.max(240, (slot.Window.height || 800) * 0.7))
+                width: box.width
+                height: box.height
+                statedShape: Number(strip.videoShapes.split(",")[slot.index]) || 0
+                url: slot.modelData
+                trusted: strip.allowed
+                onScreen: strip.onScreen && !(viewerLoader.item && viewerLoader.item.opened)
+                // Open it (and the post's other media) large.
+                IconButton {
+                    visible: strip.allowed || clip.started
+                    anchors { top: parent.top; right: parent.right; margins: 6 }
+                    iconPath: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"
+                    label: strip.images.length + strip.videos.length > 1 ? "View large (all media in this post)" : "View large"
+                    onClicked: strip.openAt(strip.images.length + slot.index, clip.started ? clip.url : "")
+                }
             }
         }
     }

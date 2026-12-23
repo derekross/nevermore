@@ -57,6 +57,17 @@ Rectangle {
     /// scrolling area around it), not just its card being near the screen.
     property bool seen: false
     readonly property bool active: started && seen && !blocked && MediaPrefs.playing === url
+    /// Width / height as the note states it (0: it doesn't), and as the video
+    /// itself turns out to be, which wins.
+    property real statedShape: 0
+    property real ownShape: 0
+    readonly property real shape: Math.max(0.4, Math.min(3, ownShape > 0 ? ownShape : statedShape > 0 ? statedShape : 16 / 9))
+    /// The largest size in the video's own shape that fits, so there are no
+    /// black bars beside a vertical one. (Never too narrow for the buttons.)
+    function fitted(maxWidth, maxHeight) {
+        const h = Math.min(maxWidth / shape, maxHeight)
+        return Qt.size(Math.min(maxWidth, Math.max(240, h * shape)), h)
+    }
     implicitHeight: 240
     color: "black"
     radius: Skin.radius / 3
@@ -113,7 +124,7 @@ Rectangle {
         target: MediaPrefs
         function onPlayingChanged() { if (MediaPrefs.playing === "" && player.seen && player.started) MediaPrefs.playing = player.url }
     }
-    onUrlChanged: if (claim && started && url.length > 0) MediaPrefs.playing = url
+    onUrlChanged: { ownShape = 0; if (claim && started && url.length > 0) MediaPrefs.playing = url }
     // (Whether you follow the host can be known after the URL.)
     onStartedChanged: { if (claim && started && url.length > 0) MediaPrefs.playing = url; syncMpv() }
     onActiveChanged: {
@@ -178,7 +189,10 @@ Rectangle {
     }
     onVisibleChanged: if (!visible && player.fullscreen) player.setFullscreen(false)
 
-    VideoOutput { id: output; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit; visible: !player.mpvMode }
+    VideoOutput { id: output; anchors.fill: parent; fillMode: VideoOutput.PreserveAspectFit; visible: !player.mpvMode
+        // (As displayed: a phone's upright video is often stored on its side.)
+        onSourceRectChanged: if (sourceRect.width > 0 && sourceRect.height > 0) player.ownShape = sourceRect.width / sourceRect.height
+    }
     // Where the mpv item goes (made on demand), under the buttons.
     Item { id: mpvHost; anchors.fill: parent; visible: player.mpvMode }
     Text {

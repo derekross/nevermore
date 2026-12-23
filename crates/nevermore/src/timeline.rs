@@ -149,6 +149,8 @@ const ROLE_REACTION_IMAGE: i32 = 0x0117;
 const ROLE_INVOICES: i32 = 0x0118;
 /// Linked articles, as cards: [{at, pubkey, author, title, summary, image, load}].
 const ROLE_ARTICLES: i32 = 0x0119;
+/// For each of `videos`, its width / height where the note states it (0 where it doesn't), comma-separated.
+const ROLE_VIDEO_SHAPES: i32 = 0x011a;
 
 pub struct TimelineRust {
     loading: bool,
@@ -622,6 +624,13 @@ impl qobject::Timeline {
                 }
                 QVariant::from(&list)
             }
+            ROLE_VIDEO_SHAPES => {
+                let videos = r.content.iter().flat_map(|c| c.videos.iter()).chain(r.media.1.iter());
+                let shapes: Vec<String> = videos
+                    .map(|url| r.shapes.iter().find(|(u, _)| u == url).map_or(0.0, |(_, shape)| *shape).to_string())
+                    .collect();
+                s(&shapes.join(","))
+            }
             ROLE_POW => QVariant::from(&(r.pow as i32)),
             ROLE_SHAPE => s(self.shapes.get(&r.author).map(String::as_str).unwrap_or("")),
             ROLE_AVATAR => s(self.pictures.get(&r.author).map(String::as_str).unwrap_or("")),
@@ -706,6 +715,7 @@ impl qobject::Timeline {
         roles.insert(ROLE_REPLY_TO, QByteArray::from("replyTo"));
         roles.insert(ROLE_AVATAR, QByteArray::from("avatar"));
         roles.insert(ROLE_VIDEOS, QByteArray::from("videos"));
+        roles.insert(ROLE_VIDEO_SHAPES, QByteArray::from("videoShapes"));
         roles.insert(ROLE_LINK, QByteArray::from("link"));
         roles.insert(ROLE_CONTEXT, QByteArray::from("context"));
         roles.insert(ROLE_KIND, QByteArray::from("kind"));

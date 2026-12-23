@@ -32,6 +32,8 @@ Item {
     property string avatar: ""
     property string repostedBy: ""
     property var videos: []
+    /// Each video's width / height where the note states it ("0.5625,0").
+    property string videoShapes: ""
     /// The first web link, shown as a preview card.
     property string link: ""
     // Lightning invoices from the text, shown as cards.
@@ -388,6 +390,7 @@ Item {
             Layout.topMargin: 4
             images: card.images
             videos: card.videos
+            videoShapes: card.videoShapes
             autoload: card.autoload
             author: card.pubkey
             noteId: card.eventId

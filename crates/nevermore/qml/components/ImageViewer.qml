@@ -70,8 +70,9 @@ Popup {
                 VideoPlayer {
                     required property string modelData
                     anchors.centerIn: parent
-                    width: parent.width
-                    height: Math.min(parent.height, width * 9 / 16)
+                    readonly property size box: fitted(parent.width, parent.height)
+                    width: box.width
+                    height: box.height
                     url: modelData
                     trusted: !!(viewer.item && viewer.item.trusted)
                     onScreen: viewer.opened
