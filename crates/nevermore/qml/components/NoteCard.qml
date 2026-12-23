@@ -379,6 +379,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 6
             url: card.link
+            onOpenHere: (link) => card.linkActivated(link)
             trusted: card.autoload
             onScreen: card.onScreen
         }

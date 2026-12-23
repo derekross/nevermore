@@ -509,7 +509,7 @@ Window {
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
             || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant")
             || link === "bookmarks" || link === "messages" || link === "drafts") detail.open(link)
-        // njump pages open here too; other pages in your browser.
+        // njump and live stream pages open here too; others in your browser.
         else if (link.startsWith("https://") || link.startsWith("http://")) detail.open(link)
     }
 

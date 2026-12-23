@@ -27,7 +27,7 @@ pub struct LinkPreview {
     /// A YouTube video that can play in the app.
     pub youtube: bool,
     /// A song or episode that can play in the app: its audio (https), from
-    /// a Wavlake or Fountain page. "" for none. An album's is its first track.
+    /// a Wavlake, Fountain or OnlyBoosts page. "" for none. An album's is its first track.
     pub audio: String,
     /// An album's tracks, in order. Empty for anything else.
     #[serde(default)]
@@ -43,14 +43,19 @@ pub struct Track {
 }
 
 /// A page of one of the music and podcast services whose songs play in
-/// the app. Both are Nostr apps people share from, and both name the
-/// track's audio in the page (`og:audio`).
+/// the app. All are Nostr apps people share from, and name the track's
+/// audio in the page: `og:audio`, or on OnlyBoosts the page's own player.
 pub fn music_site(url: &str) -> bool {
+    on_site(url, &["wavlake.com", "fountain.fm", "onlyboosts.social"])
+}
+
+/// Whether a link goes to one of these sites, or a part of one.
+fn on_site(url: &str, sites: &[&str]) -> bool {
     let Some(host) = nostr_sdk::prelude::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase))
     else {
         return false;
     };
-    ["wavlake.com", "fountain.fm"].iter().any(|site| host == *site || host.ends_with(&format!(".{site}")))
+    sites.iter().any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
 fn cache() -> &'static Mutex<HashMap<String, Option<LinkPreview>>> {
@@ -65,7 +70,7 @@ fn section(url: &str) -> Option<String> {
 
 /// A Fountain album. (Its page names no `og:audio`, but does list its tracks.)
 fn album_link(url: &str) -> bool {
-    music_site(url) && !url.contains("wavlake.com") && section(url).as_deref() == Some("album")
+    on_site(url, &["fountain.fm"]) && section(url).as_deref() == Some("album")
 }
 
 /// A link to a song, an episode or a Fountain album (not a show or an
@@ -113,6 +118,14 @@ fn album_tracks(html: &str) -> Vec<Track> {
         })
         .take(MAX_TRACKS)
         .collect()
+}
+
+/// The audio of a page's own player: its first `<audio src="…">`. (On an
+/// OnlyBoosts episode the ones listed further down are plain links.)
+fn page_player(html: &str) -> Option<String> {
+    let at = html.find("<audio ")?;
+    let tag = &html[at..];
+    attr(&tag[..tag.find('>')?], "src")
 }
 
 /// The page of an album's first track.
@@ -228,6 +241,7 @@ pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
     let audio = music_site(url)
         .then(|| get(&["og:audio:secure_url", "og:audio", "og:audio:url"]))
         .flatten()
+        .or_else(|| (on_site(url, &["onlyboosts.social"]) && song_link(url)).then(|| page_player(html)).flatten())
         .filter(|a| playable(a))
         .or_else(|| tracks.first().map(|t| t.audio.clone()))
         .unwrap_or_default();
@@ -236,7 +250,7 @@ pub(crate) fn parse_page(url: &str, html: &str) -> LinkPreview {
     let title = if audio.is_empty() && !album_link(url) {
         title
     } else {
-        [" • Listen on Fountain", " • Watch on Fountain"]
+        [" • Listen on Fountain", " • Watch on Fountain", " | OnlyBoosts"]
             .iter()
             .find_map(|end| title.strip_suffix(end))
             .map(str::to_string)
@@ -415,6 +429,25 @@ mod tests {
         assert!(music_site("https://play.fountain.fm/episode/x") && !music_site("https://notwavlake.com/track/1"));
         assert!(song_link("https://www.fountain.fm/track/abc") && song_link("https://wavlake.com/track/1?x=1"));
         assert!(!song_link("https://fountain.fm/show/abc") && !song_link("https://wavlake.com/album/1"));
+    }
+
+    #[test]
+    fn onlyboosts_plays_the_pages_own_player() {
+        // As its pages are: no og:audio, a player, then other episodes.
+        let page = r#"<head><meta property="og:title" content="The Path — Zazawowow | OnlyBoosts"/></head>
+            <audio class="pcast-player" controls preload="none" src="https://op3.dev/e,pg=1/cdn.example/a.mp3?x=1&amp;y=2"></audio>
+            <a href="https://cdn.example/other.mp3">Another</a><audio src="https://cdn.example/other.mp3"></audio>"#;
+        let url = "https://onlyboosts.social/episode/6d034fed-e5ba-5824-9383-d92ae79ba650";
+        let p = parse_page(url, page);
+        assert_eq!(p.audio, "https://op3.dev/e,pg=1/cdn.example/a.mp3?x=1&y=2");
+        assert_eq!(p.title, "The Path — Zazawowow");
+        assert!(song_link(url) && !song_link("https://onlyboosts.social/show/1"));
+        // Only there, only on an episode's page, and only public audio.
+        assert_eq!(parse_page("https://evil.example/episode/1", page).audio, "");
+        assert_eq!(parse_page("https://notonlyboosts.social/episode/1", page).audio, "");
+        assert_eq!(parse_page("https://onlyboosts.social/show/1", page).audio, "");
+        assert_eq!(parse_page(url, r#"<audio src="https://192.168.1.1/a.mp3"></audio>"#).audio, "");
+        assert_eq!(parse_page(url, "<audio src=\"https://cut.example/a").audio, "");
     }
 
     #[test]

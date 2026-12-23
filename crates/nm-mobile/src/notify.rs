@@ -116,7 +116,7 @@ pub struct Preview {
     pub description: String,
     /// "" for none.
     pub image: String,
-    /// A song or episode (Wavlake, Fountain) that can play here: its audio. "" for none.
+    /// A song or episode (Wavlake, Fountain, OnlyBoosts) that can play here: its audio. "" for none.
     pub audio: String,
     /// An album's tracks, in order. Empty for anything else.
     pub tracks: Vec<Track>,

@@ -80,7 +80,7 @@ pub use compose::{EventDraft, PollDraft, PostExtras};
 pub use engagement::Engagement;
 pub use feeds::{
     Feed, FeedKind, LinkTarget, ParentRef, avatar_shape, display_name, is_reply, nostr_code, reply_parent,
-    reply_parents, resolve_link,
+    reply_parents, resolve_link, stream_code,
 };
 pub use feedspec::FeedSpec;
 pub use lists::{MuteItem, Mutes, ReportKind};

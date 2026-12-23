@@ -66,7 +66,7 @@ import java.util.Date
 
 private fun Color.css() = "#%06x".format(toArgb() and 0xFFFFFF)
 
-/** Open what a `nostr:` or njump link points at; false if there's no screen for it. */
+/** Open what a `nostr:` or njump link, or a live stream's page, points at; false if there's no screen for it. */
 fun Session.openLink(link: String): Boolean {
     when (val to = linkTarget(link)) {
         is Target.Profile -> open(Screen.Profile(to.pubkey))

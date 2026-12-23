@@ -91,6 +91,7 @@ Flickable {
                     Layout.topMargin: 2
                     visible: (tn.note.link || "").length > 0 && available
                     url: tn.note.link || ""
+                    onOpenHere: (link) => wv.linkActivated(link)
                     trusted: !!tn.note.trusted
                 }
                 MediaStrip {

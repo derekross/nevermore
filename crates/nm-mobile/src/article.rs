@@ -48,7 +48,7 @@ pub struct Article {
     pub web: String,
 }
 
-/// What a `nostr:` link (or a bare npub, note, nevent, naddr…) opens.
+/// What a `nostr:` link, a stream's page (or a bare npub, note, nevent, naddr…) opens.
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum Target {
     Profile {
@@ -103,7 +103,7 @@ pub(crate) fn blocks(md: &str, name: impl Fn(&PublicKey) -> Option<String>) -> V
 
 #[uniffi::export]
 pub fn link_target(link: String) -> Target {
-    let link = nm_core::nostr_code(&link).unwrap_or(link.trim());
+    let link = nm_core::nostr_code(&link).or_else(|| nm_core::stream_code(&link)).unwrap_or(link.trim());
     match Nip19::from_bech32(link) {
         Ok(Nip19::Pubkey(pk)) => Target::Profile { pubkey: pk.to_hex() },
         Ok(Nip19::Profile(p)) => Target::Profile { pubkey: p.public_key.to_hex() },

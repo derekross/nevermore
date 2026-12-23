@@ -17,7 +17,7 @@ pub mod qobject {
         #[qproperty(QString, description, READ, NOTIFY = changed)]
         #[qproperty(QString, image, READ, NOTIFY = changed)]
         #[qproperty(bool, youtube, READ, NOTIFY = changed)]
-        /// A song or episode (Wavlake, Fountain) that plays in the card: its audio.
+        /// A song or episode (Wavlake, Fountain, OnlyBoosts) that plays in the card: its audio.
         #[qproperty(QString, audio, READ, NOTIFY = changed)]
         /// An album's tracks, in order: [{title, audio}]. "" for anything else.
         #[qproperty(QString, tracks, READ, NOTIFY = changed)]

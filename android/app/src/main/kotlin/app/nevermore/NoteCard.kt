@@ -69,11 +69,12 @@ fun age(postedAt: ULong): String {
 @Composable
 private fun noteText(pieces: List<Piece>, session: Session): AnnotatedString {
     val colour = Skin.link
+    val browser = androidx.compose.ui.platform.LocalUriHandler.current
     // Built once for a note (and again if the theme changes), not at every redraw.
-    return remember(pieces, colour, session) { styled(pieces, session, colour) }
+    return remember(pieces, colour, session, browser) { styled(pieces, session, colour, browser) }
 }
 
-private fun styled(pieces: List<Piece>, session: Session, colour: androidx.compose.ui.graphics.Color): AnnotatedString {
+private fun styled(pieces: List<Piece>, session: Session, colour: androidx.compose.ui.graphics.Color, browser: androidx.compose.ui.platform.UriHandler): AnnotatedString {
     val link = SpanStyle(color = colour)
     val mention = SpanStyle(color = colour, fontWeight = FontWeight.SemiBold)
     return buildAnnotatedString {
@@ -86,7 +87,10 @@ private fun styled(pieces: List<Piece>, session: Session, colour: androidx.compo
             is Piece.Reference -> withLink(
                 LinkAnnotation.Clickable("reference", TextLinkStyles(link)) { session.openLink(piece.bech32) },
             ) { append("↗ ${piece.label}") }
-            is Piece.Link -> withLink(LinkAnnotation.Url(piece.url, TextLinkStyles(link))) { append(piece.label) }
+            // A live stream's page opens here; other pages in the browser.
+            is Piece.Link -> withLink(
+                LinkAnnotation.Url(piece.url, TextLinkStyles(link)) { if (!session.openLink(piece.url)) runCatching { browser.openUri(piece.url) } },
+            ) { append(piece.label) }
             is Piece.Hashtag -> withLink(
                 LinkAnnotation.Clickable("hashtag", TextLinkStyles(link)) { session.open(Screen.Hashtag(piece.tag)) },
             ) { append("#${piece.tag}") }

@@ -72,6 +72,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: np.ready && (np.note.link || "").length > 0 && available
             url: np.note.link || ""
+            onOpenHere: (link) => np.open(link)
             trusted: !!np.note.trusted
         }
         MediaStrip {

@@ -203,10 +203,30 @@ pub fn nostr_code(link: &str) -> Option<&str> {
         .then_some(code)
 }
 
-/// Resolve a `nostr:` or njump link, or a bare
+/// The `naddr…` of the live stream a zap.stream or shosho.live page shows.
+/// `None` for anything else on those sites (profiles, clips, categories).
+///
+/// Kept apart from [`nostr_code`]: in a note, a stream's link stays a link
+/// with its preview card, and opens here when it's clicked.
+pub fn stream_code(link: &str) -> Option<&str> {
+    let link = link.trim();
+    let url = Url::parse(link).ok().filter(|u| matches!(u.scheme(), "https" | "http"))?;
+    let host = url.host_str()?;
+    let before = match host.strip_prefix("www.").unwrap_or(host) {
+        "zap.stream" => "/",
+        "shosho.live" => "/live/",
+        _ => return None,
+    };
+    let code = url.path().strip_prefix(before)?.trim_end_matches('/');
+    let stream = matches!(Nip19::from_bech32(code).ok()?, Nip19::Coordinate(c) if c.coordinate.kind.as_u16() == 30311);
+    // The same text, in the link that was given.
+    stream.then(|| link.find(code).map(|at| &link[at..at + code.len()])).flatten()
+}
+
+/// Resolve a `nostr:` or njump link, a stream's page, or a bare
 /// `npub…`/`note…`/`nevent…`/`nprofile…`/`naddr…`.
 pub fn resolve_link(link: &str) -> Option<LinkTarget> {
-    let bare = nostr_code(link).unwrap_or(link.trim());
+    let bare = nostr_code(link).or_else(|| stream_code(link)).unwrap_or(link.trim());
     if bare.starts_with("nsec") || bare.starts_with("ncryptsec") {
         return Some(LinkTarget::SecretKey);
     }
@@ -1082,6 +1102,36 @@ mod tests {
         }
         let nsec = keys.secret_key().to_bech32().unwrap();
         assert_eq!(resolve_link(&format!("https://njump.me/{nsec}")), Some(LinkTarget::SecretKey));
+    }
+
+    #[test]
+    fn stream_pages_are_the_stream_they_show() {
+        let pk = Keys::generate().public_key();
+        let naddr = |kind: u16| Coordinate::new(Kind::from(kind), pk).identifier("s1").to_bech32().unwrap();
+        let stream = naddr(30311);
+        for link in [
+            format!("https://zap.stream/{stream}"),
+            format!("https://www.zap.stream/{stream}/"),
+            format!("https://ZAP.stream/{stream}?utm=1#chat"),
+            format!("https://shosho.live/live/{stream}"),
+        ] {
+            assert_eq!(stream_code(&link), Some(stream.as_str()), "{link}");
+            assert!(matches!(resolve_link(&link), Some(LinkTarget::Address(c)) if c.kind.as_u16() == 30311), "{link}");
+            // Only a click opens it here: in a note it's still a link.
+            assert_eq!(nostr_code(&link), None, "{link}");
+        }
+        for link in [
+            "https://zap.stream/".into(),
+            "https://shosho.live/rod".into(),
+            format!("https://shosho.live/clips/{stream}"),
+            format!("https://zap.stream/{}", naddr(30023)),
+            format!("https://zap.stream/{}", pk.to_bech32().unwrap()),
+            format!("https://zap.stream.evil.example/{stream}"),
+            format!("https://zap.stream@evil.example/{stream}"),
+            format!("https://evil.example/zap.stream/{stream}"),
+        ] {
+            assert_eq!(resolve_link(&link), None, "{link}");
+        }
     }
 
     #[test]

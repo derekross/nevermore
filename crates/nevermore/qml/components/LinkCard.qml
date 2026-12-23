@@ -7,12 +7,16 @@ import app.nevermore
 // A preview card for the first link in a post. Fetching the preview contacts
 // the site, so it loads by itself only where media would (you and people you
 // follow); otherwise it waits for a click. YouTube links play in the app,
-// and so do songs and episodes from Wavlake and Fountain, and Fountain albums.
+// and so do songs and episodes from Wavlake, Fountain and OnlyBoosts, and
+// Fountain albums. A live stream (zap.stream, Shosho) opens in the live view.
 Rectangle {
     id: card
     property string url: ""
     property bool trusted: false
     property bool onScreen: true
+    /// Something Nevermore shows itself: open it here, not in the browser.
+    signal openHere(string link)
+    readonly property bool isStream: Nav.resolve(url).startsWith("live:")
     readonly property bool ready: preview.state === "ready"
     readonly property bool isYoutube: preview.youtube
     readonly property bool playing: preview.stream.length > 0
@@ -99,6 +103,7 @@ Rectangle {
             else if (card.on(before, p)) card.goTo(card.track - 1)
             else if (card.on(after, p)) card.goTo(card.track + 1)
             else if (card.on(openOn, p)) Qt.openUrlExternally(card.url)
+            else if (card.isStream) card.openHere(card.url)
             else if (preview.state === "") preview.load()
             else if (card.isYoutube && card.ready) preview.play()
             else if (card.isSong) card.toggleSong()

@@ -360,7 +360,8 @@ fun LinkCard(url: String) {
     if (p.audio.isNotEmpty()) return SongCard(p)
     Column(
         Modifier.fillMaxWidth().border(1.dp, Skin.line).clickable {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url))) }
+            // A live stream opens here; other pages in the browser.
+            if (!session.openLink(url)) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url))) }
         },
     ) {
         if (p.image.isNotEmpty()) AsyncImage(p.image, null, Modifier.fillMaxWidth().heightIn(max = 220.dp), contentScale = ContentScale.Crop)
@@ -378,7 +379,7 @@ private fun clock(ms: Long): String {
 }
 
 /**
- * A song, an episode or an album from Wavlake or Fountain: its cover, a play
+ * A song, an episode or an album from Wavlake, Fountain or OnlyBoosts: its cover, a play
  * button and where it has got to. An album plays through its tracks. Nothing is fetched until you press play, and
  * only one thing plays at a time. Its title opens it where it came from.
  */
