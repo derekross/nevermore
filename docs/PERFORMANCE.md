@@ -177,3 +177,10 @@ every other request waits too. At launch that's the relay-list (gossip) sync:
 up to `sync_initial_timeout` (3 s) if one relay doesn't answer. It's most of
 the 3.2 s above. Lowering it to 1 s isn't the fix: a relay that misses it is
 asked again in chunks of 10 people, one after another.
+
+The fix is one line in the SDK's `RelayPool::sync` (`sdk/src/pool/mod.rs`):
+`self.relays.read().await.clone()`, a copy of the list instead of holding its
+lock. Measured 2026-12-24 with a patched copy of 0.45.7: a note on a relay
+that never says it's done shows after 0.31 s instead of 3.21 s
+(`a_note_shows_when_it_lands`). Not in Nevermore yet: it needs to go upstream,
+or Nevermore has to build against its own copy of the SDK.
