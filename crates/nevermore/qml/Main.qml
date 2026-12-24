@@ -279,6 +279,12 @@ Window {
                 sendFraction: uploadingAway ? Actions.uploadFraction : -1
                 visible: Skin.chrome !== "workspaceBar"
                 lenoreShown: lenore.visible
+                decks: root.deckList
+                currentDeck: Decks.active
+                // Test hook: --open=decks unfolds them.
+                decksOpen: root.arg("open") === "decks"
+                onDeckSelected: (index) => Decks.setActive(index)
+                onDeckMenuRequested: deckMenu.popup()
                 onNavigate: (target) => {
                     if (target === "compose") composer.compose()
                     else if (target === "assistant") lenore.toggle()
@@ -289,7 +295,6 @@ Window {
                     else if (target === "drafts") detail.open("drafts")
                     else if (target === "messages") detail.open("messages")
                     else if (target === "notifications") root.showNotifications()
-                    else if (target === "decks") deckMenu.popup()
                 }
             }
 
@@ -664,22 +669,7 @@ Window {
         function onChanged() { console.warn("TEST notice:", Actions.notice, "progress:", Actions.progress, "busy:", Actions.busy) } }
     PopMenu {
         id: deckMenu
-        // Decks first: an Instantiator inserts them at the top (a Repeater
-        // would append them after the fixed entries).
-        Instantiator {
-            model: root.deckList
-            delegate: PopItem {
-                required property var modelData
-                required property int index
-                text: modelData.name + " (" + modelData.columns.length + ")"
-                checkable: true
-                checked: index === Decks.active
-                onTriggered: Decks.setActive(index)
-            }
-            onObjectAdded: (i, item) => deckMenu.insertItem(i, item)
-            onObjectRemoved: (i, item) => deckMenu.removeItem(item)
-        }
-        PopSeparator {}
+        // The decks themselves are on the rail, under Decks.
         PopItem { text: "Add a column…"; onTriggered: columnBuilder.create() }
         PopItem { text: "New deck…"; onTriggered: prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) }
         PopItem { text: "Rename this deck…"
