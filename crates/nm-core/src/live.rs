@@ -187,6 +187,14 @@ impl Core {
     }
 }
 
+/// A stream's zap goal (NIP-75).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Goal {
+    pub description: String,
+    pub target_sats: u64,
+    pub raised_sats: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,12 +233,4 @@ mod tests {
         assert_eq!(parse_address(&spec).unwrap().identifier, "s1");
         assert!(parse_address(&format!("30023:{}:x", service.public_key().to_hex())).is_none());
     }
-}
-
-/// A stream's zap goal (NIP-75).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Goal {
-    pub description: String,
-    pub target_sats: u64,
-    pub raised_sats: u64,
 }

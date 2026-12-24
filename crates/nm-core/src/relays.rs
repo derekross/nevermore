@@ -274,77 +274,6 @@ impl Core {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tags(spec: &[(&str, Option<&str>)]) -> Vec<Tag> {
-        spec.iter()
-            .map(|(u, m)| match m {
-                Some(m) => Tag::parse(["r", u, m]).unwrap(),
-                None => Tag::parse(["r", u]).unwrap(),
-            })
-            .collect()
-    }
-
-    fn marker(tags: &[Tag], url: &str) -> Option<String> {
-        tags.iter().find(|t| t.content() == Some(url)).map(|t| t.as_slice().get(2).cloned().unwrap_or_default())
-    }
-
-    #[test]
-    fn nip65_edits_keep_the_other_side() {
-        let t = tags(&[("wss://a.example", None), ("wss://b.example", Some("read"))]);
-        // Removing a both-ways relay from the outbox leaves it as inbox.
-        let e = edit_nip65(&t, "wss://a.example", RelayList::Outbox, false);
-        assert_eq!(marker(&e, "wss://a.example").as_deref(), Some("read"));
-        assert_eq!(marker(&e, "wss://b.example").as_deref(), Some("read"), "others untouched");
-        // Adding an inbox relay to the outbox makes it both (unmarked).
-        let e = edit_nip65(&t, "wss://b.example", RelayList::Outbox, true);
-        assert_eq!(marker(&e, "wss://b.example").as_deref(), Some(""));
-        // Removing from the only side drops it.
-        let e = edit_nip65(&t, "wss://b.example", RelayList::Inbox, false);
-        assert!(marker(&e, "wss://b.example").is_none());
-        // However it was written (host case, trailing slash), it's found.
-        let mixed = tags(&[("wss://Relay.Example/", None)]);
-        assert!(
-            edit_nip65(&mixed, "wss://relay.example", RelayList::Outbox, false)
-                .iter()
-                .all(|t| t.kind() != "r" || t.as_slice().get(2).map(String::as_str) == Some("read"))
-        );
-        assert!(
-            edit_relay_tags(&[Tag::parse(["relay", "wss://DM.example/"]).unwrap()], "wss://dm.example", false)
-                .is_empty()
-        );
-        // New write-only relay.
-        let e = edit_nip65(&t, "wss://c.example", RelayList::Outbox, true);
-        assert_eq!(marker(&e, "wss://c.example").as_deref(), Some("write"));
-        assert_eq!(e.len(), 3);
-    }
-
-    #[test]
-    fn reads_nip65_sets() {
-        let me = Keys::generate();
-        let list = EventBuilder::new(Kind::RelayList, "")
-            .tags(tags(&[
-                ("wss://a.example", None),
-                ("wss://b.example", Some("read")),
-                ("wss://c.example", Some("write")),
-            ]))
-            .finalize(&me)
-            .unwrap();
-        let (write, read) = nip65_sets(&list);
-        assert_eq!(write, vec!["wss://a.example", "wss://c.example"]);
-        assert_eq!(read, vec!["wss://a.example", "wss://b.example"]);
-    }
-
-    #[test]
-    fn relay_tag_lists() {
-        let t = vec![Tag::parse(["relay", "wss://dm.example"]).unwrap()];
-        assert_eq!(edit_relay_tags(&t, "wss://dm2.example", true).len(), 2);
-        assert!(edit_relay_tags(&t, "wss://dm.example/", false).is_empty(), "trailing slash ignored");
-    }
-}
-
 /// Relays in your blocked-relays list (NIP-51 kind 10006): never
 /// connected to, whatever asks for them (outbox routing, relay hints, columns).
 /// The second set: relays dropped this session for delivering mostly
@@ -854,5 +783,76 @@ async fn kick(relay: &Relay) {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(spec: &[(&str, Option<&str>)]) -> Vec<Tag> {
+        spec.iter()
+            .map(|(u, m)| match m {
+                Some(m) => Tag::parse(["r", u, m]).unwrap(),
+                None => Tag::parse(["r", u]).unwrap(),
+            })
+            .collect()
+    }
+
+    fn marker(tags: &[Tag], url: &str) -> Option<String> {
+        tags.iter().find(|t| t.content() == Some(url)).map(|t| t.as_slice().get(2).cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn nip65_edits_keep_the_other_side() {
+        let t = tags(&[("wss://a.example", None), ("wss://b.example", Some("read"))]);
+        // Removing a both-ways relay from the outbox leaves it as inbox.
+        let e = edit_nip65(&t, "wss://a.example", RelayList::Outbox, false);
+        assert_eq!(marker(&e, "wss://a.example").as_deref(), Some("read"));
+        assert_eq!(marker(&e, "wss://b.example").as_deref(), Some("read"), "others untouched");
+        // Adding an inbox relay to the outbox makes it both (unmarked).
+        let e = edit_nip65(&t, "wss://b.example", RelayList::Outbox, true);
+        assert_eq!(marker(&e, "wss://b.example").as_deref(), Some(""));
+        // Removing from the only side drops it.
+        let e = edit_nip65(&t, "wss://b.example", RelayList::Inbox, false);
+        assert!(marker(&e, "wss://b.example").is_none());
+        // However it was written (host case, trailing slash), it's found.
+        let mixed = tags(&[("wss://Relay.Example/", None)]);
+        assert!(
+            edit_nip65(&mixed, "wss://relay.example", RelayList::Outbox, false)
+                .iter()
+                .all(|t| t.kind() != "r" || t.as_slice().get(2).map(String::as_str) == Some("read"))
+        );
+        assert!(
+            edit_relay_tags(&[Tag::parse(["relay", "wss://DM.example/"]).unwrap()], "wss://dm.example", false)
+                .is_empty()
+        );
+        // New write-only relay.
+        let e = edit_nip65(&t, "wss://c.example", RelayList::Outbox, true);
+        assert_eq!(marker(&e, "wss://c.example").as_deref(), Some("write"));
+        assert_eq!(e.len(), 3);
+    }
+
+    #[test]
+    fn reads_nip65_sets() {
+        let me = Keys::generate();
+        let list = EventBuilder::new(Kind::RelayList, "")
+            .tags(tags(&[
+                ("wss://a.example", None),
+                ("wss://b.example", Some("read")),
+                ("wss://c.example", Some("write")),
+            ]))
+            .finalize(&me)
+            .unwrap();
+        let (write, read) = nip65_sets(&list);
+        assert_eq!(write, vec!["wss://a.example", "wss://c.example"]);
+        assert_eq!(read, vec!["wss://a.example", "wss://b.example"]);
+    }
+
+    #[test]
+    fn relay_tag_lists() {
+        let t = vec![Tag::parse(["relay", "wss://dm.example"]).unwrap()];
+        assert_eq!(edit_relay_tags(&t, "wss://dm2.example", true).len(), 2);
+        assert!(edit_relay_tags(&t, "wss://dm.example/", false).is_empty(), "trailing slash ignored");
     }
 }

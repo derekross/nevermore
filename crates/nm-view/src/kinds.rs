@@ -76,7 +76,7 @@ pub fn imeta_shapes(e: &Event) -> Vec<(String, f32)> {
             let (w, h) = dim.split_once('x')?;
             let (w, h) = (w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?);
             // Sizes are whatever the author's app wrote: only believable ones.
-            (w >= 1.0 && h >= 1.0 && w <= 100_000.0 && h <= 100_000.0).then(|| (url, w / h))
+            (w >= 1.0 && h >= 1.0 && w <= 100_000.0 && h <= 100_000.0).then_some((url, w / h))
         })
         .take(16)
         .collect()
