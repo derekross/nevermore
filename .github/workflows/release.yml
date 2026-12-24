@@ -217,3 +217,54 @@ jobs:
           ls -la out
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --generate-notes --title "Nevermore $TAG" \
             || gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  # The AUR packages, pointed at the release above. Does nothing until the
+  # AUR_SSH_KEY secret exists (the private half of a key on the AUR account
+  # that maintains them), with the public name and address for its commits in
+  # the repository variables AUR_NAME and AUR_EMAIL.
+  aur:
+    needs: release
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:latest
+    env:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+      AUR_NAME: ${{ vars.AUR_NAME }}
+      AUR_EMAIL: ${{ vars.AUR_EMAIL }}
+    steps:
+      - name: Install what it needs
+        if: env.AUR_SSH_KEY != ''
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git openssh
+          useradd -m builder
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.AUR_SSH_KEY != ''
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Update the recipes and push them
+        if: env.AUR_SSH_KEY != ''
+        run: |
+          set -euo pipefail
+          [ -n "$AUR_NAME" ] && [ -n "$AUR_EMAIL" ] || { echo "set the AUR_NAME and AUR_EMAIL variables"; exit 1; }
+          # makepkg won't run as root.
+          chown -R builder: packaging/aur
+          su builder -c "packaging/aur/update.sh '${TAG#v}'"
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          (umask 077; printf '%s\n' "$AUR_SSH_KEY" > "$keys/key")
+          echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > "$keys/hosts"
+          export GIT_SSH_COMMAND="ssh -i $keys/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$keys/hosts"
+          for package in nevermore nevermore-bin; do
+            git clone "ssh://aur@aur.archlinux.org/$package.git" "$keys/$package"
+            cp packaging/aur/$package/{PKGBUILD,.SRCINFO} "$keys/$package/"
+            cd "$keys/$package"
+            git add PKGBUILD .SRCINFO
+            if git diff --cached --quiet; then echo "$package is up to date"; else
+              git -c user.name="$AUR_NAME" -c user.email="$AUR_EMAIL" commit -m "Version ${TAG#v}"
+              # The AUR only takes the master branch.
+              git push origin HEAD:master
+            fi
+            cd "$GITHUB_WORKSPACE"
+          done

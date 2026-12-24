@@ -1,6 +1,6 @@
 pkgbase = nevermore
 	pkgdesc = An assistant powered Nostr desktop client with columns and web of trust
-	pkgver = 1.0.14
+	pkgver = 1.0.20
 	pkgrel = 1
 	url = https://github.com/derekross/nevermore
 	arch = x86_64
@@ -27,7 +27,7 @@ pkgbase = nevermore
 	optdepends = opencode: the assistant with a local model
 	options = !lto
 	options = !debug
-	source = nevermore-1.0.14.tar.gz::https://github.com/derekross/nevermore/archive/refs/tags/v1.0.14.tar.gz
-	sha256sums = a38f584eb94f2ff465db65f1857e53bb37c99b78ecfadcefb4408583e6c6f6f4
+	source = nevermore-1.0.20.tar.gz::https://github.com/derekross/nevermore/archive/refs/tags/v1.0.20.tar.gz
+	sha256sums = e829cabb5b2c7e0d5d0133903ac7dfd3bf79f53cf52d6839a60456214fcd9767
 
 pkgname = nevermore

@@ -1,8 +1,10 @@
 # How Nevermore for Android is listed on Zapstore. Published with zsp
-# (https://github.com/zapstore/zsp), by hand, after a signed release build:
-#   ./build-core.sh && ./gradlew assembleRelease && zsp publish
+# (https://github.com/zapstore/zsp), by hand, once the release workflow has
+# put the signed app on the GitHub release:
+#   zsp check && zsp publish
 repository: https://github.com/derekross/nevermore
-release_source: ./app/build/outputs/apk/release/app-release.apk
+release_source: https://github.com/derekross/nevermore
+match: '^Nevermore-.*-android-arm64\.apk$'
 
 name: Nevermore
 summary: A Nostr client built around decks of columns

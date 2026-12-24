@@ -2,7 +2,7 @@
 # Builds a tagged release from source. packaging/arch in the Nevermore
 # repository builds a local checkout instead.
 pkgname=nevermore
-pkgver=1.0.14
+pkgver=1.0.20
 pkgrel=1
 pkgdesc="An assistant powered Nostr desktop client with columns and web of trust"
 arch=('x86_64' 'aarch64')
@@ -22,7 +22,7 @@ optdepends=(
 )
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('a38f584eb94f2ff465db65f1857e53bb37c99b78ecfadcefb4408583e6c6f6f4')
+sha256sums=('e829cabb5b2c7e0d5d0133903ac7dfd3bf79f53cf52d6839a60456214fcd9767')
 
 prepare() {
   cd "$pkgname-$pkgver"

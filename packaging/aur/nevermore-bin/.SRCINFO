@@ -1,6 +1,6 @@
 pkgbase = nevermore-bin
 	pkgdesc = An assistant powered Nostr desktop client with columns and web of trust (prebuilt)
-	pkgver = 1.0.14
+	pkgver = 1.0.20
 	pkgrel = 1
 	url = https://github.com/derekross/nevermore
 	arch = x86_64
@@ -21,11 +21,11 @@ pkgbase = nevermore-bin
 	optdepends = pipewire-alsa: audio rooms and voice notes through PipeWire
 	optdepends = claude-code: the assistant (or OpenCode)
 	optdepends = opencode: the assistant with a local model
-	provides = nevermore=1.0.14
+	provides = nevermore=1.0.20
 	conflicts = nevermore
 	options = !strip
 	options = !debug
-	source = https://github.com/derekross/nevermore/releases/download/v1.0.14/nevermore-1.0.14.r245.g1d782bd-1-x86_64.pkg.tar.zst
-	sha256sums = b25e6801e5a719cfdbd992f96b4bee8e377c05bdfca7754a4e78fff891d4c0d9
+	source = https://github.com/derekross/nevermore/releases/download/v1.0.20/nevermore-1.0.20.r263.gf16678d-1-x86_64.pkg.tar.zst
+	sha256sums = 6bfb88ad5eb44224d5cfcf0abfeee8f4a52504ce6681d381bc7e2720a285cec1
 
 pkgname = nevermore-bin

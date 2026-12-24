@@ -3,8 +3,8 @@
 # against the Qt and OpenSSL that Arch had on release day; if an update of
 # those breaks it before the next release, use the nevermore package.
 pkgname=nevermore-bin
-pkgver=1.0.14
-_build=r245.g1d782bd
+pkgver=1.0.20
+_build=r263.gf16678d
 pkgrel=1
 pkgdesc="An assistant powered Nostr desktop client with columns and web of trust (prebuilt)"
 arch=('x86_64')
@@ -25,7 +25,7 @@ provides=("nevermore=$pkgver")
 conflicts=('nevermore')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/nevermore-$pkgver.$_build-1-x86_64.pkg.tar.zst")
-sha256sums=('b25e6801e5a719cfdbd992f96b4bee8e377c05bdfca7754a4e78fff891d4c0d9')
+sha256sums=('6bfb88ad5eb44224d5cfcf0abfeee8f4a52504ce6681d381bc7e2720a285cec1')
 
 package() {
   cp -r --no-preserve=ownership usr "$pkgdir/"
