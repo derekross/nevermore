@@ -126,14 +126,17 @@ fun Shell() {
                             is Screen.EditDecks -> DeckEditor()
                             is Screen.NewRoom -> NewRoomScreen()
                             is Screen.Drafts -> Titled("Drafts") {
-                                DraftList("", Modifier.fillMaxSize()) { d ->
-                                    // It opens as what it is: a note, a reply or a quote.
+                                // It opens as what it is: a note, a reply, a quote or an article.
+                                DraftList(
+                                    "", Modifier.fillMaxSize(),
+                                    article = { a -> session.back(); session.open(Screen.WriteArticle(draft = a)) },
+                                ) { d ->
                                     session.back()
                                     session.open(Screen.Write(d.replyTo, d.quoting, d))
                                 }
                             }
                             is Screen.EditProfile -> EditProfileScreen()
-                            is Screen.WriteArticle -> ArticleWriter(screen.edit, screen.body)
+                            is Screen.WriteArticle -> ArticleWriter(screen.edit, screen.body, screen.draft)
                             is Screen.People -> PeopleScreen(screen.pubkey, screen.followers)
                             is Screen.Stream -> StreamScreen(screen.address)
                             is Screen.Article -> ArticleScreen(screen.at)

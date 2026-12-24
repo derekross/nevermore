@@ -126,14 +126,19 @@ impl Core {
     /// Save a draft locally (encrypted database only). Gives it an address
     /// if it has none yet.
     pub async fn save_draft(&self, mut draft: ArticleDraft) -> Result<ArticleDraft, CoreError> {
-        let scope = self.drafts_scope().await?;
         if draft.d.trim().is_empty() {
             draft.d = slug(&draft.title);
         }
         draft.saved_at = Timestamp::now().as_secs();
-        let json = serde_json::to_string(&draft).map_err(|e| CoreError::Publish(e.to_string()))?;
-        self.store.set_value(&scope, &draft.d, &json).await.map_err(|e| CoreError::Publish(e.to_string()))?;
+        self.keep_draft(&draft).await?;
         Ok(draft)
+    }
+
+    /// Store a draft as it is, with the time it already has.
+    async fn keep_draft(&self, draft: &ArticleDraft) -> Result<(), CoreError> {
+        let scope = self.drafts_scope().await?;
+        let json = serde_json::to_string(draft).map_err(|e| CoreError::Publish(e.to_string()))?;
+        self.store.set_value(&scope, &draft.d, &json).await.map_err(|e| CoreError::Publish(e.to_string()))
     }
 
     /// Your local drafts, most recently saved first.
@@ -173,7 +178,8 @@ impl Core {
     }
 
     /// Drafts saved on your relays (from other devices): opened through
-    /// your signer and kept locally when newer than the local copy.
+    /// your signer and kept locally when newer than the local copy. The
+    /// signer isn't asked about ones already here.
     pub async fn fetch_relay_drafts(self: &Arc<Self>) -> usize {
         let Some(signer) = self.signer.read().await.clone() else { return 0 };
         let me = signer.account();
@@ -184,16 +190,22 @@ impl Core {
         let Ok(found) = self.ask(filter, Duration::from_secs(8)).await else { return 0 };
         let mut added = 0;
         for wrap in found.into_iter().filter(|w| !w.content.is_empty()).take(50) {
+            let Some(at) = wrap.tags.identifier().map(|s| s.to_string()) else { continue };
+            let saved_at = wrap.created_at.as_secs();
+            if self.draft(&at).await.is_some_and(|local| local.saved_at >= saved_at) {
+                continue;
+            }
             let Ok(json) = signer.nip44_decrypt(&me, &wrap.content).await else { continue };
             let Some(mut d) = UnsignedEvent::from_json(&json).ok().and_then(|u| ArticleDraft::from_unsigned(&u)) else {
                 continue;
             };
-            if d.d.is_empty() || d.title.len() > 1000 {
+            if d.d != at || d.title.len() > 1000 {
                 continue;
             }
-            d.saved_at = wrap.created_at.as_secs();
-            let newer = self.draft(&d.d).await.is_none_or(|local| local.saved_at < d.saved_at);
-            if newer && self.save_draft(d).await.is_ok() {
+            // Kept with the wrap's time: the next fetch skips it, and a
+            // newer copy from another device still replaces it.
+            d.saved_at = saved_at;
+            if self.keep_draft(&d).await.is_ok() {
                 added += 1;
             }
         }

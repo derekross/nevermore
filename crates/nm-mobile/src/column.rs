@@ -108,6 +108,9 @@ pub struct Counts {
     /// Your reaction ("" if none) and its event, to take it back.
     pub mine: String,
     pub mine_id: String,
+    /// The picture of a custom emoji reaction of yours (":code:"); "" if it
+    /// isn't one, or if only people you don't follow named the picture.
+    pub mine_image: String,
     pub reposted: bool,
 }
 
@@ -269,9 +272,19 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
             zap_sats: e.zap_sats,
             mine: e.mine.as_ref().map(|(face, _)| face.clone()).unwrap_or_default(),
             mine_id: e.mine.as_ref().map(|(_, id)| id.to_hex()).unwrap_or_default(),
+            mine_image: mine_image(e),
             reposted: e.reposted,
         }),
     }
+}
+
+fn mine_image(e: &nm_core::Engagement) -> String {
+    e.mine
+        .as_ref()
+        .and_then(|(face, _)| e.images.get(face))
+        .filter(|(_, trusted)| *trusted)
+        .map(|(url, _)| url.clone())
+        .unwrap_or_default()
 }
 
 /// Told when an open column's rows change. Called from a background thread,

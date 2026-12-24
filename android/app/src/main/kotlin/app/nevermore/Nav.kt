@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import uniffi.nm_mobile.Decks
+import uniffi.nm_mobile.ArticleText
 import uniffi.nm_mobile.Draft
 import uniffi.nm_mobile.Mobile
 import uniffi.nm_mobile.NoteRef
@@ -34,7 +35,7 @@ sealed interface Screen {
     data object NewRoom : Screen
     data object EditProfile : Screen
     /** Write an article; `edit`: the address of one of yours to edit. */
-    data class WriteArticle(val edit: String = "", val body: String = "") : Screen
+    data class WriteArticle(val edit: String = "", val body: String = "", val draft: ArticleText? = null) : Screen
     data class People(val pubkey: String, val followers: Boolean) : Screen
     /** A live stream or audio room: its address (30311:key:d) or link. */
     data class Stream(val address: String) : Screen

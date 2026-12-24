@@ -164,7 +164,7 @@ private fun short(n: UInt): String = if (n == 0u) "" else if (n < 1000u) "$n" el
 /** One of the buttons under a note. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun RowScope.Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, emoji: String = "", done: String = "", onClick: () -> Unit) {
+private fun RowScope.Act(icon: String, label: String, count: String, on: Boolean, enabled: Boolean, onLong: (() -> Unit)? = null, emoji: String = "", picture: String = "", done: String = "", onClick: () -> Unit) {
     Row(
         // An equal share of the row each: a fixed width left the last one
         // (Zap) with what remained, which on a narrow phone was very little.
@@ -179,7 +179,8 @@ private fun RowScope.Act(icon: String, label: String, count: String, on: Boolean
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Your own reaction shows as the emoji you used.
-        if (emoji.isNotEmpty()) Text(emoji, style = MaterialTheme.typography.titleMedium)
+        if (picture.isNotEmpty()) AsyncImage(picture, null, Modifier.size(23.dp), contentScale = ContentScale.Fit)
+        else if (emoji.isNotEmpty()) Text(emoji, style = MaterialTheme.typography.titleMedium)
         else Icon(icon, if (on) Skin.accent else Skin.muted, 23.dp, filled = on && icon == Glyph.heart)
         if (count.isNotEmpty()) {
             Text(" $count", color = if (on) Skin.accent else Skin.muted, style = MaterialTheme.typography.labelLarge)
@@ -284,7 +285,9 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                     val mine = c?.mine?.isNotEmpty() == true
                     val reaction = liked ?: c?.mine ?: ""
                     val isLiked = reaction.isNotEmpty()
-                    // A plain like is the heart; a custom emoji (":name:") has no picture here.
+                    // A plain like is the heart; a custom emoji (":name:") is its
+                    // picture, or the heart if that isn't known.
+                    val picture = if (liked == null) c?.mineImage ?: "" else ""
                     val emoji = reaction.takeIf { it != "+" && !it.startsWith(":") } ?: ""
                     val likes = (c?.reactions ?: 0u).toInt() + (if (isLiked) 1 else 0) - (if (mine) 1 else 0)
                     val isReposted = reposted || c?.reposted == true
@@ -295,7 +298,7 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                         Act(Glyph.reply, "Reply", short((c?.replies ?: 0u)), false, true) { session.open(Screen.Write(row.ref())) }
                         Act(Glyph.repost, "Repost", short(reposts.toUInt()), isReposted, !isReposted, done = "reposted") { asking = true }
                         // Hold for other reactions.
-                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }, emoji = emoji, done = "liked") {
+                        Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }, emoji = emoji, picture = picture, done = "liked") {
                             val like = !isLiked
                             // A tap sends your first reaction (Settings › Posting & alerts).
                             val first = session.prefs?.reactions?.firstOrNull() ?: "+"

@@ -57,6 +57,10 @@ async fn drafts_travel_and_publishing_clears_them() {
     assert_eq!(desktop.fetch_relay_drafts().await, 1);
     let found = desktop.draft(&draft.d).await.unwrap();
     assert_eq!(found.body, "Draft body");
+    // Kept with the time it was saved over there, so asking again finds
+    // nothing newer and doesn't go back to the signer.
+    assert_eq!(found.saved_at, wrap.created_at.as_secs());
+    assert_eq!(desktop.fetch_relay_drafts().await, 0);
 
     // Publish from there: same address; the relay draft is blanked and
     // the local one gone.

@@ -86,7 +86,7 @@ fun rememberPictureUpload(failed: (String) -> Unit, done: (String) -> Unit): Pai
  * published articles. Leaving keeps what you wrote as a draft on this phone.
  */
 @Composable
-fun ArticleWriter(edit: String, seed: String = "") {
+fun ArticleWriter(edit: String, seed: String = "", draft: ArticleText? = null) {
     val session = LocalSession.current
     val context = LocalContext.current
     var d by remember { mutableStateOf("") }
@@ -126,6 +126,7 @@ fun ArticleWriter(edit: String, seed: String = "") {
     }
     BackHandler(onBack = leave)
     LaunchedEffect(edit) {
+        if (draft != null) load(draft)
         if (edit.isNotEmpty()) {
             runCatching { session.core.articleToEdit(edit) }.onSuccess { load(it) }.onFailure { error = it.said("Couldn't open that article") }
             busy = false
