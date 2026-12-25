@@ -50,8 +50,15 @@ export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LINUXDEPLOY_OUTPUT_VERSION="$version"
 export OUTPUT="out/Nevermore-$version-x86_64.AppImage"
 
+# Lets AppImageUpdate and similar tools fetch the next release (they download
+# only what changed, using the .zsync file published next to the AppImage).
+export LDAI_UPDATE_INFORMATION="gh-releases-zsync|derekross|nevermore|latest|Nevermore-*-x86_64.AppImage.zsync"
+
 cp dist/nevermore.svg "$work/nevermore.svg"
 appdir="$work/AppDir"
+metainfo=io.github.derekross.nevermore.metainfo.xml
+mkdir -p "$appdir/usr/share/metainfo"
+sed "s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" "dist/$metainfo" > "$appdir/usr/share/metainfo/$metainfo"
 "$work/tools/linuxdeploy-x86_64.AppImage" \
     --appdir "$appdir" \
     --executable target/release/nevermore \
@@ -72,5 +79,7 @@ for d in multimedia wayland-shell-integration wayland-decoration-client wayland-
 done
 [ -d "$appdir/usr/plugins/multimedia" ] || { echo "Qt Multimedia's plugins are missing"; exit 1; }
 "$work/tools/linuxdeploy-x86_64.AppImage" --appdir "$appdir" "${extra[@]}" --output appimage
+# The .zsync file is written to the current directory.
+mv "${OUTPUT##*/}.zsync" out/
 
-ls -la "$OUTPUT"
+ls -la "$OUTPUT" "$OUTPUT.zsync"

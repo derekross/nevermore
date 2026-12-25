@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software catalogs show about Nevermore. packaging/appimage/build.sh
+     fills in the version and date and puts it in the AppImage. The
+     screenshot is read from its address, so that file has to stay there. -->
+<component type="desktop-application">
+  <id>io.github.derekross.nevermore</id>
+  <name>Nevermore</name>
+  <summary>Nostr client with columns and a web of trust</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Nevermore is a Nostr desktop client built around columns: notes, conversations, notifications, articles, searches, or any custom column you build. Decks group columns and sync between your devices, encrypted to you.</p>
+    <p>A web of trust decides what gets through: spam from strangers is collapsed, never deleted, with the reason shown. An optional assistant can build columns from a description and summarize your network, and anything it proposes waits for your approval.</p>
+  </description>
+  <launchable type="desktop-id">nevermore.desktop</launchable>
+  <url type="homepage">https://github.com/derekross/nevermore</url>
+  <url type="bugtracker">https://github.com/derekross/nevermore/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Columns in the Gothic skin</caption>
+      <image>https://raw.githubusercontent.com/derekross/nevermore/main/docs/screenshots/deck-gothic.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
