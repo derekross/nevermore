@@ -60,10 +60,10 @@ Rectangle {
                             id: tabRow
                             anchors.centerIn: parent
                             spacing: 6
-                            Label { text: tab.index + 1; anchors.verticalCenter: parent.verticalCenter }
+                            Label { textFormat: Text.PlainText; text: tab.index + 1; anchors.verticalCenter: parent.verticalCenter }
                             DeckFace { anchors.verticalCenter: parent.verticalCenter; deck: tab.modelData; initials: false; size: 14
                                 color: tab.index === bar.currentDeck ? Skin.onAccent : Skin.textMuted }
-                            Label { text: tab.modelData.name.toLowerCase(); anchors.verticalCenter: parent.verticalCenter }
+                            Label { textFormat: Text.PlainText; text: tab.modelData.name.toLowerCase(); anchors.verticalCenter: parent.verticalCenter }
                         }
                     }
                 }
