@@ -17,6 +17,7 @@ pub mod colform;
 pub mod compose;
 pub mod conversation;
 mod crowd;
+pub mod deck_icons;
 pub mod decks;
 mod deletions;
 pub mod describe;

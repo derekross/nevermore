@@ -3395,7 +3395,6 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "dirs",
- "emojis",
  "libc",
  "nm-core",
  "nm-keyring",
@@ -3543,6 +3542,7 @@ dependencies = [
 name = "nm-view"
 version = "1.0.21"
 dependencies = [
+ "emojis",
  "futures-util",
  "nm-core",
  "nm-keyring",

@@ -173,6 +173,10 @@ pub fn builtin_spec(feed: &str) -> Option<FeedSpec> {
 pub struct Deck {
     pub id: String,
     pub name: String,
+    /// What stands for it (see [`crate::deck_icons`]); empty = automatic.
+    /// Kept as it came, even if this version doesn't know the icon.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     pub columns: Vec<Column>,
 }
 
@@ -189,6 +193,7 @@ impl Default for Decks {
             decks: vec![Deck {
                 id: new_id(),
                 name: "Home".into(),
+                icon: String::new(),
                 columns: vec![
                     Column::builtin("notes", "Notes", "New posts from people you follow"),
                     Column::builtin("conversations", "Conversations", "Replies from people you follow"),
@@ -852,6 +857,17 @@ fn welcome_tags(events: &[Event], limit: usize) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::feedspec::presets;
+
+    #[test]
+    fn decks_from_before_icons_load_and_unknown_icons_stay() {
+        let old = r#"{"active":0,"decks":[{"id":"a","name":"Home","columns":[]}]}"#;
+        let mut decks: Decks = serde_json::from_str(old).unwrap();
+        assert_eq!(decks.decks[0].icon, "");
+        assert_eq!(serde_json::to_string(&decks).unwrap(), old);
+        decks.decks[0].icon = "icon:from-the-future".into();
+        let json = serde_json::to_string(&decks.sanitize()).unwrap();
+        assert_eq!(serde_json::from_str::<Decks>(&json).unwrap().decks[0].icon, "icon:from-the-future");
+    }
 
     #[test]
     fn welcome_tags_count_people_not_posts() {

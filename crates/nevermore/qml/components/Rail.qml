@@ -25,12 +25,6 @@ Rectangle {
     signal navigate(string target)
     signal deckSelected(int index)
     signal deckMenuRequested()
-    /// A deck's button: the first letters of its first two words (an emoji
-    /// is two characters here, and half of one draws as a broken box).
-    function initials(name) {
-        return name.trim().split(/\s+/).slice(0, 2).map(w => (w.match(/^[\uD800-\uDBFF][\uDC00-\uDFFF]/) || [w.charAt(0)])[0]).join("").toUpperCase() || "?"
-    }
-
     implicitWidth: Skin.chrome === "floatingRail" ? 60 : 64
     color: Skin.rail
     radius: Skin.chrome === "floatingRail" ? 30 : 0
@@ -111,15 +105,16 @@ Rectangle {
                     border.width: deckButton.visualFocus ? 2 : deckButton.current ? 1 : 0
                     border.color: deckButton.visualFocus ? Skin.link : Skin.lineActive
                 }
-                contentItem: Text {
-                    textFormat: Text.PlainText
-                    text: rail.initials(deckButton.modelData.name)
-                    color: deckButton.current || deckButton.hovered ? Skin.text : Skin.textMuted
-                    font.family: Skin.bodyFont
-                    font.pixelSize: 13
-                    font.weight: deckButton.current ? Font.DemiBold : Font.Normal
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                // Its own menu: what's in it is about the deck showing.
+                TapHandler { acceptedButtons: Qt.RightButton
+                    onTapped: { if (!deckButton.current) rail.deckSelected(deckButton.index); rail.deckMenuRequested() } }
+                contentItem: Item {
+                    DeckFace {
+                        anchors.centerIn: parent
+                        deck: deckButton.modelData
+                        color: deckButton.current || deckButton.hovered ? Skin.text : Skin.textMuted
+                        bold: deckButton.current
+                    }
                 }
             }
         }

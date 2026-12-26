@@ -161,6 +161,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
   sources, filters (languages, content warnings), sort, discovery services and the rule came along.
 - [ ] Semantic filter on a column (downloads a ~30 MB model on first use).
 - [ ] Decks: create, switch (`Ctrl+Tab`), and they sync to a second device (NIP-78).
+- [ ] Deck icons: ⋯ (or right-click a deck) › Change icon… picks a line icon, an emoji, initials or automatic (a house
+  for Home); it shows on the rail, the Omarchy bar and the phone, and syncs.
 - [ ] Search: local first, then search relays; keep results as a column.
 - [ ] Profile tabs, including the optional ones (Curation, Live & video, Builder, Market & events).
 

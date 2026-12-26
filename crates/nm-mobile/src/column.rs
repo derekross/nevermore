@@ -23,6 +23,9 @@ pub struct Decks {
 pub struct Deck {
     pub id: String,
     pub name: String,
+    /// The icon chosen for it (empty: automatic), and what to draw.
+    pub icon: String,
+    pub face: crate::decks::DeckFace,
     pub columns: Vec<Column>,
 }
 

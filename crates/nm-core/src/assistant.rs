@@ -1240,7 +1240,12 @@ impl Core {
                     ));
                 }
                 let mut decks = self.decks().await;
-                decks.decks.push(crate::decks::Deck { id: crate::decks::new_id(), name: name.clone(), columns: cols });
+                decks.decks.push(crate::decks::Deck {
+                    id: crate::decks::new_id(),
+                    name: name.clone(),
+                    icon: String::new(),
+                    columns: cols,
+                });
                 decks.active = decks.decks.len() - 1;
                 self.save_decks(decks).await?;
                 let _ = self.events.send(CoreEvent::DecksChanged);

@@ -2,12 +2,79 @@
 //! change here is saved and synced like one made on the desktop. Columns
 //! are built by hand here (the desktop can also ask the assistant).
 
+use nm_core::deck_icons;
 use nm_core::decks::{Column as SavedColumn, Deck as SavedDeck, Decks as SavedDecks};
 use nm_core::feedspec::{FeedSpec, Query, Replies, Sort};
 use nm_core::nostr_sdk::prelude::*;
 
 use crate::column::{Column, Deck, Decks};
 use crate::{Mobile, MobileError, failed};
+
+/// What to draw for a deck.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum DeckFace {
+    /// A line icon: stroke paths on a 24×24 grid.
+    Line {
+        path: String,
+    },
+    Emoji {
+        emoji: String,
+    },
+    Initials {
+        letters: String,
+    },
+}
+
+fn face(name: &str, icon: &str) -> DeckFace {
+    match deck_icons::shown(name, icon) {
+        deck_icons::Shown::Line(i) => DeckFace::Line { path: i.path.into() },
+        deck_icons::Shown::Emoji(emoji) => DeckFace::Emoji { emoji },
+        deck_icons::Shown::Initials(letters) => DeckFace::Initials { letters },
+    }
+}
+
+/// A line icon a deck can have.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DeckIcon {
+    /// What `DeckEdit::SetDeckIcon` takes.
+    pub icon: String,
+    pub label: String,
+    pub path: String,
+}
+
+/// Line icons for decks matching `query` (all of them when it's empty).
+#[uniffi::export]
+pub fn deck_icons(query: String) -> Vec<DeckIcon> {
+    deck_icons::search(&query)
+        .into_iter()
+        .map(|i| DeckIcon { icon: format!("icon:{}", i.name), label: i.label.into(), path: i.path.into() })
+        .collect()
+}
+
+/// A standard emoji and its name.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StandardEmoji {
+    pub emoji: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EmojiGroup {
+    pub title: String,
+    pub emoji: Vec<StandardEmoji>,
+}
+
+/// Standard emoji matching `query`, by group (all of them when it's empty).
+#[uniffi::export]
+pub fn emoji_groups(query: String) -> Vec<EmojiGroup> {
+    nm_view::emoji::find(&query)
+        .into_iter()
+        .map(|(title, found)| EmojiGroup {
+            title: title.into(),
+            emoji: found.into_iter().map(|(e, n)| StandardEmoji { emoji: e.into(), name: n.into() }).collect(),
+        })
+        .collect()
+}
 
 pub(crate) fn shown(saved: &SavedDecks) -> Decks {
     Decks {
@@ -18,6 +85,8 @@ pub(crate) fn shown(saved: &SavedDecks) -> Decks {
             .map(|d| Deck {
                 id: d.id.clone(),
                 name: d.name.clone(),
+                icon: d.icon.clone(),
+                face: face(&d.name, &d.icon),
                 columns: d
                     .columns
                     .iter()
@@ -70,6 +139,12 @@ pub enum DeckEdit {
     RenameDeck {
         deck: String,
         name: String,
+    },
+    /// `icon`: one of `deck_icons`, "emoji:<emoji>", "initials", or empty
+    /// for automatic.
+    SetDeckIcon {
+        deck: String,
+        icon: String,
     },
     DeleteDeck {
         deck: String,
@@ -319,7 +394,12 @@ fn apply(decks: &mut SavedDecks, edit: DeckEdit) -> Result<(), MobileError> {
             if name.is_empty() {
                 return Err(no("Give the deck a name"));
             }
-            decks.decks.push(SavedDeck { id: nm_core::decks::new_id(), name: name.into(), columns: Vec::new() });
+            decks.decks.push(SavedDeck {
+                id: nm_core::decks::new_id(),
+                name: name.into(),
+                icon: String::new(),
+                columns: Vec::new(),
+            });
         }
         DeckEdit::RenameDeck { deck, name } => {
             let name = name.trim();
@@ -327,6 +407,12 @@ fn apply(decks: &mut SavedDecks, edit: DeckEdit) -> Result<(), MobileError> {
                 return Err(no("Give the deck a name"));
             }
             decks.decks.iter_mut().find(|d| d.id == deck).ok_or_else(|| no("That deck is gone"))?.name = name.into();
+        }
+        DeckEdit::SetDeckIcon { deck, icon } => {
+            if !deck_icons::valid(&icon) {
+                return Err(no("That can't be a deck's icon"));
+            }
+            decks.decks.iter_mut().find(|d| d.id == deck).ok_or_else(|| no("That deck is gone"))?.icon = icon;
         }
         DeckEdit::DeleteDeck { deck } => {
             if decks.decks.len() <= 1 {
@@ -481,7 +567,12 @@ mod tests {
 
     fn two_decks() -> SavedDecks {
         let mut decks = SavedDecks::default();
-        decks.decks.push(SavedDeck { id: "second".into(), name: "Second".into(), columns: Vec::new() });
+        decks.decks.push(SavedDeck {
+            id: "second".into(),
+            name: "Second".into(),
+            icon: String::new(),
+            columns: Vec::new(),
+        });
         decks
     }
 
@@ -504,6 +595,25 @@ mod tests {
         let widget = DeckEdit::AddColumn { deck: home, kind: "widget".into(), value: "trending".into() };
         apply(&mut decks, widget).unwrap();
         assert_eq!(decks.decks[0].columns.last().unwrap().feed, "widget:trending");
+    }
+
+    #[test]
+    fn a_deck_takes_an_icon_and_keeps_it_when_renamed() {
+        let mut decks = two_decks();
+        let set = |icon: &str| DeckEdit::SetDeckIcon { deck: "second".into(), icon: icon.into() };
+        apply(&mut decks, set("icon:music")).unwrap();
+        apply(&mut decks, DeckEdit::RenameDeck { deck: "second".into(), name: "Tunes".into() }).unwrap();
+        assert!(apply(&mut decks, set("icon:nope")).is_err());
+        assert_eq!(decks.decks[1].icon, "icon:music");
+        let seen = shown(&decks);
+        assert!(matches!(seen.decks[0].face, DeckFace::Line { .. }), "Home gets a house");
+        assert!(matches!(seen.decks[1].face, DeckFace::Line { .. }));
+        apply(&mut decks, set("emoji:🎵")).unwrap();
+        assert!(matches!(&shown(&decks).decks[1].face, DeckFace::Emoji { emoji } if emoji == "🎵"));
+        apply(&mut decks, set("")).unwrap();
+        assert!(matches!(&shown(&decks).decks[1].face, DeckFace::Initials { letters } if letters == "T"));
+        assert!(deck_icons("".into()).iter().all(|i| deck_icons::valid(&i.icon)));
+        assert_eq!(emoji_groups("".into()).len(), 9);
     }
 
     #[test]

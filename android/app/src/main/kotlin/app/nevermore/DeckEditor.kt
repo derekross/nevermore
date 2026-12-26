@@ -74,6 +74,8 @@ fun DeckEditor() {
     var adding by remember { mutableStateOf(false) }
     // What's being named: "deck:new", "deck:<id>" or "column:<id>".
     var naming by remember { mutableStateOf("") }
+    // The deck whose icon is being chosen.
+    var iconFor by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
     // The column being asked about before it is removed.
     var removing by remember { mutableStateOf("") }
@@ -116,11 +118,13 @@ fun DeckEditor() {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 decks.forEachIndexed { i, d ->
                     val on = i == session.active
-                    Text(
-                        d.name,
+                    Row(
                         Modifier.border(1.dp, if (on) Skin.accent else Skin.line).clickable { session.active = i }.padding(horizontal = 14.dp, vertical = 9.dp),
-                        color = if (on) Skin.text else Skin.muted, style = MaterialTheme.typography.labelLarge,
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (d.hasIcon) DeckMark(d.face, if (on) Skin.text else Skin.muted, 18.dp, Modifier.padding(end = 8.dp))
+                        Text(d.name, color = if (on) Skin.text else Skin.muted, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
                 Text(
                     "+ New deck",
@@ -131,6 +135,7 @@ fun DeckEditor() {
             if (deck != null) {
                 Row {
                     TextButton(enabled = !busy, onClick = { naming = "deck:${deck.id}" }) { Text("Rename deck") }
+                    TextButton(enabled = !busy, onClick = { iconFor = deck.id }) { Text("Change icon") }
                     if (decks.size > 1) TextButton(enabled = !busy, onClick = { deleting = true }) { Text("Delete deck", color = Skin.danger) }
                 }
                 HorizontalDivider()
@@ -271,6 +276,9 @@ fun DeckEditor() {
             confirmButton = { TextButton(onClick = { removing = ""; edit(DeckEdit.RemoveColumn(column.id)) }) { Text("Remove", color = Skin.danger) } },
             dismissButton = { TextButton(onClick = { removing = "" }) { Text("Keep") } },
         )
+    }
+    decks.find { it.id == iconFor }?.let { d ->
+        DeckIconSheet(d, { iconFor = "" }) { icon -> iconFor = ""; edit(DeckEdit.SetDeckIcon(d.id, icon)) }
     }
     if (deleting && deck != null) {
         AlertDialog(

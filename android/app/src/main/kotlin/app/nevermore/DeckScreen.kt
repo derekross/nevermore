@@ -80,7 +80,7 @@ fun DeckScreen() {
     Box(Modifier.fillMaxSize().statusBarsPadding().clipToBounds()) {
         // Each deck keeps its own place.
         if (deck.columns.isEmpty()) Column {
-            DeckName(deck.name)
+            DeckName(deck)
             Text("This deck has no columns yet.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else key(deck.id) {
             // Columns stay open while their deck is shown, so swiping back to
@@ -128,7 +128,7 @@ fun DeckScreen() {
                 color = MaterialTheme.colorScheme.background,
             ) {
                 Column {
-                    DeckName(deck.name)
+                    DeckName(deck)
                     PrimaryScrollableTabRow(
                         selectedTabIndex = pager.currentPage,
                         edgePadding = 8.dp,
@@ -180,9 +180,9 @@ fun DeckScreen() {
     }
 }
 
-/** The menu button and the deck's name: both open the menu. */
+/** The menu button, and the deck's icon and name: both open the menu. */
 @Composable
-private fun DeckName(name: String) {
+private fun DeckName(deck: uniffi.nm_mobile.Deck) {
     val session = LocalSession.current
     val scope = rememberCoroutineScope()
     Row(
@@ -190,6 +190,7 @@ private fun DeckName(name: String) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Glyph.menu, size = 24.dp, modifier = Modifier.padding(end = 14.dp).semantics { contentDescription = "Menu" })
-        Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (deck.hasIcon) DeckMark(deck.face, Skin.text, 24.dp, Modifier.padding(end = 10.dp))
+        Text(deck.name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

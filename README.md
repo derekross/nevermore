@@ -149,5 +149,6 @@ cargo test --workspace -- --ignored # end-to-end, needs `nak` for a local relay
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). The spam model in `crates/nm-trust/nspam` is
+MIT. See [LICENSE](LICENSE). Deck icons are from [Lucide](https://lucide.dev)
+(ISC, some MIT: `crates/nm-core/assets/LICENSE-lucide.txt`). The spam model in `crates/nm-trust/nspam` is
 Barry Deen's, also MIT.

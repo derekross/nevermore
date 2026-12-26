@@ -822,7 +822,7 @@ impl qobject::Actions {
     }
 
     pub fn emoji_json(&self, query: &QString) -> QString {
-        QString::from(crate::emoji::search(&query.to_string()).to_string().as_str())
+        QString::from(nm_view::emoji::search(&query.to_string()).to_string().as_str())
     }
 
     pub fn load_custom_emoji(self: Pin<&mut Self>) {

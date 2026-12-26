@@ -32,7 +32,12 @@ async fn decks_and_prefs_follow_you_to_another_device() {
     let mut col = Column::custom(presets::hashtag("nostr"));
     col.title = "Nostr talk".into();
     decks.decks[0].columns.push(col);
-    decks.decks.push(nm_core::decks::Deck { id: "x".into(), name: "Build".into(), columns: vec![] });
+    decks.decks.push(nm_core::decks::Deck {
+        id: "x".into(),
+        name: "Build".into(),
+        icon: "emoji:🛠️".into(),
+        columns: vec![],
+    });
     laptop.save_decks(decks).await.unwrap();
     let mut prefs = laptop.prefs().await;
     prefs.pow_badge_min = 24;
@@ -58,6 +63,7 @@ async fn decks_and_prefs_follow_you_to_another_device() {
     desktop.pull_synced().await;
     let d = desktop.decks().await;
     assert_eq!(d.decks.len(), 2);
+    assert_eq!(d.decks[1].icon, "emoji:🛠️");
     assert!(d.decks[0].columns.iter().any(|c| c.title == "Nostr talk"));
     assert_eq!(desktop.prefs().await.pow_badge_min, 24);
 
@@ -93,7 +99,12 @@ async fn decks_arrive_after_sign_in(own_relay: bool) {
     let laptop = device(&format!("laptop-{own_relay}"), &url, &link).await;
     tokio::time::sleep(Duration::from_secs(6)).await;
     let mut decks = laptop.decks().await;
-    decks.decks.push(nm_core::decks::Deck { id: "x".into(), name: "Build".into(), columns: vec![] });
+    decks.decks.push(nm_core::decks::Deck {
+        id: "x".into(),
+        name: "Build".into(),
+        icon: "emoji:🛠️".into(),
+        columns: vec![],
+    });
     laptop.save_decks(decks).await.unwrap();
     tokio::time::sleep(Duration::from_secs(8)).await;
 

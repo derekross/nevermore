@@ -12,7 +12,7 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qml_singleton]
-        /// [{id, name, columns: [{id, title, subtitle, key, shareable, shared, synced, imported}]}]
+        /// [{id, name, icon (as chosen), path | emoji | initials (what to draw), columns: [{id, title, subtitle, key, shareable, shared, synced, imported}]}]
         #[qproperty(QString, decks_json, cxx_name = "decksJson", READ, NOTIFY = changed)]
         #[qproperty(i32, active, READ, NOTIFY = changed)]
         /// True once this account's decks have been read.
@@ -80,6 +80,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "renameDeck"]
         fn rename_deck(self: Pin<&mut Decks>, index: i32, name: &QString);
+        /// `icon`: "icon:<name>" (see `iconsJson`), "emoji:<emoji>",
+        /// "initials", or "" for automatic.
+        #[qinvokable]
+        #[cxx_name = "setDeckIcon"]
+        fn set_deck_icon(self: Pin<&mut Decks>, id: &QString, icon: &QString);
+        /// Line icons for decks matching `query`: [{icon, label, path}].
+        #[qinvokable]
+        #[cxx_name = "iconsJson"]
+        fn icons_json(self: &Decks, query: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "removeDeck"]
         fn remove_deck(self: Pin<&mut Decks>, index: i32);
@@ -156,6 +165,7 @@ use std::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use nm_core::colform::ColumnForm;
+use nm_core::deck_icons;
 use nm_core::decks::{Column, Deck, Decks, Imported, builtin_spec, new_id};
 use nm_core::feedspec::presets;
 use serde_json::json;
@@ -184,9 +194,18 @@ fn decks_json(d: &Decks) -> String {
         .decks
         .iter()
         .map(|deck| {
+            let (path, emoji, initials) = match deck_icons::shown(&deck.name, &deck.icon) {
+                deck_icons::Shown::Line(i) => (i.path, String::new(), String::new()),
+                deck_icons::Shown::Emoji(e) => ("", e, String::new()),
+                deck_icons::Shown::Initials(letters) => ("", String::new(), letters),
+            };
             json!({
                 "id": deck.id,
                 "name": deck.name,
+                "icon": deck.icon,
+                "path": path,
+                "emoji": emoji,
+                "initials": initials,
                 "columns": deck.columns.iter().map(|c| json!({
                     "id": c.id,
                     "title": c.title,
@@ -282,7 +301,7 @@ impl qobject::Decks {
             return;
         }
         self.edit(move |d| {
-            d.decks.push(Deck { id: new_id(), name, columns: Vec::new() });
+            d.decks.push(Deck { id: new_id(), name, icon: String::new(), columns: Vec::new() });
             d.active = d.decks.len() - 1;
         });
     }
@@ -302,7 +321,7 @@ impl qobject::Decks {
             return;
         }
         self.edit(move |d| {
-            d.decks.push(Deck { id: new_id(), name, columns });
+            d.decks.push(Deck { id: new_id(), name, icon: String::new(), columns });
             d.active = d.decks.len() - 1;
         });
     }
@@ -316,6 +335,26 @@ impl qobject::Decks {
                 deck.name = name;
             }
         });
+    }
+
+    pub fn set_deck_icon(self: Pin<&mut Self>, id: &QString, icon: &QString) {
+        let (id, icon) = (id.to_string(), icon.to_string());
+        if !deck_icons::valid(&icon) {
+            return;
+        }
+        self.edit(move |d| {
+            if let Some(deck) = d.decks.iter_mut().find(|d| d.id == id) {
+                deck.icon = icon;
+            }
+        });
+    }
+
+    pub fn icons_json(&self, query: &QString) -> QString {
+        let icons: Vec<_> = deck_icons::search(&query.to_string())
+            .into_iter()
+            .map(|i| json!({ "icon": format!("icon:{}", i.name), "label": i.label, "path": i.path }))
+            .collect();
+        QString::from(&serde_json::Value::Array(icons).to_string())
     }
 
     pub fn remove_deck(self: Pin<&mut Self>, index: i32) {

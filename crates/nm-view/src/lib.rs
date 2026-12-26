@@ -5,6 +5,7 @@
 
 pub mod column;
 pub mod content;
+pub mod emoji;
 pub mod kinds;
 pub mod markdown;
 pub mod rows;

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -84,7 +85,10 @@ fun Menu() {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Decks", color = Skin.muted, style = MaterialTheme.typography.labelLarge)
-                    if (!unfolded) Text(current?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!unfolded) Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (current?.hasIcon == true) DeckMark(current.face, Skin.text, 20.dp, Modifier.padding(end = 10.dp))
+                        Text(current?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 Text(if (unfolded) "▾" else "▸", color = Skin.muted, style = MaterialTheme.typography.titleMedium)
             }
@@ -97,6 +101,7 @@ fun Menu() {
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    DeckMark(deck.face, if (on) Skin.text else Skin.muted, 22.dp, Modifier.padding(end = 12.dp).width(26.dp))
                     Text(deck.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = if (on) Skin.text else Skin.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${deck.columns.size}", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
                 }

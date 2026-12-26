@@ -16,7 +16,6 @@ mod clipboard;
 mod confirm;
 mod decks;
 mod editor;
-mod emoji;
 #[cfg(test)]
 mod fuzz;
 mod links;

@@ -39,25 +39,32 @@ Rectangle {
                     required property int index
                     required property var modelData
                     implicitHeight: 28
-                    implicitWidth: tabLabel.implicitWidth + 20
+                    implicitWidth: tabRow.implicitWidth + 20
                     focusPolicy: Qt.TabFocus
-                    Accessible.name: "Deck " + (index + 1) + ", " + modelData
+                    Accessible.name: "Deck " + (index + 1) + ", " + modelData.name
                     onClicked: bar.deckSelected(index)
                     background: Rectangle {
                         color: tab.index === bar.currentDeck ? Skin.accent : Skin.surfaceRaised
                         border.width: tab.visualFocus ? 2 : 0
                         border.color: Skin.link
                     }
-                    contentItem: Text {
-                        textFormat: Text.PlainText
-                        id: tabLabel
-                        text: (tab.index + 1) + " " + tab.modelData
-                        color: tab.index === bar.currentDeck ? Skin.onAccent : Skin.textMuted
-                        font.family: Skin.monoFont
-                        font.pixelSize: 12
-                        font.weight: tab.index === bar.currentDeck ? Font.DemiBold : Font.Normal
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                    contentItem: Item {
+                        component Label: Text {
+                            textFormat: Text.PlainText
+                            color: tab.index === bar.currentDeck ? Skin.onAccent : Skin.textMuted
+                            font.family: Skin.monoFont
+                            font.pixelSize: 12
+                            font.weight: tab.index === bar.currentDeck ? Font.DemiBold : Font.Normal
+                        }
+                        Row {
+                            id: tabRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Label { text: tab.index + 1; anchors.verticalCenter: parent.verticalCenter }
+                            DeckFace { anchors.verticalCenter: parent.verticalCenter; deck: tab.modelData; initials: false; size: 14
+                                color: tab.index === bar.currentDeck ? Skin.onAccent : Skin.textMuted }
+                            Label { text: tab.modelData.name.toLowerCase(); anchors.verticalCenter: parent.verticalCenter }
+                        }
                     }
                 }
             }

@@ -1,4 +1,4 @@
-//! Emoji for the composer's picker: every standard emoji by group, with
+//! Emoji for the pickers: every standard emoji by group, with
 //! words to search by. (Custom NIP-30 emoji come from your emoji list.)
 //! The set and its names come from the `emojis` crate (Unicode's own list);
 //! `EXTRA` adds our own search words on top.
@@ -118,21 +118,32 @@ fn all() -> &'static [(&'static str, Vec<Entry>)] {
 }
 
 /// Emoji matching `query` (every word must start one of its words), or all
-/// of them grouped when the query is empty: [{group, items: [{e, n}]}].
-pub fn search(query: &str) -> serde_json::Value {
+/// of them when it's empty: each group's title, with its (emoji, name)s.
+pub fn find(query: &str) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
     let asked: Vec<String> = split(query).collect();
-    let mut out = Vec::new();
-    for (group, entries) in all() {
-        let items: Vec<serde_json::Value> = entries
-            .iter()
-            .filter(|entry| asked.iter().all(|w| entry.words.iter().any(|n| n.starts_with(w.as_str()))))
-            .map(|entry| serde_json::json!({ "e": entry.emoji, "n": entry.name }))
-            .collect();
-        if !items.is_empty() {
-            out.push(serde_json::json!({ "group": group, "items": items }));
-        }
-    }
-    serde_json::Value::Array(out)
+    all()
+        .iter()
+        .map(|(group, entries)| {
+            let found = entries
+                .iter()
+                .filter(|entry| asked.iter().all(|w| entry.words.iter().any(|n| n.starts_with(w.as_str()))))
+                .map(|entry| (entry.emoji, entry.name))
+                .collect::<Vec<_>>();
+            (*group, found)
+        })
+        .filter(|(_, found)| !found.is_empty())
+        .collect()
+}
+
+/// The same as JSON: [{group, items: [{e, n}]}].
+pub fn search(query: &str) -> serde_json::Value {
+    find(query)
+        .into_iter()
+        .map(|(group, found)| {
+            let items: Vec<_> = found.into_iter().map(|(e, n)| serde_json::json!({ "e": e, "n": n })).collect();
+            serde_json::json!({ "group": group, "items": items })
+        })
+        .collect()
 }
 
 #[cfg(test)]

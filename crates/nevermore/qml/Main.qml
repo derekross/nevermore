@@ -246,7 +246,7 @@ Window {
         WorkspaceBar {
             Layout.fillWidth: true
             visible: Skin.chrome === "workspaceBar"
-            decks: root.deckList.map(d => d.name.toLowerCase())
+            decks: root.deckList
             currentDeck: Decks.active
             onDeckSelected: (i) => Decks.setActive(i)
             status: OmarchyTheme.themeName.length > 0 ? "theme: " + OmarchyTheme.themeName : ""
@@ -542,7 +542,8 @@ Window {
                 { label: "My profile", key: "", run: () => detail.open("nostr:" + Session.npub) },
                 { label: "Settings", key: "Ctrl+,", run: () => settingsPanel.open() },
                 { label: "New deck", key: "", run: () => prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) },
-                { label: "Rename this deck", key: "", run: () => { const d = root.deckList[Decks.active]; prompt.ask("Rename deck", d ? d.name : "", "Rename", (n) => Decks.renameDeck(Decks.active, n)) } }
+                { label: "Rename this deck", key: "", run: () => { const d = root.deckList[Decks.active]; prompt.ask("Rename deck", d ? d.name : "", "Rename", (n) => Decks.renameDeck(Decks.active, n)) } },
+                { label: "Change this deck's icon", key: "", run: () => deckIcon.ask(root.deckList[Decks.active]) }
             ]
             if (cur) {
                 if (cur.shareable) list.push({ label: "Edit column “" + cur.colTitle + "”", key: "e", run: () => columnBuilder.edit(cur.columnId) })
@@ -674,10 +675,23 @@ Window {
         PopItem { text: "New deck…"; onTriggered: prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) }
         PopItem { text: "Rename this deck…"
             onTriggered: { const d = root.deckList[Decks.active]; prompt.ask("Rename deck", d ? d.name : "", "Rename", (name) => Decks.renameDeck(Decks.active, name)) } }
+        PopItem { text: "Change icon…"; onTriggered: deckIcon.ask(root.deckList[Decks.active]) }
         PopItem { danger: true; text: "Delete this deck…"; enabled: root.deckList.length > 1
             onTriggered: { const d = root.deckList[Decks.active]; deleteConfirm.ask("Delete the “" + (d ? d.name : "") + "” deck?",
                 "Its columns are removed. Columns you shared stay shared.", "Delete", "", () => Decks.removeDeck(Decks.active)) } }
     }
+    DeckIconPicker { id: deckIcon }
+    // Test hooks: --open=deckicon[:emoji] picks one; --deckicons=a,b,… makes a deck with each.
+    Timer { interval: 700; repeat: true; running: root.arg("deckicons").length > 0 && Decks.loaded
+        onTriggered: {
+            const want = root.arg("deckicons").split(","), names = ["Music", "Rust dev", "Raven watch", "Bitcoin", "News"]
+            const at = want.findIndex((w, i) => !root.deckList[i + 1] || root.deckList[i + 1].icon !== w)
+            if (at < 0) stop()
+            else if (!root.deckList[at + 1]) Decks.addDeck(names[at % names.length])
+            else Decks.setDeckIcon(root.deckList[at + 1].id, want[at])
+        } }
+    Timer { interval: 2500; running: root.arg("open").startsWith("deckicon") && Decks.loaded
+        onTriggered: { deckIcon.ask(root.deckList[Decks.active]); if (root.arg("open").endsWith(":emoji")) deckIcon.show("emoji") } }
     ConfirmDialog { id: deleteConfirm }
     SignConfirmDialog {}
     // Undo for ✦ Refine: each column's form before its last refine (this
