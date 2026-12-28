@@ -737,7 +737,7 @@ fn trust_chip(card: nm_core::nm_trust::provider::TrustCard) -> (String, bool) {
 #[cfg(test)]
 mod chip_tests {
     use super::trust_chip;
-    use nm_core::nm_trust::provider::{LOCAL, NIP85, TrustCard};
+    use nm_core::nm_trust::provider::{LOCAL, NIP85, TRUSTR, TrustCard};
     use nm_core::nm_trust::wot::Hop;
 
     #[test]
@@ -759,6 +759,8 @@ mod chip_tests {
         let (text, warn) = trust_chip(s(Hop::FollowOfFollow, 10, 3, 1));
         assert!(warn);
         assert_eq!(text, "Muted or reported by 1 person you follow");
+        let ranked = TrustCard { source: TRUSTR, ..s(Hop::Unknown, 64, 0, 0) };
+        assert_eq!(trust_chip(ranked).0, "Outside your network (trust 64, from TrustR)");
         let provided = TrustCard { source: NIP85, ..s(Hop::Unknown, 70, 0, 0) };
         assert_eq!(trust_chip(provided).0, "Outside your network (trust 70, from a trust provider)");
     }

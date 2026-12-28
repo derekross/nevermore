@@ -1,7 +1,7 @@
 //! Where trust scores come from. Your own web of trust ([`Graph`]) is
-//! always the first provider; NIP-85 rank cards from services you chose
-//! ([`RankCards`]) speak only for people outside your network. TrustR or any
-//! other service plugs in by implementing [`TrustProvider`].
+//! always the first provider. [`Trustr`], then NIP-85 rank cards from services
+//! you chose ([`RankCards`]), speak only for people outside your follows.
+//! Another service plugs in by implementing [`TrustProvider`].
 
 use std::collections::HashMap;
 
@@ -35,6 +35,7 @@ pub trait TrustProvider {
 
 pub const LOCAL: &str = "your network";
 pub const NIP85: &str = "a trust provider";
+pub const TRUSTR: &str = "TrustR";
 
 impl TrustProvider for Graph {
     fn name(&self) -> &'static str {
@@ -52,6 +53,20 @@ impl TrustProvider for Graph {
     }
 }
 
+/// Your TrustR ranking. Nobody in it means it has nothing to say (they were
+/// below its minimum, or out of its reach), not that they're untrusted.
+pub struct Trustr<'a>(pub &'a HashMap<PublicKey, u8>);
+
+impl TrustProvider for Trustr<'_> {
+    fn name(&self) -> &'static str {
+        TRUSTR
+    }
+
+    fn card(&self, pk: &PublicKey) -> Option<TrustCard> {
+        self.0.get(pk).map(|rank| TrustCard { rank: *rank, hop: None, followed_by: 0, flagged_by: 0, source: TRUSTR })
+    }
+}
+
 /// NIP-85 rank cards fetched from your providers (kind 30382 `rank`).
 pub struct RankCards<'a>(pub &'a HashMap<PublicKey, u8>);
 
@@ -66,19 +81,19 @@ impl TrustProvider for RankCards<'_> {
 }
 
 /// One card from several providers. The first (your web of trust) decides
-/// for you, your follows and anyone flagged; outside your follows, the
-/// highest rank any provider gives counts (and says where it came from).
+/// for you, your follows and anyone flagged. For the rest, the first of the
+/// others that knows them speaks for all of them, and its rank counts if it's
+/// higher than your own network's (the card says where it came from).
 pub fn combine(providers: &[&dyn TrustProvider], pk: &PublicKey) -> Option<TrustCard> {
     let mut cards = providers.iter().filter_map(|p| p.card(pk));
     let mut best = cards.next()?;
     let decided = matches!(best.hop, Some(Hop::Me | Hop::Follow)) || best.flagged_by > 0;
-    if !decided {
-        for c in cards {
-            if c.rank > best.rank {
-                best.rank = c.rank;
-                best.source = c.source;
-            }
-        }
+    if !decided
+        && let Some(c) = cards.next()
+        && c.rank > best.rank
+    {
+        best.rank = c.rank;
+        best.source = c.source;
     }
     Some(best)
 }
@@ -120,6 +135,17 @@ mod tests {
         // A stranger: the provider's rank counts, and says so.
         let s = combine(&providers, &stranger.public_key()).unwrap();
         assert_eq!((s.rank, s.source, s.hop), (70, NIP85, Some(Hop::Unknown)));
+        // With TrustR too: it speaks first, even when the other rates higher;
+        // someone it doesn't know falls to the NIP-85 provider.
+        let other = Keys::generate().public_key();
+        let ours: HashMap<PublicKey, u8> = [(stranger.public_key(), 20), (a.public_key(), 1)].into();
+        let ranks: HashMap<PublicKey, u8> = [(stranger.public_key(), 70), (other, 40)].into();
+        let (trustr, nip85) = (Trustr(&ours), RankCards(&ranks));
+        let all: [&dyn TrustProvider; 3] = [&graph, &trustr, &nip85];
+        let said = |pk: &PublicKey| combine(&all, pk).map(|c| (c.rank, c.source)).unwrap();
+        assert_eq!(said(&stranger.public_key()), (20, TRUSTR));
+        assert_eq!(said(&other), (40, NIP85));
+        assert_eq!(said(&a.public_key()).1, LOCAL, "a follow is never second-guessed");
         // Recommendations: c is followed by both your follows.
         assert_eq!(recommend(&providers, 5), vec![(c.public_key(), 2)]);
     }

@@ -10,8 +10,7 @@ use std::time::Duration;
 use nostr_sdk::prelude::*;
 use serde::Serialize;
 
-use crate::pow::MiningJob;
-use crate::publish::{PowChoice, Published};
+use crate::publish::Published;
 use crate::{Core, CoreError, CoreEvent};
 
 pub const KIND_PROVIDERS: u16 = 10040;
@@ -99,8 +98,8 @@ impl Core {
         out
     }
 
-    /// Add or remove a rank provider (a public entry). Everything else in
-    /// the list, public and private, stays as it is.
+    /// Add a rank provider (a public entry), or remove one, public or
+    /// private. Everything else in the list stays as it is.
     pub async fn set_trust_provider(
         self: &Arc<Self>,
         service: &str,
@@ -119,7 +118,7 @@ impl Core {
                     .into(),
             ));
         }
-        let (list, _private) = self.read_private_list(Kind::from(KIND_PROVIDERS), "trust provider list").await?;
+        let (list, private) = self.read_private_list(Kind::from(KIND_PROVIDERS), "trust provider list").await?;
         let mut tags: Vec<Tag> = list.as_ref().map(|l| l.tags.iter().cloned().collect()).unwrap_or_default();
         let same = |t: &Tag| {
             t.kind() == "30382:rank" && t.as_slice().get(1).is_some_and(|s| PublicKey::parse(s).ok() == Some(service))
@@ -132,10 +131,15 @@ impl Core {
             }
             tags.push(Tag::parse(v).map_err(|e| CoreError::Publish(e.to_string()))?);
         }
-        // The private part (encrypted content) is kept byte for byte.
-        let content = list.as_ref().map(|l| l.content.clone()).unwrap_or_default();
-        let builder = EventBuilder::new(Kind::from(KIND_PROVIDERS), content).tags(tags);
-        let published = self.publish(builder, PowChoice::Off, MiningJob::default()).await?;
+        // The private part (encrypted content) is kept byte for byte, unless
+        // the provider to remove is in it.
+        let mut private = private.unwrap_or_default();
+        let before = private.len();
+        if !add {
+            private.retain(|t| !same(t));
+        }
+        let keep = (private.len() == before).then(|| list.as_ref().map(|l| l.content.clone()).unwrap_or_default());
+        let published = self.publish_private_list(Kind::from(KIND_PROVIDERS), tags, &private, keep).await?;
         self.trust.write().await.provider_ranks.clear();
         self.start_rank_fetcher().await;
         let _ = self.events.send(CoreEvent::TrustUpdated);

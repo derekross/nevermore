@@ -1,0 +1,334 @@
+//! TrustR end to end on a local relay, with a stand-in for its GrapeRank
+//! service: the request, the paged result, a refresh that fails, a restart
+//! in the middle, another account, and turning it off.
+//! Ignored by default: `cargo test -p nm-core -- --ignored`.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use nm_core::nm_trust::provider::{LOCAL, TRUSTR};
+use nm_core::nm_trust::verdict::{Policy, Verdict};
+use nm_core::trustr::{KIND_REQUEST, KIND_RESULT, Service, Status};
+use nm_core::{Config, Core, Paths};
+use nm_keyring::Keyring;
+use nostr_sdk::prelude::*;
+
+fn service(k: &Keys, url: &str) -> Service {
+    Service {
+        key: k.public_key(),
+        relays: vec![RelayUrl::parse(url).unwrap()],
+        look: Duration::from_millis(200),
+        pickup: Duration::from_secs(5),
+        quiet: Duration::from_secs(5),
+        settle: Duration::from_secs(5),
+        day: 86_400,
+    }
+}
+
+async fn requests(relay: &Client) -> Vec<Event> {
+    let mut all: Vec<Event> = relay
+        .fetch_events(Filter::new().kind(Kind::from(KIND_REQUEST)))
+        .timeout(Duration::from_secs(5))
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+    all.sort_by_key(|e| e.created_at);
+    all
+}
+
+/// The first request not among `known`.
+async fn next_request(relay: &Client, known: &[EventId]) -> Event {
+    for _ in 0..60 {
+        if let Some(e) = requests(relay).await.into_iter().find(|e| !known.contains(&e.id)) {
+            return e;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("no request arrived");
+}
+
+async fn say(relay: &Client, k: &Keys, request: &Event, status: &str, text: &str) {
+    let e = EventBuilder::new(Kind::from(7000), text)
+        .tags([Tag::event(request.id), Tag::parse(["status", status]).unwrap()])
+        .finalize(k)
+        .unwrap();
+    relay.send_event(&e).await.unwrap();
+}
+
+/// One person a page.
+async fn answer(relay: &Client, k: &Keys, request: &Event, who: &[(PublicKey, &str)]) {
+    let name = request.tags.identifier().unwrap().to_string();
+    let names: Vec<String> =
+        (0..who.len()).map(|i| if i == 0 { name.clone() } else { format!("{name}:{}", i + 1) }).collect();
+    for (i, (pk, rank)) in who.iter().enumerate() {
+        let e = EventBuilder::new(Kind::from(KIND_RESULT), "")
+            .tags([
+                Tag::event(request.id),
+                Tag::identifier(&names[i]),
+                Tag::parse(["v", &format!("total:{}", who.len())]).unwrap(),
+                Tag::parse(["v", &format!("page:{}", i + 1), &serde_json::to_string(&names).unwrap()]).unwrap(),
+                Tag::parse(["p", &pk.to_hex(), rank]).unwrap(),
+            ])
+            .finalize(k)
+            .unwrap();
+        relay.send_event(&e).await.unwrap();
+    }
+}
+
+async fn until(core: &Arc<Core>, what: &str, done: impl Fn(&Status) -> bool) -> Status {
+    for _ in 0..100 {
+        let s = core.trustr_status().await;
+        if done(&s) {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("{what}: {:?}", core.trustr_status().await);
+}
+
+async fn start(dir: &std::path::Path, url: &str, keyring: Keyring, k: &Keys) -> Arc<Core> {
+    let config =
+        Config { paths: Paths { data: dir.to_path_buf() }, relays: vec![url.to_string()], discovery_relays: vec![] };
+    let core = Core::start(config, keyring).await.unwrap();
+    core.set_trustr_service(service(k, url));
+    core
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn asks_reads_refreshes_and_forgets() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let (me, other, friend, trustr) = (Keys::generate(), Keys::generate(), Keys::generate(), Keys::generate());
+    let (known, unknown) = (Keys::generate(), Keys::generate());
+    let seed = common::client(&url).await;
+    for k in [&me, &other] {
+        let e = EventBuilder::new(Kind::ContactList, "").tag(Tag::public_key(friend.public_key())).finalize(k).unwrap();
+        seed.send_event(&e).await.unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nm-trustr-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    let (_bunker, link) = common::start_signer(&me, &url);
+    common::sign_in(&core, &link).await;
+    core.refresh_trust().await;
+
+    let policy = Policy { min_rank: 5, network_rule: false };
+    let note = |k: &Keys| EventBuilder::new(Kind::TextNote, "hello").finalize(k).unwrap();
+    let shown = |k: &Keys| {
+        let (core, e) = (core.clone(), note(k));
+        async move { core.judge(&e, policy, None).await == Verdict::Show }
+    };
+    assert!(!shown(&known).await, "nobody has ranked them yet");
+
+    // Said no in the app: nothing is signed or sent.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<nm_core::ConfirmRequest>();
+    core.set_confirmer(tx);
+    let answers = Arc::new(std::sync::Mutex::new(vec![true, true, true, false]));
+    let say_yes = answers.clone();
+    tokio::spawn(async move {
+        while let Some(r) = rx.recv().await {
+            let yes = say_yes.lock().unwrap().pop().unwrap_or(true);
+            let _ = r.reply.send(yes);
+        }
+    });
+    assert!(matches!(core.ask_trustr().await, Err(nm_core::CoreError::Cancelled)));
+    assert!(requests(&seed).await.is_empty());
+    let s = core.trustr_status().await;
+    assert!(!s.working && !s.waiting && s.error.is_empty(), "{s:?}");
+
+    // Yes: sent, and its progress is told.
+    core.ask_trustr().await.unwrap();
+    assert!(core.ask_trustr().await.is_err(), "one at a time");
+    let first = next_request(&seed, &[]).await;
+    assert_eq!(first.pubkey, me.public_key());
+    say(&seed, &trustr, &first, "info", "Interpreter nostr-3 DOS 1: 273 actors, 128 events fetched").await;
+    until(&core, "progress", |s| s.step == "Reading follows from 273 people").await;
+
+    // Forgeries don't count: another key, and a stranger's request that
+    // took the same name (stored in the same place on the relay).
+    let forger = Keys::generate();
+    answer(&seed, &forger, &first, &[(unknown.public_key(), "1.0")]).await;
+    let theirs = EventBuilder::new(Kind::from(KIND_REQUEST), "")
+        .tag(Tag::identifier(first.tags.identifier().unwrap()))
+        .finalize(&forger)
+        .unwrap();
+    answer(&seed, &trustr, &theirs, &[(unknown.public_key(), "1.0")]).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The real one is newer.
+    answer(&seed, &trustr, &first, &[(known.public_key(), "0.42"), (friend.public_key(), "0.05")]).await;
+    say(&seed, &trustr, &first, "success", "Request 1234: Completed successfully (2 page(s), 2 rankings)").await;
+    let s = until(&core, "the ranking", |s| s.on && !s.working).await;
+    assert_eq!((s.people, s.stale, s.waiting, s.error.as_str()), (2, false, false, ""));
+    let card = core.trust_card(&known.public_key()).await;
+    assert_eq!((card.rank, card.source), (42, TRUSTR));
+    assert_eq!(core.trust_card(&friend.public_key()).await.source, LOCAL, "your own network speaks for follows");
+    assert!(shown(&known).await);
+    assert!(!shown(&unknown).await, "the forgeries changed nothing");
+
+    // A refresh that fails keeps the ranking.
+    core.ask_trustr().await.unwrap();
+    let second = next_request(&seed, &[first.id]).await;
+    assert_ne!(first.tags.identifier(), second.tags.identifier(), "each request has its own name");
+    say(&seed, &trustr, &second, "error", "out of memory").await;
+    let s = until(&core, "the failure", |s| !s.error.is_empty()).await;
+    assert!(s.error.contains("out of memory") && s.on && !s.waiting, "{s:?}");
+    assert!(shown(&known).await);
+
+    // Nor does one that TrustR calls done with most people not scored.
+    core.ask_trustr().await.unwrap();
+    let third = next_request(&seed, &[first.id, second.id]).await;
+    let stalled = "Calculator iteration: DOS 1: 2 converged, 90 calculating, avg rank 0.0000";
+    say(&seed, &trustr, &third, "info", stalled).await;
+    answer(&seed, &trustr, &third, &[(unknown.public_key(), "0.05")]).await;
+    say(&seed, &trustr, &third, "success", "Request 1234: Completed successfully (1 page(s), 1 rankings)").await;
+    let s = until(&core, "the short ranking", |s| s.error.contains("stopped before")).await;
+    assert!(s.on && s.people == 2 && !s.waiting, "{s:?}");
+    assert!(shown(&known).await && !shown(&unknown).await);
+
+    // Another account: not judged by yours, and yours is back afterwards.
+    let (_bunker2, link2) = common::start_signer(&other, &url);
+    common::sign_in(&core, &link2).await;
+    core.refresh_trust().await;
+    assert!(!core.trustr_status().await.on);
+    assert!(!shown(&known).await);
+    core.switch_account(&me.public_key()).await.unwrap();
+    until(&core, "back on your account", |s| s.on).await;
+    assert!(shown(&known).await);
+
+    // Turned off: forgotten here.
+    core.stop_trustr().await.unwrap();
+    assert_eq!(core.trustr_status().await, Status::default());
+    assert!(!shown(&known).await);
+    core.refresh_trust().await;
+    assert!(!core.trustr_status().await.on, "and not back from the store");
+    core.shutdown().await;
+}
+
+/// Refreshing by itself: only once allowed and due, without Nevermore's own
+/// question, not again right after a failure, and with a request another
+/// device sent instead of a second one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn refreshes_by_itself_when_due() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let (me, trustr, known) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let seed = common::client(&url).await;
+    let folder = |n: &str| {
+        let dir = std::env::temp_dir().join(format!("nm-trustr-auto-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    };
+    let core = start(&folder("a"), &url, Keyring::in_memory(), &trustr).await;
+    // A "day" of two seconds: a week is fourteen.
+    let short = Service { day: 2, ..service(&trustr, &url) };
+    core.set_trustr_service(short.clone());
+    let (bunker, link) = common::start_signer(&me, &url);
+    common::sign_in(&core, &link).await;
+    core.refresh_trust().await;
+    // Nevermore's question, if it's ever asked, is counted.
+    let asked = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<nm_core::ConfirmRequest>();
+    core.set_confirmer(tx);
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Some(r) = rx.recv().await {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = r.reply.send(true);
+        }
+    });
+    let done = "Request 1: Completed successfully (1 page(s), 1 rankings)";
+
+    core.ask_trustr().await.unwrap();
+    let first = next_request(&seed, &[]).await;
+    answer(&seed, &trustr, &first, &[(known.public_key(), "0.5")]).await;
+    say(&seed, &trustr, &first, "success", done).await;
+    let made = until(&core, "the first ranking", |s| s.on && !s.working).await.at;
+
+    // Old enough, but nobody allowed it.
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    core.tick_trustr().await;
+    assert_eq!(requests(&seed).await.len(), 1);
+
+    // Allowed, and due: sent without a question.
+    core.set_trustr_auto(Some(7)).await.unwrap();
+    let second = next_request(&seed, &[first.id]).await;
+    let s = core.trustr_status().await;
+    assert!(s.auto && s.every_days == 7 && s.on, "{s:?}");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "only the first, by hand");
+    let log = core.safety_report().await.signatures;
+    assert!(log.iter().any(|l| l.summary.starts_with("automatic refresh")), "{log:?}");
+
+    // It fails: the old ranking stays, and it isn't tried again at once.
+    say(&seed, &trustr, &second, "error", "busy").await;
+    until(&core, "the failure", |s| s.error.contains("busy")).await;
+    core.set_trustr_service(Service { day: 60, ..short.clone() });
+    core.tick_trustr().await;
+    assert_eq!(requests(&seed).await.len(), 2);
+    assert!(core.trustr_status().await.on);
+
+    // Another device, due as well, finds a request sent after that failure
+    // and waits for its result instead of sending its own.
+    core.set_trustr_auto(None).await.unwrap();
+    // Requests are dated in whole seconds, and the newest is the one used.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    core.ask_trustr().await.unwrap();
+    let third = next_request(&seed, &[first.id, second.id]).await;
+    let phone = start(&folder("b"), &url, Keyring::in_memory(), &trustr).await;
+    // Two signers for one key would both answer; this device has signed all it will.
+    drop(bunker);
+    let (_bunker2, link2) = common::start_signer(&me, &url);
+    common::sign_in(&phone, &link2).await;
+    phone.refresh_trust().await;
+    phone.set_trustr_auto(Some(7)).await.unwrap();
+    until(&phone, "the other device's request", |s| s.working).await;
+    answer(&seed, &trustr, &third, &[(known.public_key(), "0.7")]).await;
+    say(&seed, &trustr, &third, "success", done).await;
+    let s = until(&phone, "its ranking", |s| s.on && !s.working).await;
+    assert!(s.at > made && s.next > s.at, "{s:?}");
+    assert_eq!(phone.trust_card(&known.public_key()).await.rank, 70);
+    until(&core, "the same here", |s| s.at > made && !s.working).await;
+    assert_eq!(requests(&seed).await.len(), 3, "nothing was sent twice");
+
+    // Turned off: the schedule goes with it.
+    phone.stop_trustr().await.unwrap();
+    assert_eq!(phone.trustr_status().await, Status::default());
+    core.shutdown().await;
+    phone.shutdown().await;
+}
+
+/// TrustR takes minutes: closing Nevermore meanwhile loses nothing, and
+/// nothing is signed twice.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_request_outlives_a_restart() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let (me, trustr, known) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let seed = common::client(&url).await;
+    let dir = std::env::temp_dir().join(format!("nm-trustr-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    let (_bunker, link) = common::start_signer(&me, &url);
+    common::sign_in(&core, &link).await;
+    core.ask_trustr().await.unwrap();
+    let request = next_request(&seed, &[]).await;
+    // Starting the session over: the wait is called off, and picked up from
+    // what was saved.
+    core.switch_account(&me.public_key()).await.unwrap();
+    // Finished while nobody was looking, and its notes are gone.
+    answer(&seed, &trustr, &request, &[(known.public_key(), "0.9")]).await;
+    let s = until(&core, "the ranking after all", |s| s.on).await;
+    assert_eq!(s.people, 1);
+    assert_eq!(requests(&seed).await.len(), 1, "asked once");
+
+    // Nobody answers: it says so, and there's nothing left to wait for.
+    core.ask_trustr().await.unwrap();
+    let s = until(&core, "no answer", |s| !s.error.is_empty()).await;
+    assert!(s.error.contains("didn't pick up") && s.on && !s.waiting, "{s:?}");
+    core.shutdown().await;
+}

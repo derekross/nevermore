@@ -22,8 +22,9 @@ portable to macOS and Windows.
   deck, and optionally share it, with one click. Its answers stream in, and
   anything it proposes waits for your approval.
 - **Web of trust.** Spam from strangers is collapsed, never deleted, with the
-  reason shown. Scores come from your own follow graph, with optional NIP-85
-  trust providers.
+  reason shown. Scores come from your own follow graph. For strangers, TrustR
+  can rank people from your point of view (you sign a public request, and can let it refresh on a schedule), and
+  other NIP-85 trust providers work too.
 - **Compromised and migrated keys.** When people you follow vouch that an
   account was compromised and its owner moved to a new key, you see a warning
   on the profile and on its posts, with a link to the new account.

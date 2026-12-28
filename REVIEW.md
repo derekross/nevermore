@@ -83,8 +83,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
   gift wraps refused; says how many relays took it).
 - [ ] Quieter toasts: successful posts, replies, quotes, reactions and reposts show nothing; failures,
   "no relay accepted it yet" and "Reported" still do.
-- [ ] Trust providers behind one interface (your network first; NIP-85 ranks only outside your
-  follows); the profile trust chip says when a score came from a trust provider; people-to-follow
+- [ ] Trust providers behind one interface (your network first; then TrustR, then NIP-85
+  ranks, only outside your follows); the profile trust chip says when a score came from a trust provider; people-to-follow
   uses every provider's recommendations.
 - [ ] More assistant tools: summarize_window, discover_lists (follow packs/sets), discover_relays;
   proposals for one mute/bookmark change (mutes private), a vouch (only if the new key posted a claim;
@@ -112,9 +112,19 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Assistant tools: trust_status, explain_item ("why is this collapsed?"), get_feed (your columns
   and what one shows), sample_feed (try a column first), discover_hashtags, discover_authors, and
   propose_zap (in the approval tray with any warning; limits apply; a failed zap is never retried).
+- [ ] TrustR (Settings › Safety & spam): Use TrustR asks first, then your signer; progress shows while
+  you do other things; then "N people ranked on <date>". Strangers it ranks 5 or more aren't collapsed,
+  and their profile chip says "from TrustR". Refresh keeps the old ranking until the new one is
+  complete; a ranking over a week old is mentioned once. Closing Nevermore meanwhile loses nothing;
+  Turn off forgets it here; each account has its own.
+- [ ] TrustR, Refresh automatically (off by default; every week, 2 weeks or month): when one is due, at
+  launch or while Nevermore is open, a request goes to your signer without Nevermore's own question. A
+  failed one is tried again a day later and keeps the ranking you have. A second device that's due uses
+  the request the first one sent. Safety › signing log says "automatic refresh".
 - [ ] Trust providers: "See what people you follow use" lists the NIP-85 rank providers in your
-  follows' 10040 lists (most used first) with Use, which copies one into yours (their view of trust;
-  how to pick up someone's Brainstorm service key).
+  follows' 10040 lists (most used first) with Use, which copies one into yours (their view of trust).
+  They speak for strangers TrustR hasn't ranked. Remove works on private entries too, and leaves the
+  rest of the list alone.
 - [ ] Proof of work as a trust signal (Settings › Safety & spam, off by default): strangers' replies
   with at least your ⛏ badge bits skip the out-of-network collapse; spam checks still apply.
 - [ ] Trust chip under a profile's name: "You follow them", "In your network: followed by N people

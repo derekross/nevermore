@@ -55,6 +55,7 @@ pub mod spell;
 pub mod sync;
 mod themes;
 mod trust;
+pub mod trustr;
 mod visits;
 pub mod waveform;
 pub mod widgets;
@@ -173,6 +174,8 @@ pub enum CoreEvent {
     SignedOut,
     /// The web of trust was rebuilt; verdicts may change.
     TrustUpdated,
+    /// TrustR's progress or its ranking changed (see `trustr_status`).
+    TrustrChanged,
     /// The semantic model is ready: columns with a semantic filter apply it.
     SemanticReady,
     /// Decks or preferences arrived from another device.
@@ -268,6 +271,8 @@ pub struct Core {
     discovery_relays: Vec<RelayUrl>,
     prefs: RwLock<prefs::Prefs>,
     trust: RwLock<trust::TrustState>,
+    /// The TrustR request under way, if any.
+    trustr: trustr::Shared,
     /// The account's own lists were fetched from relays this session; only
     /// then may contact and mute lists be edited.
     /// Whose lists have been fetched from relays this session (edits to a
@@ -527,6 +532,7 @@ impl Core {
             discovery_relays: config.discovery_relays.iter().filter_map(|u| RelayUrl::parse(u).ok()).collect(),
             prefs: RwLock::new(prefs),
             trust: RwLock::new(Default::default()),
+            trustr: Default::default(),
             lists_loaded: RwLock::new(None),
             proposals: RwLock::new(Default::default()),
             embedder: RwLock::new(None),
@@ -543,6 +549,7 @@ impl Core {
         core.clone().spawn_notification_pump();
         core.clone().spawn_write_relay_watch();
         core.clone().spawn_sleep_watch();
+        core.spawn_trustr_schedule();
         // Which relays reach the people you follow, from the relay lists
         // already in the store: before any column asks for anything.
         core.refresh_crowd().await;
@@ -627,6 +634,10 @@ impl Core {
         accounts.remove(&account);
         accounts.save(&self.store).await?;
         crate::dms::forget_opened_files();
+        // Its TrustR ranking goes with it, here at least.
+        self.trustr_reset();
+        self.trust.write().await.trustr = None;
+        let _ = self.forget_trustr(&account).await;
         // Its wallet goes with it (each account has its own).
         let _ = self.keyring.delete(&nm_keyring::Secret::WalletConnection { account: account.to_hex() });
         let _ = self.events.send(CoreEvent::SignedOut);
@@ -660,6 +671,10 @@ impl Core {
         self.auth.set_signer(Some(signer.clone()));
         *self.signer.write().await = Some(signer);
         tracing::debug!("signer stored");
+        // Nobody is judged by another account's TrustR ranking. (After the
+        // signer: one is only put to use while its own account's is held.)
+        self.trustr_reset();
+        self.trust.write().await.trustr = None;
         {
             let mut accounts = self.accounts.write().await;
             accounts.add_and_activate(account);

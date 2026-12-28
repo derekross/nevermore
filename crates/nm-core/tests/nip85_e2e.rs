@@ -124,6 +124,29 @@ async fn provider_ranks_strangers() {
     core.set_trust_provider(&service.public_key().to_hex(), "", false).await.unwrap();
     assert!(core.trust_providers().await.is_empty());
     assert!(matches!(core.judge(&note(&ranked), policy, None).await, Verdict::Collapse(_)));
+
+    // A private entry can be removed too; what else is private stays.
+    let private = serde_json::json!([
+        ["30382:rank", service.public_key().to_hex(), url.as_str()],
+        ["30382:rank", other_service.public_key().to_hex(), url.as_str()],
+    ])
+    .to_string();
+    let sealed =
+        nostr::nips::nip44::encrypt(me.secret_key(), &me.public_key(), private, nostr::nips::nip44::Version::V2)
+            .unwrap();
+    let later = Timestamp::now() + 5u64;
+    send(EventBuilder::new(Kind::from(10040), sealed).custom_created_at(later).finalize(&me).unwrap()).await;
+    for _ in 0..40 {
+        if core.trust_providers().await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(core.trust_providers().await.len(), 2);
+    core.set_trust_provider(&service.public_key().to_hex(), "", false).await.unwrap();
+    let left = core.trust_providers().await;
+    assert_eq!(left.len(), 1);
+    assert!(left[0].private && left[0].service == other_service.public_key().to_hex());
     core.shutdown().await;
 }
 

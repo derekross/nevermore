@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -42,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -71,6 +73,17 @@ fun DeckScreen() {
                 session.active = synced.active.toInt().coerceIn(0, (synced.decks.size - 1).coerceAtLeast(0))
                 session.decks = synced
             }
+        }
+    }
+    // An old TrustR ranking: said once a session, when things have settled.
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        if (session.trustrReminded) return@LaunchedEffect
+        delay(15_000)
+        val t = core.trustr()
+        if (t.stale && !t.working) {
+            session.trustrReminded = true
+            context.say("Your TrustR ranking is getting old. Refresh it in Settings › Safety & spam.")
         }
     }
     val all = session.decks?.decks ?: return

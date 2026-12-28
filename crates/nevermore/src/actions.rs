@@ -62,6 +62,8 @@ pub mod qobject {
         #[qproperty(QString, safety_json, cxx_name = "safetyJson", READ, NOTIFY = changed)]
         /// Rank providers people you follow use: [{service, relay, users, count}].
         #[qproperty(QString, friend_providers_json, cxx_name = "friendProvidersJson", READ, NOTIFY = changed)]
+        /// TrustR: {on, people, at, stale, working, step, error, waiting, auto, every_days, next}.
+        #[qproperty(QString, trustr_json, cxx_name = "trustrJson", READ, NOTIFY = changed)]
         /// GIF results: {query, loading, error, gifs: [{url, title, width, height, blurhash}]}
         #[qproperty(QString, gifs_json, cxx_name = "gifsJson", READ, NOTIFY = changed)]
         #[qproperty(bool, uploading, READ, NOTIFY = changed)]
@@ -349,6 +351,23 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setTrustProvider"]
         fn set_trust_provider(self: Pin<&mut Actions>, service: &QString, relay: &QString, add: bool);
+        /// Ask TrustR to rank people from your point of view (or to refresh
+        /// that): you're asked first, then your signer is.
+        #[qinvokable]
+        #[cxx_name = "askTrustr"]
+        fn ask_trustr(self: &Actions);
+        /// Refresh it by itself every so many days (0: don't).
+        #[qinvokable]
+        #[cxx_name = "setTrustrAuto"]
+        fn set_trustr_auto(self: &Actions, every_days: i32);
+        /// Look again for the ranking a request already sent should bring.
+        #[qinvokable]
+        #[cxx_name = "checkTrustr"]
+        fn check_trustr(self: &Actions);
+        /// Stop using TrustR, and forget its ranking here.
+        #[qinvokable]
+        #[cxx_name = "stopTrustr"]
+        fn stop_trustr(self: &Actions);
         /// Look up which rank providers people you follow use (friendProvidersJson).
         #[qinvokable]
         #[cxx_name = "loadFriendProviders"]
@@ -491,6 +510,9 @@ pub struct ActionsRust {
     gifs_json: QString,
     safety_json: QString,
     friend_providers_json: QString,
+    trustr_json: QString,
+    /// Told about an old TrustR ranking already, this session.
+    trustr_reminded: bool,
     uploading: bool,
     upload_status: QString,
     upload_name: QString,
@@ -1704,6 +1726,55 @@ impl qobject::Actions {
         });
     }
 
+    // How each of these goes arrives as `CoreEvent::TrustrChanged`.
+    pub fn ask_trustr(&self) {
+        let Some(core) = app::core() else { return };
+        app::spawn(async move {
+            if let Err(e) = core.ask_trustr().await {
+                tracing::info!("no TrustR request: {e}");
+            }
+        });
+    }
+
+    pub fn set_trustr_auto(&self, every_days: i32) {
+        let Some(core) = app::core() else { return };
+        app::spawn(async move {
+            let every = u32::try_from(every_days).ok().filter(|d| *d > 0);
+            if let Err(e) = core.set_trustr_auto(every).await {
+                tracing::warn!("couldn't change when TrustR refreshes: {e}");
+            }
+        });
+    }
+
+    pub fn check_trustr(&self) {
+        let Some(core) = app::core() else { return };
+        app::spawn(async move { core.check_trustr().await });
+    }
+
+    pub fn stop_trustr(&self) {
+        let Some(core) = app::core() else { return };
+        app::spawn(async move {
+            if let Err(e) = core.stop_trustr().await {
+                tracing::warn!("couldn't turn TrustR off: {e}");
+            }
+        });
+    }
+
+    fn apply_trustr(mut self: Pin<&mut Self>, status: &nm_core::trustr::Status) {
+        let json = serde_json::to_string(status).unwrap_or_default();
+        self.as_mut().rust_mut().trustr_json = QString::from(&json);
+        if status.stale && !status.working && !self.trustr_reminded {
+            let now = nm_core::nostr_sdk::prelude::Timestamp::now().as_secs();
+            let days = now.saturating_sub(status.at) / 86_400;
+            self.as_mut().rust_mut().trustr_reminded = true;
+            let what = if status.auto { " and hasn't refreshed by itself" } else { "" };
+            self.as_mut().rust_mut().notice = QString::from(&format!(
+                "Your TrustR ranking is {days} days old{what}. Refresh it in Settings › Safety & spam."
+            ));
+        }
+        self.changed();
+    }
+
     pub fn set_trust_provider(self: Pin<&mut Self>, service: &QString, relay: &QString, add: bool) {
         let Some(core) = app::core() else { return };
         let (service, relay) = (service.to_string(), relay.to_string());
@@ -2023,11 +2094,19 @@ impl cxx_qt::Initialize for qobject::Actions {
                 let (core, qt) = (core.clone(), qt.clone());
                 tokio::spawn(async move {
                     let mut events = core.subscribe();
+                    let status = core.trustr_status().await;
+                    let _ = qt.queue(move |this| this.apply_trustr(&status));
                     loop {
                         match events.recv().await {
                             Ok(nm_core::CoreEvent::Synced) => {
                                 let prefs = core.prefs().await;
                                 if qt.queue(move |mut this| this.as_mut().apply_prefs(&prefs)).is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(nm_core::CoreEvent::TrustrChanged) => {
+                                let status = core.trustr_status().await;
+                                if qt.queue(move |this| this.apply_trustr(&status)).is_err() {
                                     break;
                                 }
                             }

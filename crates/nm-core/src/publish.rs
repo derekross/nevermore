@@ -56,7 +56,7 @@ impl Core {
 
     /// Ask the app to confirm a change. Nothing to ask (no app): yes.
     /// No answer within ten minutes, or the dialog went away: no.
-    async fn confirm(&self, change: crate::describe::Change) -> bool {
+    pub(crate) async fn confirm(&self, change: crate::describe::Change) -> bool {
         let Some(tx) = self.confirmer.read().ok().and_then(|c| c.clone()) else { return true };
         let (reply, answer) = tokio::sync::oneshot::channel();
         if tx.send(crate::ConfirmRequest { change, reply }).is_err() {

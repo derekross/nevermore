@@ -39,6 +39,7 @@ import uniffi.nm_mobile.RelayLists
 import uniffi.nm_mobile.RelayRow
 import uniffi.nm_mobile.RelaySignIn
 import uniffi.nm_mobile.Safety
+import uniffi.nm_mobile.Trustr
 import uniffi.nm_mobile.Wallet
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -263,6 +264,73 @@ private fun Limit(label: String, value: ULong, least: ULong, set: (ULong) -> Uni
     }
 }
 
+/** TrustR: ask it to rank people from your point of view, see how that goes, refresh it, turn it off. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrustrSection() {
+    val session = LocalSession.current
+    var trustr by remember { mutableStateOf<Trustr?>(null) }
+    var asking by remember { mutableStateOf(false) }
+    // It takes minutes, and may start or finish while this page is open.
+    LaunchedEffect(Unit) {
+        while (true) {
+            trustr = session.core.trustr()
+            delay(if (trustr?.working == true) 1000 else 3000)
+        }
+    }
+    val act: (suspend () -> Unit) -> Unit = { work ->
+        session.scope.launch {
+            // What went wrong is in the status.
+            runCatching { work() }
+            trustr = session.core.trustr()
+        }
+    }
+    Sub("TrustR")
+    Hint("Ranks people from your point of view, far past the people your follows know. Nevermore uses it for strangers; your own network still decides first.")
+    val t = trustr ?: return
+    if (t.on) {
+        val day = SimpleDateFormat.getDateInstance().format(Date(t.at.toLong() * 1000))
+        Hint("${String.format(Locale.getDefault(), "%,d", t.people.toLong())} people ranked on $day." + when {
+            t.stale && t.auto -> " Automatic refreshes haven't worked lately."
+            t.stale -> " That's over a week ago: refresh it to count what changed since."
+            else -> ""
+        })
+    }
+    if (t.working) Hint("${t.step}…  This can take several minutes; you can leave this page.")
+    if (t.error.isNotEmpty()) Text(t.error, color = Skin.danger)
+    FlowRow {
+        TextButton(enabled = !t.working, onClick = { asking = true }) { Text(if (t.on) "Refresh now" else "Use TrustR") }
+        if (t.waiting) TextButton(onClick = { act { session.core.checkTrustr() } }) { Text("Check again") }
+        if (t.on || t.working || t.waiting) TextButton(onClick = { act { session.core.stopTrustr() } }) {
+            Text(if (t.on) "Turn off" else "Cancel", color = Skin.danger)
+        }
+    }
+    if (t.on || t.auto) {
+        val next = when {
+            !t.auto -> ""
+            t.next.toLong() * 1000 <= System.currentTimeMillis() -> " Next: due now."
+            else -> " Next: ${SimpleDateFormat.getDateInstance().format(Date(t.next.toLong() * 1000))}."
+        }
+        Toggle(
+            "Refresh automatically",
+            "While Nevermore is open, or the next time you open it, it sends a new public request to your signer without asking here first. Your signer still decides: let it always allow kind 37572 from Nevermore and refreshes are silent. For this account on this device.$next",
+            t.auto,
+        ) { on -> act { session.core.setTrustrAuto(if (on) 7u else 0u) } }
+        if (t.auto) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((days, label) in listOf(7u to "Every week", 14u to "Every 2 weeks", 30u to "Every month")) {
+                Choice(label, t.everyDays == days) { act { session.core.setTrustrAuto(days) } }
+            }
+        }
+    }
+    if (asking) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Ask TrustR to rank people?") },
+        text = { Text("You sign a public request, sent to TrustR's relays. TrustR reads public follows, mutes and reports, up to three steps from you. The ranking it publishes from your point of view is public too.") },
+        confirmButton = { TextButton(onClick = { asking = false; act { session.core.askTrustr() } }) { Text("Sign") } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
+}
+
 @Composable
 internal fun SafetyPage() {
     val session = LocalSession.current
@@ -297,14 +365,14 @@ internal fun SafetyPage() {
         val s = safety
         if (s == null) { Hint("Loading…"); return@Page }
 
-        Sub("Trust providers")
-        Hint("Your own network can't vouch for people far outside it. A trust provider (NIP-85) publishes rank cards for accounts; Nevermore uses them for people your network doesn't reach. Published as your kind 10040 list.")
-        if (s.providers.isEmpty()) Hint("None. Your web of trust alone decides.")
+        TrustrSection()
+
+        Sub("Other trust providers")
+        Hint("Any service that publishes NIP-85 rank cards. Nevermore uses them for strangers TrustR hasn't ranked. Published as your kind 10040 list, which other apps read too.")
+        if (s.providers.isEmpty()) Hint("None.")
         for (p in s.providers) {
             val label = p.name.ifEmpty { p.pubkey.take(16) + "…" } + if (p.note.isNotEmpty()) "  ${p.note}" else ""
-            // A private entry is kept as it is: only public ones are removed here.
-            if (p.note.contains("(private)")) Text(label, style = MaterialTheme.typography.bodyMedium)
-            else Entry(label) { act { session.core.setTrustProvider(p.pubkey, p.note, false) } }
+            Entry(label) { act { session.core.setTrustProvider(p.pubkey, p.note, false) } }
         }
         var service by remember { mutableStateOf("") }
         var relay by remember { mutableStateOf("") }

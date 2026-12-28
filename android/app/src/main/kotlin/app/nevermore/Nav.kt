@@ -77,6 +77,9 @@ class Session(
     var decks by mutableStateOf<Decks?>(null)
     var active by mutableIntStateOf(0)
 
+    /** Told about an old TrustR ranking already. */
+    var trustrReminded = false
+
     /** Notes on their way out (signing, sending) after their composer closed. */
     var sending by mutableIntStateOf(0)
 

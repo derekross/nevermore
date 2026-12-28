@@ -39,6 +39,7 @@ Popup {
         { key: "about", label: "About" }
     ]
     readonly property var about: JSON.parse(Actions.buildInfoJson())
+    readonly property var trustr: Actions.trustrJson.length > 0 ? JSON.parse(Actions.trustrJson) : ({})
     readonly property var safety: Actions.safetyJson.length > 0 ? JSON.parse(Actions.safetyJson) : ({})
     property int auditShown: 20
     readonly property var accounts: JSON.parse(Session.accountsJson)
@@ -716,9 +717,69 @@ Popup {
                     }
                     Quiet { text: "Replies from outside your network are normally collapsed. Proof of work costs the sender computing time, so enough of it can stand in for trust. They're still checked for spam. The number of bits is your ⛏ badge setting (Posting & alerts)." }
 
-                    Text { textFormat: Text.PlainText; text: "Trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
-                    Quiet { text: "Your own network can't vouch for people far outside it. A trust provider (NIP-85) publishes rank cards for accounts; Nevermore uses them for strangers, and your network still decides for everyone else. Saved in your public provider list (kind 10040)." }
-                    Quiet { visible: (settings.safety.providers || []).length === 0; text: "None. Your web of trust alone decides." }
+                    Text { textFormat: Text.PlainText; text: "TrustR"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Quiet { text: "Ranks people from your point of view, far past the people your follows know. Nevermore uses it for strangers; your own network still decides first. The request you sign and the ranking TrustR makes are both public." }
+                    Quiet {
+                        visible: settings.trustr.on === true
+                        text: Number(settings.trustr.people || 0).toLocaleString(Qt.locale(), "f", 0) + " people ranked on "
+                            + new Date((settings.trustr.at || 0) * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                            + (settings.trustr.stale ? (settings.trustr.auto ? ". Automatic refreshes haven't worked lately." : ". That's over a week ago: refresh it to count what changed since.") : ".")
+                    }
+                    Quiet { visible: settings.trustr.working === true; text: (settings.trustr.step || "Working") + "…  This can take several minutes; you can close Settings." }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: (settings.trustr.error || "").length > 0
+                        text: settings.trustr.error || ""
+                        textFormat: Text.PlainText; wrapMode: Text.Wrap; color: Skin.dangerText; font.family: Skin.bodyFont; font.pixelSize: 12
+                    }
+                    RowLayout {
+                        spacing: 10
+                        SmallButton { text: settings.trustr.on ? "Refresh now" : "Use TrustR"; enabled: settings.trustr.working !== true; onClicked: Actions.askTrustr() }
+                        SmallButton { visible: settings.trustr.waiting === true; text: "Check again"; onClicked: Actions.checkTrustr() }
+                        SmallButton { visible: settings.trustr.on === true || settings.trustr.working === true || settings.trustr.waiting === true
+                            text: settings.trustr.on ? "Turn off" : "Cancel"; onClicked: Actions.stopTrustr() }
+                    }
+                    Toggle {
+                        visible: settings.trustr.on === true || settings.trustr.auto === true
+                        text: "Refresh automatically"
+                        checked: settings.trustr.auto === true
+                        onToggled: Actions.setTrustrAuto(checked ? 7 : 0)
+                    }
+                    RowLayout {
+                        visible: settings.trustr.auto === true
+                        spacing: 8
+                        Repeater {
+                            model: [ { label: "Every week", days: 7 }, { label: "Every 2 weeks", days: 14 }, { label: "Every month", days: 30 } ]
+                            SmallButton {
+                                id: every
+                                required property var modelData
+                                text: modelData.label
+                                // Not checkable: a click on the one in use would clear it.
+                                readonly property bool on: settings.trustr.every_days === modelData.days
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checkable: true
+                                Accessible.checked: on
+                                onClicked: Actions.setTrustrAuto(modelData.days)
+                                background: Rectangle { implicitHeight: 34; implicitWidth: 120; radius: Skin.pill > 0 ? 17 : 0
+                                    color: every.on ? Skin.accent : "transparent"
+                                    border.width: every.visualFocus ? 2 : 1; border.color: every.visualFocus ? Skin.link : Skin.line }
+                                contentItem: Text {
+                                    textFormat: Text.PlainText; text: every.text; color: every.on ? Skin.onAccent : Skin.text
+                                    font.family: Skin.bodyFont; font.pixelSize: 13
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
+                        }
+                    }
+                    Quiet {
+                        visible: settings.trustr.on === true || settings.trustr.auto === true
+                        text: "While Nevermore is open, or the next time you open it, it sends a new public request to your signer without asking here first. Your signer still decides: let it always allow kind 37572 from Nevermore and refreshes are silent. For this account on this device."
+                            + (settings.trustr.auto ? " Next: " + (settings.trustr.next * 1000 <= Date.now() ? "due now."
+                                : new Date(settings.trustr.next * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + ".") : "")
+                    }
+
+                    Text { textFormat: Text.PlainText; text: "Other trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    Quiet { text: "Any service that publishes NIP-85 rank cards. Nevermore uses them for strangers TrustR hasn't ranked. Saved in your public provider list (kind 10040), which other apps read too." }
+                    Quiet { visible: (settings.safety.providers || []).length === 0; text: "None." }
                     Repeater {
                         model: settings.safety.providers || []
                         RowLayout {
@@ -727,7 +788,7 @@ Popup {
                             spacing: 10
                             Text { Layout.fillWidth: true; text: modelData.name + (modelData.reason ? "  ·  " + modelData.reason : "")
                                 textFormat: Text.PlainText; elide: Text.ElideRight; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13 }
-                            SmallButton { text: "Remove"; visible: modelData.reason.indexOf("(private)") < 0
+                            SmallButton { text: "Remove"
                                 onClicked: Actions.setTrustProvider(modelData.pubkey, "", false) }
                         }
                     }

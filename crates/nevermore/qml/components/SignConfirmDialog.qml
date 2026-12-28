@@ -30,7 +30,9 @@ Popup {
         spacing: 12
         Text {
             Layout.fillWidth: true
-            text: "Change " + SignConfirm.title.charAt(0).toLowerCase() + SignConfirm.title.slice(1) + "?"
+            // "Your profile" is a thing to change; a question is asked as it is.
+            text: SignConfirm.title.endsWith("?") ? SignConfirm.title
+                : "Change " + SignConfirm.title.charAt(0).toLowerCase() + SignConfirm.title.slice(1) + "?"
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: Skin.text
@@ -41,7 +43,8 @@ Popup {
         }
         Text {
             Layout.fillWidth: true
-            text: "Check what this changes before it goes to your signer. Everyone can see the result."
+            text: SignConfirm.title.endsWith("?") ? "Check what this does before it goes to your signer. Everyone can see it."
+                : "Check what this changes before it goes to your signer. Everyone can see the result."
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: Skin.textMuted

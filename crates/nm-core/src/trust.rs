@@ -43,6 +43,22 @@ pub(crate) struct TrustState {
     /// Ranks your provider gave (0 = no card), and who to ask about next.
     pub provider_ranks: std::collections::HashMap<PublicKey, u8>,
     pub provider_wanted: HashSet<PublicKey>,
+    /// Your TrustR ranking, for the account it was made for.
+    pub trustr: Option<crate::trustr::Ranking>,
+}
+
+impl TrustState {
+    /// Someone's trust from every source: your web of trust, then TrustR,
+    /// then your NIP-85 providers.
+    fn card(&self, pk: &PublicKey) -> nm_trust::provider::TrustCard {
+        use nm_trust::provider::{RankCards, TrustProvider, Trustr, combine};
+        let nip85 = RankCards(&self.provider_ranks);
+        let trustr = self.trustr.as_ref().map(|r| Trustr(&r.ranks));
+        let mut providers: Vec<&dyn TrustProvider> = vec![&self.graph];
+        providers.extend(trustr.as_ref().map(|t| t as &dyn TrustProvider));
+        providers.push(&nip85);
+        combine(&providers, pk).expect("your web of trust always answers")
+    }
 }
 
 /// What the Safety screen shows.
@@ -86,6 +102,7 @@ impl Core {
     /// your follows' contact lists and their mutes and reports.
     pub async fn refresh_trust(self: &Arc<Self>) {
         let Some(me) = self.account().await else { return };
+        self.load_trustr().await;
         let follows = self.follows(&me).await;
         // Your follows count straight away, from your own contact list; the
         // wider network (their follows) fills in after the fetches below.
@@ -213,16 +230,13 @@ impl Core {
         self.trust.read().await.graph.score(pk)
     }
 
-    /// Someone's trust from every provider: your web of trust, then your
-    /// NIP-85 providers for people outside your follows (asked for in the
+    /// Someone's trust from every provider: your web of trust, then TrustR
+    /// and your NIP-85 providers for people outside your follows (asked for in the
     /// background when not known yet).
     pub async fn trust_card(&self, pk: &PublicKey) -> nm_trust::provider::TrustCard {
-        use nm_trust::provider::{RankCards, TrustProvider, combine};
         let mut t = self.trust.write().await;
         let _ = Core::provider_rank(&mut t, pk);
-        let cards = RankCards(&t.provider_ranks);
-        let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
-        combine(&providers, pk).expect("your web of trust always answers")
+        t.card(pk)
     }
 
     /// Judge a note for a column. `parent_created_at` is for replies.
@@ -250,17 +264,10 @@ impl Core {
         }
         t.duplicates.observe(event);
         let mut score = t.graph.score(&event.pubkey);
-        // Outside your follows your graph knows little: your NIP-85
-        // providers' ranks count there (whichever is higher).
+        // Outside your follows your graph knows little: TrustR's rank, or
+        // else your NIP-85 providers', counts there (if it's higher).
         let _ = Core::provider_rank(&mut t, &event.pubkey);
-        {
-            use nm_trust::provider::{RankCards, TrustProvider, combine};
-            let cards = RankCards(&t.provider_ranks);
-            let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
-            if let Some(card) = combine(&providers, &event.pubkey) {
-                score.rank = card.rank;
-            }
-        }
+        score.rank = t.card(&event.pubkey).rank;
         let facts = Facts {
             event,
             score,

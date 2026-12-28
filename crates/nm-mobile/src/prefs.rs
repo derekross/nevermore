@@ -75,6 +75,26 @@ pub struct Safety {
     pub signatures: Vec<Signed>,
 }
 
+/// TrustR's ranking of people from your point of view.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Trustr {
+    pub on: bool,
+    pub people: u64,
+    /// When it was made (unix seconds).
+    pub at: u64,
+    /// Over a week old.
+    pub stale: bool,
+    pub working: bool,
+    pub step: String,
+    pub error: String,
+    /// A request already sent may still bring its ranking.
+    pub waiting: bool,
+    /// It refreshes by itself, this often, next at (unix seconds).
+    pub auto: bool,
+    pub every_days: u32,
+    pub next: u64,
+}
+
 /// A trust provider people you follow use.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FriendProvider {
@@ -314,6 +334,43 @@ impl Mobile {
 
     pub async fn forgive_relay(&self, url: String) {
         self.core.forgive_relay(&url).await;
+    }
+
+    pub async fn trustr(&self) -> Trustr {
+        let s = self.core.trustr_status().await;
+        Trustr {
+            on: s.on,
+            people: s.people as u64,
+            at: s.at,
+            stale: s.stale,
+            working: s.working,
+            step: s.step,
+            error: s.error,
+            waiting: s.waiting,
+            auto: s.auto,
+            every_days: s.every_days,
+            next: s.next,
+        }
+    }
+
+    /// Ask TrustR for a ranking (or a newer one). The app asks you before
+    /// calling this: it signs a public request.
+    pub async fn ask_trustr(&self) -> Result<(), MobileError> {
+        self.core.ask_trustr().await.map_err(failed)
+    }
+
+    /// Refresh the ranking by itself every so many days (0: don't).
+    pub async fn set_trustr_auto(&self, every_days: u32) -> Result<(), MobileError> {
+        self.core.set_trustr_auto((every_days > 0).then_some(every_days)).await.map_err(failed)
+    }
+
+    /// Look again for the ranking of a request already sent.
+    pub async fn check_trustr(&self) {
+        self.core.check_trustr().await;
+    }
+
+    pub async fn stop_trustr(&self) -> Result<(), MobileError> {
+        self.core.stop_trustr().await.map_err(failed)
     }
 
     pub async fn set_trust_provider(&self, service: String, relay: String, add: bool) -> Result<(), MobileError> {
