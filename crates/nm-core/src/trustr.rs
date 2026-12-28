@@ -13,6 +13,10 @@
 //! this account on this device): it then skips its own question, for this one
 //! request and nothing else, and your signer still decides. When one is due,
 //! a request another of your devices sent lately is used instead of a new one.
+//!
+//! Which relays it uses comes from its own signed announcement (kind 37570),
+//! so it can move. Its key can't change that way: whoever could name a new one
+//! could rank people in its place.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -25,11 +29,13 @@ use serde::{Deserialize, Serialize};
 use crate::describe::Change;
 use crate::{Core, CoreError, CoreEvent};
 
+pub const KIND_ANNOUNCEMENT: u16 = 37570;
 pub const KIND_REQUEST: u16 = 37572;
 pub const KIND_RESULT: u16 = 37573;
 const KIND_NOTE: u16 = 7000;
 
-/// TrustR's GrapeRank service, and the relays it announces (kind 37570).
+/// TrustR's GrapeRank service, and the relays it announced when this was
+/// written: where its announcement is looked for, and used until one is found.
 const GRAPERANK: &str = "9331ff6ecb651162f64ff1a54f8b69f82d72cb93b979bf4635b59b989ec543ae";
 const RELAYS: &[&str] = &["wss://relay.trustr.ing", "wss://relay.primal.net"];
 
@@ -44,8 +50,15 @@ const TICK: Duration = Duration::from_secs(30 * 60);
 const NAME: &str = "nevermore-wot-";
 /// A thousand people each: far more than any result so far (55).
 const MOST_PAGES: usize = 200;
+/// The most relays taken from its announcement.
+const MOST_RELAYS: usize = 5;
 /// Where rankings and unfinished requests are kept, by account.
 const SCOPE: &str = "trustr";
+/// Its relays as last announced, in that scope.
+const RELAYS_KEY: &str = "relays";
+/// Back on screen: how long connections get before a refresh may start (one
+/// that fails for lack of them isn't tried again for a day).
+const SETTLE_IN: Duration = Duration::from_secs(5);
 
 /// Who ranks, where, and how patient to be. Tests stand in for all of it.
 #[derive(Debug, Clone)]
@@ -92,6 +105,13 @@ pub struct Ranking {
 struct Saved {
     at: u64,
     ranks: HashMap<String, u8>,
+}
+
+impl Ranking {
+    fn to_json(&self) -> serde_json::Result<String> {
+        let ranks = self.ranks.iter().map(|(k, r)| (k.to_hex(), *r)).collect();
+        serde_json::to_string(&Saved { at: self.at, ranks })
+    }
 }
 
 /// A request that was sent and has no result here yet.
@@ -152,6 +172,11 @@ pub(crate) struct Shared {
     /// Goes up whenever a try starts or is called off; a try whose number
     /// has passed stops at its next step and changes nothing.
     run: AtomicU64,
+    /// The last try you called off yourself: its request isn't waited for
+    /// again (one interrupted by switching accounts is).
+    cancelled: AtomicU64,
+    /// The app is back on screen: see whether a refresh is due.
+    pub(crate) back: Arc<tokio::sync::Notify>,
     now: std::sync::Mutex<Now>,
     /// Whose saved ranking has been read (or found missing). Until then
     /// nobody can say a refresh is due.
@@ -267,6 +292,33 @@ fn calculated(said: &str) -> Option<(u64, u64)> {
 /// early (seen December 2026: 40 people instead of 39,455) most of them not.
 fn stopped_early((settled, left): (u64, u64)) -> bool {
     left > settled
+}
+
+/// Is a new ranking too small to be a whole one? TrustR's own account of how
+/// far it got (above) is only as good as its wording, and may be gone by the
+/// time the result is read, so the size has to make sense too: next to the
+/// ranking you have, or for a first one, next to how many people you follow.
+fn too_small(new: usize, had: Option<usize>, follows: usize) -> bool {
+    match had {
+        Some(had) => had >= 100 && new < had / 2,
+        None => follows >= 50 && new < follows / 2,
+    }
+}
+
+/// The relays in its announcement that carry requests and results. The one
+/// it names beside a `p` tag serves its search (kind 7570) and has neither.
+fn announced_relays(e: &Event) -> Vec<RelayUrl> {
+    let tags = || e.tags.iter().map(|t| t.as_slice());
+    let search: Vec<RelayUrl> =
+        tags().filter(|t| t[0] == "p").filter_map(|t| RelayUrl::parse(t.get(2)?).ok()).collect();
+    let mut out: Vec<RelayUrl> = Vec::new();
+    for relay in tags().filter(|t| t[0] == "r").filter_map(|t| RelayUrl::parse(t.get(1)?).ok()) {
+        if crate::network::public_relay(&relay) && !search.contains(&relay) && !out.contains(&relay) {
+            out.push(relay);
+        }
+    }
+    out.truncate(MOST_RELAYS);
+    out
 }
 
 /// Is this a page of the result of *this* request? Results are stored under
@@ -401,8 +453,9 @@ impl Core {
     pub async fn ask_trustr(self: &Arc<Self>) -> Result<(), CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
         let run = self
-            .trustr_begin(me, "Waiting for your approval")
+            .trustr_begin(me, "Looking up TrustR")
             .ok_or_else(|| CoreError::Publish("TrustR is already working on a ranking for you".into()))?;
+        self.learn_trustr_relays().await;
         self.start_trustr(me, run, true).await
     }
 
@@ -426,7 +479,7 @@ impl Core {
     /// turning it on was the answer.
     async fn send_trustr_request(self: &Arc<Self>, me: PublicKey, run: u64, ask: bool) -> Result<Pending, CoreError> {
         let service = self.trustr_service();
-        let relays = self.trustr_relays(&service);
+        let relays = self.trustr_relays(&service).await;
         if relays.is_empty() {
             return Err(CoreError::Publish("TrustR's relays are in your blocked relays".into()));
         }
@@ -441,6 +494,9 @@ impl Core {
             ],
             confirm: true,
         };
+        if ask {
+            self.trustr_say(run, "Waiting for your approval");
+        }
         if (ask && !self.confirm(change).await) || !self.trustr_current(run, &me).await {
             return Err(CoreError::Cancelled);
         }
@@ -463,11 +519,15 @@ impl Core {
         let pending = Pending { request: request.id.to_hex(), name, at: request.created_at.as_secs() };
         let json = serde_json::to_string(&pending).map_err(trouble)?;
         self.store.set_value(SCOPE, &pending_key(&me), &json).await.map_err(trouble)?;
+        if self.trustr_cancelled(run) {
+            self.drop_trustr_pending(&me, &pending.request).await;
+            return Err(CoreError::Cancelled);
+        }
         let client = self.trustr_client(&relays).await;
         let sent = tokio::time::timeout(Duration::from_secs(20), client.send_event(&request)).await;
         client.shutdown().await;
         if !matches!(sent, Ok(Ok(out)) if !out.success.is_empty()) {
-            let _ = self.store.delete_value(SCOPE, &pending_key(&me)).await;
+            self.drop_trustr_pending(&me, &pending.request).await;
             return Err(CoreError::Publish(
                 "TrustR's relays didn't take the request. Check your connection and try again.".into(),
             ));
@@ -484,13 +544,33 @@ impl Core {
         }
     }
 
+    /// Call off the request under way, or stop waiting for one. The ranking
+    /// you have stays in use, and so does the schedule: it tries again when
+    /// the next refresh is due, a day from now at the soonest.
+    pub async fn cancel_trustr(self: &Arc<Self>) -> Result<(), CoreError> {
+        let me = self.account().await.ok_or(CoreError::SignedOut)?;
+        self.trustr_call_off();
+        let pending = self.trustr_pending(&me).await;
+        self.change_trustr_auto(&me, |a| {
+            a.tried = Timestamp::now().as_secs();
+            // Nor taken up again as "another device's".
+            if let Some(p) = &pending {
+                a.failed = p.request.clone();
+            }
+        })
+        .await;
+        self.store.delete_value(SCOPE, &pending_key(&me)).await.map_err(trouble)?;
+        let _ = self.events.send(CoreEvent::TrustrChanged);
+        Ok(())
+    }
+
     /// Stop using TrustR for this account: forget its ranking here, and any
     /// request still under way. (What TrustR published stays on its relays.)
     pub async fn stop_trustr(self: &Arc<Self>) -> Result<(), CoreError> {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
-        self.trustr_reset();
-        self.forget_trustr(&me).await?;
+        self.trustr_call_off();
         self.trust.write().await.trustr = None;
+        self.forget_trustr(&me).await?;
         let _ = self.events.send(CoreEvent::TrustUpdated);
         let _ = self.events.send(CoreEvent::TrustrChanged);
         Ok(())
@@ -536,12 +616,17 @@ impl Core {
         }
     }
 
-    /// Look now and then whether a refresh is due.
+    /// Look now and then whether a refresh is due, and when the app comes
+    /// back on screen: a phone's is rarely there for a whole tick.
     pub(crate) fn spawn_trustr_schedule(self: &Arc<Self>) {
         let core = Arc::downgrade(self);
+        let back = self.trustr.back.clone();
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(TICK).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(TICK) => {}
+                    _ = back.notified() => tokio::time::sleep(SETTLE_IN).await,
+                }
                 let Some(core) = core.upgrade() else { return };
                 core.tick_trustr().await;
             }
@@ -574,6 +659,7 @@ impl Core {
             return;
         }
         let Some(run) = self.trustr_begin(me, "A refresh is due") else { return };
+        self.learn_trustr_relays().await;
         let since = ranked.max(now.saturating_sub(u64::from(auto.every_days) * service.day)) + 1;
         if let Some(pending) = self.other_device_request(&service, &me, since, &auto.failed).await {
             // Turned off, or another account, in the meantime.
@@ -583,6 +669,9 @@ impl Core {
             self.change_trustr_auto(&me, |a| a.tried = now).await;
             if let Ok(json) = serde_json::to_string(&pending) {
                 let _ = self.store.set_value(SCOPE, &pending_key(&me), &json).await;
+            }
+            if self.trustr_cancelled(run) {
+                return self.drop_trustr_pending(&me, &pending.request).await;
             }
             self.trustr_say(run, "Using the request another of your devices sent");
             return self.spawn_trustr_wait(run, me, pending, true);
@@ -604,7 +693,7 @@ impl Core {
         since: u64,
         failed: &str,
     ) -> Option<Pending> {
-        let relays = self.trustr_relays(service);
+        let relays = self.trustr_relays(service).await;
         if relays.is_empty() {
             return None;
         }
@@ -640,6 +729,26 @@ impl Core {
         self.trustr.run.fetch_add(1, Ordering::SeqCst);
         *now = Now::default();
         *self.trustr.loaded.lock().expect("not poisoned") = None;
+    }
+
+    /// Call off whatever is under way because you said so, for this account:
+    /// what's stored for it is still known.
+    fn trustr_call_off(&self) {
+        let mut now = self.trustr.now.lock().expect("not poisoned");
+        let run = self.trustr.run.fetch_add(1, Ordering::SeqCst);
+        self.trustr.cancelled.store(run, Ordering::SeqCst);
+        *now = Now::default();
+    }
+
+    fn trustr_cancelled(&self, run: u64) -> bool {
+        self.trustr.cancelled.load(Ordering::SeqCst) >= run
+    }
+
+    /// Stop waiting for this request (a newer one is left alone).
+    async fn drop_trustr_pending(&self, who: &PublicKey, request: &str) {
+        if self.trustr_pending(who).await.is_some_and(|p| p.request == request) {
+            let _ = self.store.delete_value(SCOPE, &pending_key(who)).await;
+        }
     }
 
     /// This account's saved ranking, back in use; and a request that was
@@ -682,10 +791,59 @@ impl Core {
         self.trustr.service.read().expect("not poisoned").clone()
     }
 
-    /// Its relays, without any you've blocked.
-    fn trustr_relays(&self, service: &Service) -> Vec<RelayUrl> {
+    /// Its relays, without any you've blocked: the ones it last announced, or
+    /// else the ones Nevermore knows.
+    async fn trustr_relays(&self, service: &Service) -> Vec<RelayUrl> {
+        let mut relays = self.trustr_announced(service).await;
+        if relays.is_empty() {
+            relays = service.relays.clone();
+        }
+        self.without_blocked(relays)
+    }
+
+    fn without_blocked(&self, mut relays: Vec<RelayUrl>) -> Vec<RelayUrl> {
         let blocked = self.blocked_relays.0.read().expect("not poisoned");
-        service.relays.iter().filter(|r| !blocked.contains(*r)).cloned().collect()
+        relays.retain(|r| !blocked.contains(r));
+        relays
+    }
+
+    /// The relays in its last announcement seen here. It's checked again each
+    /// time: what's saved is the signed announcement itself.
+    async fn trustr_announced(&self, service: &Service) -> Vec<RelayUrl> {
+        self.trustr_announcement(service).await.map(|e| announced_relays(&e)).unwrap_or_default()
+    }
+
+    async fn trustr_announcement(&self, service: &Service) -> Option<Event> {
+        let json = self.store.value(SCOPE, RELAYS_KEY).await.ok()??;
+        Event::from_json(json).ok().filter(|e| is_announcement(e, service))
+    }
+
+    /// See whether TrustR has moved to other relays, before sending it
+    /// anything. Not finding out is fine: the ones known are used.
+    async fn learn_trustr_relays(&self) {
+        let service = self.trustr_service();
+        let known = self.trustr_announcement(&service).await;
+        let mut look = service.relays.clone();
+        look.extend(known.iter().flat_map(announced_relays).filter(|r| !service.relays.contains(r)));
+        let look = self.without_blocked(look);
+        if look.is_empty() {
+            return;
+        }
+        let client = self.trustr_client(&look).await;
+        let filter = Filter::new().kind(Kind::from(KIND_ANNOUNCEMENT)).author(service.key).limit(5);
+        let found = client.fetch_events(filter).timeout(Duration::from_secs(5)).await;
+        client.shutdown().await;
+        let newest = found
+            .into_iter()
+            .flatten()
+            .filter(|e| is_announcement(e, &service) && !announced_relays(e).is_empty())
+            .max_by_key(|e| e.created_at);
+        if let Some(e) = newest
+            && known.is_none_or(|k| e.created_at > k.created_at)
+            && let Err(why) = self.store.set_value(SCOPE, RELAYS_KEY, &e.as_json()).await
+        {
+            tracing::warn!("couldn't note TrustR's relays: {why}");
+        }
     }
 
     async fn trustr_pending(&self, who: &PublicKey) -> Option<Pending> {
@@ -755,7 +913,7 @@ impl Core {
         let core = self.clone();
         tokio::spawn(async move {
             let service = core.trustr_service();
-            let client = core.trustr_client(&core.trustr_relays(&service)).await;
+            let client = core.trustr_client(&core.trustr_relays(&service).await).await;
             let result = core.wait_for_trustr(&client, &service, run, me, &pending, resumed).await;
             client.shutdown().await;
             let error = match result {
@@ -768,7 +926,7 @@ impl Core {
                 Err(End { why, over }) => {
                     if over && core.trustr_current(run, &me).await {
                         core.change_trustr_auto(&me, |a| a.failed = pending.request.clone()).await;
-                        let _ = core.store.delete_value(SCOPE, &pending_key(&me)).await;
+                        core.drop_trustr_pending(&me, &pending.request).await;
                     }
                     why
                 }
@@ -800,8 +958,11 @@ impl Core {
         let mut furthest: Option<(u64, u64)> = None;
         let mut pages: HashMap<String, Event> = HashMap::new();
         // After a while away its notes may be gone and the result still there.
-        let mut look_for_pages = resumed;
+        // That's believed on the second look: one may just have come up short.
+        let mut looks = 0;
         loop {
+            looks += 1;
+            let look_for_pages = resumed && looks == 2 && !furthest.is_some_and(stopped_early);
             if !self.trustr_current(run, &me).await {
                 return Ok(None);
             }
@@ -847,7 +1008,6 @@ impl Core {
                 return Err(End::over("TrustR finished but ranked nobody. It may not have found your follow list."));
             }
             if finished.is_some() || look_for_pages {
-                look_for_pages = false;
                 if finished.is_some() {
                     self.trustr_say(run, "Fetching the ranking");
                 }
@@ -855,6 +1015,18 @@ impl Core {
                 if let Some(ranking) = assemble(me, &pending.name, &pages) {
                     if ranking.ranks.is_empty() {
                         return Err(End::over("TrustR's ranking came back empty."));
+                    }
+                    let had = self.trust.read().await.trustr.as_ref().filter(|r| r.owner == me).map(|r| r.ranks.len());
+                    let new = ranking.ranks.len();
+                    if too_small(new, had, self.follows(&me).await.len()) {
+                        return Err(End::over(match had {
+                            Some(had) => format!(
+                                "TrustR ranked only {new} people, and the ranking you have holds {had}, so the new one isn't used. If that's right (you follow far fewer people now), turn TrustR off and ask again."
+                            ),
+                            None => format!(
+                                "TrustR ranked only {new} people, fewer than half as many as you follow, so its ranking isn't used. Try again later."
+                            ),
+                        }));
                     }
                     return Ok(Some(ranking));
                 }
@@ -878,8 +1050,7 @@ impl Core {
     /// Put a complete ranking to use, saved first.
     async fn keep_trustr(&self, run: u64, ranking: Ranking) -> Result<(), CoreError> {
         let me = ranking.owner;
-        let saved = Saved { at: ranking.at, ranks: ranking.ranks.iter().map(|(k, r)| (k.to_hex(), *r)).collect() };
-        let json = serde_json::to_string(&saved).map_err(trouble)?;
+        let json = ranking.to_json().map_err(trouble)?;
         if !self.trustr_current(run, &me).await {
             return Ok(());
         }
@@ -889,7 +1060,12 @@ impl Core {
         if !self.trustr_current(run, &me).await {
             let switched = self.account().await != Some(me) && self.accounts.read().await.all().contains(&me);
             if !switched {
-                let _ = self.store.delete_value(SCOPE, &me.to_hex()).await;
+                // Only this try was called off: the ranking in use goes back.
+                let used = self.trust.read().await.trustr.clone().filter(|r| r.owner == me);
+                let _ = match used.and_then(|r| r.to_json().ok()) {
+                    Some(json) => self.store.set_value(SCOPE, &me.to_hex(), &json).await,
+                    None => self.store.delete_value(SCOPE, &me.to_hex()).await,
+                };
             }
             return Ok(());
         }
@@ -973,6 +1149,11 @@ fn is_our_request(e: &Event, service: &Service, me: &PublicKey) -> bool {
         && e.kind.as_u16() == KIND_REQUEST
         && e.tags.iter().cloned().collect::<Vec<_>>() == request_tags(&service.key, me, &name)
         && e.verify().is_ok()
+}
+
+/// TrustR's own word on where it is.
+fn is_announcement(e: &Event, service: &Service) -> bool {
+    e.kind.as_u16() == KIND_ANNOUNCEMENT && e.pubkey == service.key && e.verify().is_ok()
 }
 
 fn auto_key(who: &PublicKey) -> String {
@@ -1142,6 +1323,53 @@ mod tests {
     }
 
     #[test]
+    fn a_ranking_of_an_unlikely_size_is_noticed() {
+        assert!(too_small(40, Some(39_455), 500), "seen December 2026");
+        assert!(!too_small(30_000, Some(39_455), 500));
+        assert!(!too_small(20, Some(60), 5), "small ones vary a lot");
+        assert!(too_small(40, None, 500), "a first one");
+        assert!(!too_small(400, None, 500));
+        assert!(!too_small(3, None, 10), "a new account");
+    }
+
+    /// Its tags as they were on 2026-12-28, and what mustn't be followed.
+    #[test]
+    fn relays_come_from_the_announcement() {
+        let k = Keys::generate();
+        let make = |tags: &[&[&str]]| {
+            EventBuilder::new(Kind::from(KIND_ANNOUNCEMENT), "")
+                .tags(tags.iter().map(|t| Tag::parse(t.iter().copied()).unwrap()))
+                .finalize(&k)
+                .unwrap()
+        };
+        let me = k.public_key().to_hex();
+        let real = make(&[
+            &["d", "trustr_graperank"],
+            &["p", &me, "wss://cache.trustr.ing", "7570"],
+            &["r", "wss://cache.trustr.ing"],
+            &["r", "wss://relay.trustr.ing"],
+            &["r", "wss://relay.primal.net"],
+        ]);
+        assert_eq!(announced_relays(&real), Service::default().relays);
+        let odd = make(&[&["r", "ws://127.0.0.1:7777"], &["r", "wss://192.168.1.4"], &["r", "nonsense"], &["r"]]);
+        assert!(announced_relays(&odd).is_empty());
+        let service = Service { key: k.public_key(), ..Default::default() };
+        assert!(is_announcement(&real, &service));
+        assert!(!is_announcement(&real, &Service::default()), "someone else's");
+    }
+
+    #[test]
+    fn providers_arent_asked_about_people_trustr_ranks() {
+        let [ranked, stranger, owner] = std::array::from_fn(|_| Keys::generate().public_key());
+        let mut t = crate::trust::TrustState { provider_on: true, ..Default::default() };
+        t.trustr = Some(Ranking { owner, at: 1, ranks: HashMap::from([(ranked, 5)]) });
+        for pk in [&ranked, &stranger] {
+            let _ = Core::provider_rank(&mut t, pk);
+        }
+        assert_eq!(t.provider_wanted, HashSet::from([stranger]));
+    }
+
+    #[test]
     fn page_names_stay_within_the_result() {
         let k = Keys::generate();
         let id = EventId::from_byte_array([1; 32]);
@@ -1172,6 +1400,12 @@ mod tests {
             client.add_relay(r.clone()).await.unwrap();
         }
         client.connect().and_wait(Duration::from_secs(8)).await;
+        let filter = Filter::new().kind(Kind::from(KIND_ANNOUNCEMENT)).author(service.key);
+        let said = client.fetch_events(filter).timeout(Duration::from_secs(8)).await.unwrap();
+        let newest = said.into_iter().filter(|e| is_announcement(e, &service)).max_by_key(|e| e.created_at);
+        let relays = announced_relays(&newest.expect("an announcement"));
+        println!("announced: {relays:?}");
+        assert!(!relays.is_empty());
         let (mut pages, started) = (HashMap::new(), Instant::now());
         fetch_pages(&client, &service, &request, "baseline_wot", &mut pages).await;
         let whole = assemble(service.key, "baseline_wot", &pages).expect("every page");

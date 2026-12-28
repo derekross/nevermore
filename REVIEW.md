@@ -116,7 +116,8 @@ needs polish as you go; one combined list afterwards is all that's needed.
   you do other things; then "N people ranked on <date>". Strangers it ranks 5 or more aren't collapsed,
   and their profile chip says "from TrustR". Refresh keeps the old ranking until the new one is
   complete; a ranking over a week old is mentioned once. Closing Nevermore meanwhile loses nothing;
-  Turn off forgets it here; each account has its own.
+  Cancel stops a refresh and keeps the ranking; Turn off forgets it here; each account has its own. A new
+  ranking less than half the size of the one you have is refused.
 - [ ] TrustR, Refresh automatically (off by default; every week, 2 weeks or month): when one is due, at
   launch or while Nevermore is open, a request goes to your signer without Nevermore's own question. A
   failed one is tried again a day later and keeps the ranking you have. A second device that's due uses

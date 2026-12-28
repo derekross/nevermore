@@ -736,8 +736,8 @@ Popup {
                         spacing: 10
                         SmallButton { text: settings.trustr.on ? "Refresh now" : "Use TrustR"; enabled: settings.trustr.working !== true; onClicked: Actions.askTrustr() }
                         SmallButton { visible: settings.trustr.waiting === true; text: "Check again"; onClicked: Actions.checkTrustr() }
-                        SmallButton { visible: settings.trustr.on === true || settings.trustr.working === true || settings.trustr.waiting === true
-                            text: settings.trustr.on ? "Turn off" : "Cancel"; onClicked: Actions.stopTrustr() }
+                        SmallButton { visible: settings.trustr.working === true || settings.trustr.waiting === true; text: "Cancel"; onClicked: Actions.cancelTrustr() }
+                        SmallButton { visible: settings.trustr.on === true; text: "Turn off"; onClicked: Actions.stopTrustr() }
                     }
                     Toggle {
                         visible: settings.trustr.on === true || settings.trustr.auto === true

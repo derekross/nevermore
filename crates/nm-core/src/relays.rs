@@ -473,7 +473,10 @@ impl Core {
     /// making every connection afresh at each thaw, for a screen nobody is
     /// looking at, is what cost battery and data.
     pub fn set_away(&self, away: bool) {
-        self.away.store(away, std::sync::atomic::Ordering::Relaxed);
+        let was = self.away.swap(away, std::sync::atomic::Ordering::Relaxed);
+        if was && !away {
+            self.trustr.back.notify_one();
+        }
     }
 
     /// Is the app resting (`rest` was called and `wake` hasn't been since)?

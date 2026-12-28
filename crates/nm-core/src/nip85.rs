@@ -149,7 +149,8 @@ impl Core {
     /// The rank a provider gave someone, if it's known yet. Unknown ones are
     /// queued and fetched in batches.
     pub(crate) fn provider_rank(t: &mut crate::trust::TrustState, pk: &PublicKey) -> Option<u8> {
-        if !t.provider_on {
+        // Nobody is asked about people TrustR ranks: its word comes first.
+        if !t.provider_on || t.trustr.as_ref().is_some_and(|r| r.ranks.contains_key(pk)) {
             return None;
         }
         if let Some(r) = t.provider_ranks.get(pk) {

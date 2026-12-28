@@ -369,6 +369,12 @@ impl Mobile {
         self.core.check_trustr().await;
     }
 
+    /// Call off the request under way; the ranking you have stays.
+    pub async fn cancel_trustr(&self) -> Result<(), MobileError> {
+        self.core.cancel_trustr().await.map_err(failed)
+    }
+
+    /// Turn TrustR off and forget its ranking here.
     pub async fn stop_trustr(&self) -> Result<(), MobileError> {
         self.core.stop_trustr().await.map_err(failed)
     }

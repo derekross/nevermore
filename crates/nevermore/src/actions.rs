@@ -364,6 +364,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "checkTrustr"]
         fn check_trustr(self: &Actions);
+        /// Call off the request under way; the ranking you have stays.
+        #[qinvokable]
+        #[cxx_name = "cancelTrustr"]
+        fn cancel_trustr(self: &Actions);
         /// Stop using TrustR, and forget its ranking here.
         #[qinvokable]
         #[cxx_name = "stopTrustr"]
@@ -1749,6 +1753,15 @@ impl qobject::Actions {
     pub fn check_trustr(&self) {
         let Some(core) = app::core() else { return };
         app::spawn(async move { core.check_trustr().await });
+    }
+
+    pub fn cancel_trustr(&self) {
+        let Some(core) = app::core() else { return };
+        app::spawn(async move {
+            if let Err(e) = core.cancel_trustr().await {
+                tracing::warn!("couldn't call off the TrustR request: {e}");
+            }
+        });
     }
 
     pub fn stop_trustr(&self) {

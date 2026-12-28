@@ -301,9 +301,8 @@ private fun TrustrSection() {
     FlowRow {
         TextButton(enabled = !t.working, onClick = { asking = true }) { Text(if (t.on) "Refresh now" else "Use TrustR") }
         if (t.waiting) TextButton(onClick = { act { session.core.checkTrustr() } }) { Text("Check again") }
-        if (t.on || t.working || t.waiting) TextButton(onClick = { act { session.core.stopTrustr() } }) {
-            Text(if (t.on) "Turn off" else "Cancel", color = Skin.danger)
-        }
+        if (t.working || t.waiting) TextButton(onClick = { act { session.core.cancelTrustr() } }) { Text("Cancel") }
+        if (t.on) TextButton(onClick = { act { session.core.stopTrustr() } }) { Text("Turn off", color = Skin.danger) }
     }
     if (t.on || t.auto) {
         val next = when {

@@ -332,3 +332,106 @@ async fn a_request_outlives_a_restart() {
     assert!(s.error.contains("didn't pick up") && s.on && !s.waiting, "{s:?}");
     core.shutdown().await;
 }
+
+/// Everyone on one page, all ranked alike.
+async fn answer_many(relay: &Client, k: &Keys, request: &Event, who: &[PublicKey]) {
+    let name = request.tags.identifier().unwrap().to_string();
+    let mut tags = vec![
+        Tag::event(request.id),
+        Tag::identifier(&name),
+        Tag::parse(["v", &format!("total:{}", who.len())]).unwrap(),
+        Tag::parse(["v", "page:1", &serde_json::to_string(&[&name]).unwrap()]).unwrap(),
+    ];
+    tags.extend(who.iter().map(|p| Tag::parse(["p", &p.to_hex(), "0.5"]).unwrap()));
+    let e = EventBuilder::new(Kind::from(KIND_RESULT), "").tags(tags).finalize(k).unwrap();
+    relay.send_event(&e).await.unwrap();
+}
+
+/// A refresh can be called off, or come back suspiciously small, without
+/// losing the ranking; and the schedule survives turning TrustR off and on,
+/// and wakes with the app.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_ranking_and_its_schedule_survive() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let (me, trustr) = (Keys::generate(), Keys::generate());
+    let people: Vec<PublicKey> = (0..120).map(|_| Keys::generate().public_key()).collect();
+    let seed = common::client(&url).await;
+    let dir = std::env::temp_dir().join(format!("nm-trustr-survive-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    let (_bunker, link) = common::start_signer(&me, &url);
+    common::sign_in(&core, &link).await;
+    core.refresh_trust().await;
+    let mut known: Vec<EventId> = vec![];
+    // Worded in a way that says nothing about how far it got.
+    let done = "Request 1: Completed successfully";
+
+    core.ask_trustr().await.unwrap();
+    let r = next_request(&seed, &known).await;
+    known.push(r.id);
+    answer_many(&seed, &trustr, &r, &people).await;
+    say(&seed, &trustr, &r, "success", done).await;
+    until(&core, "the ranking", |s| s.on && s.people == 120 && !s.working).await;
+
+    // Called off: nothing to wait for, and a late result changes nothing.
+    core.ask_trustr().await.unwrap();
+    let r = next_request(&seed, &known).await;
+    known.push(r.id);
+    core.cancel_trustr().await.unwrap();
+    let s = core.trustr_status().await;
+    assert!(s.on && s.people == 120 && !s.working && !s.waiting && s.error.is_empty(), "{s:?}");
+    answer_many(&seed, &trustr, &r, &people[..110]).await;
+    say(&seed, &trustr, &r, "success", done).await;
+    core.check_trustr().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(core.trustr_status().await.people, 120);
+
+    // "Done", with a fraction of the people: refused.
+    core.ask_trustr().await.unwrap();
+    let r = next_request(&seed, &known).await;
+    known.push(r.id);
+    answer_many(&seed, &trustr, &r, &people[..40]).await;
+    say(&seed, &trustr, &r, "success", done).await;
+    let s = until(&core, "the small ranking", |s| !s.error.is_empty()).await;
+    assert!(s.error.contains("only 40 people") && s.people == 120 && !s.waiting, "{s:?}");
+
+    // Still the old one after starting over.
+    core.switch_account(&me.public_key()).await.unwrap();
+    until(&core, "the ranking from the store", |s| s.on && s.people == 120).await;
+
+    // Off and on again in one session: the smaller one is fine now, and the
+    // schedule runs without a restart.
+    core.stop_trustr().await.unwrap();
+    core.ask_trustr().await.unwrap();
+    let r = next_request(&seed, &known).await;
+    known.push(r.id);
+    answer_many(&seed, &trustr, &r, &people[..40]).await;
+    say(&seed, &trustr, &r, "success", done).await;
+    until(&core, "the new ranking", |s| s.on && s.people == 40 && !s.working).await;
+    core.set_trustr_auto(Some(7)).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(requests(&seed).await.len(), known.len(), "not due yet");
+
+    // It falls due while the app is off the screen, and goes out on return.
+    core.set_away(true);
+    core.set_trustr_service(Service { day: 1, ..service(&trustr, &url) });
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    core.tick_trustr().await;
+    assert_eq!(requests(&seed).await.len(), known.len(), "nothing while away");
+    core.set_away(false);
+    let r = next_request(&seed, &known).await;
+    core.set_trustr_service(service(&trustr, &url));
+
+    // Called off, the schedule stays but doesn't start again at once.
+    until(&core, "the refresh", |s| s.working).await;
+    core.cancel_trustr().await.unwrap();
+    core.tick_trustr().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let s = core.trustr_status().await;
+    assert!(s.auto && s.on && s.people == 40 && !s.working && !s.waiting, "{s:?}");
+    known.push(r.id);
+    assert_eq!(requests(&seed).await.len(), known.len());
+    core.shutdown().await;
+}
