@@ -771,10 +771,9 @@ Popup {
                         }
                     }
                     Quiet {
-                        visible: settings.trustr.on === true || settings.trustr.auto === true
-                        text: "Sends the request without asking you here first."
-                            + (settings.trustr.auto ? " Next: " + (settings.trustr.next * 1000 <= Date.now() ? "due now."
-                                : new Date(settings.trustr.next * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + ".") : "")
+                        visible: settings.trustr.auto === true
+                        text: "Next: " + (settings.trustr.next * 1000 <= Date.now() ? "due now."
+                            : new Date(settings.trustr.next * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + ".")
                     }
 
                     Text { textFormat: Text.PlainText; text: "Other trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }

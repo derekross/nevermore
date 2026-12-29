@@ -307,12 +307,12 @@ private fun TrustrSection() {
     if (t.on || t.auto) {
         val next = when {
             !t.auto -> ""
-            t.next.toLong() * 1000 <= System.currentTimeMillis() -> " Next: due now."
-            else -> " Next: ${SimpleDateFormat.getDateInstance().format(Date(t.next.toLong() * 1000))}."
+            t.next.toLong() * 1000 <= System.currentTimeMillis() -> "Next: due now."
+            else -> "Next: ${SimpleDateFormat.getDateInstance().format(Date(t.next.toLong() * 1000))}."
         }
         Toggle(
             "Refresh automatically",
-            "Sends the request without asking you here first.$next",
+            next,
             t.auto,
         ) { on -> act { session.core.setTrustrAuto(if (on) 7u else 0u) } }
         if (t.auto) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
