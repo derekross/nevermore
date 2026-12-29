@@ -2124,6 +2124,17 @@ impl cxx_qt::Initialize for qobject::Actions {
                                 }
                             }
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            // Fell behind (a busy launch): whatever was missed, this is how things are.
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                let (prefs, status) = (core.prefs().await, core.trustr_status().await);
+                                let shown = qt.queue(move |mut this| {
+                                    this.as_mut().apply_prefs(&prefs);
+                                    this.apply_trustr(&status);
+                                });
+                                if shown.is_err() {
+                                    break;
+                                }
+                            }
                             _ => {}
                         }
                     }

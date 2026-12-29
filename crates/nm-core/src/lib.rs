@@ -685,6 +685,9 @@ impl Core {
         let _ = self.events.send(CoreEvent::SignedIn(account));
         // Fetch the account's own profile, follows and relay lists in the background.
         if refresh {
+            // The saved TrustR ranking doesn't wait for relays.
+            let core = self.clone();
+            tokio::spawn(async move { core.recall_trustr().await });
             let core = self.clone();
             tokio::spawn(async move { core.refresh_account(account).await });
         }

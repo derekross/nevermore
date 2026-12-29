@@ -777,33 +777,43 @@ impl Core {
         }
     }
 
-    /// This account's saved ranking, back in use; and a request that was
-    /// under way when Nevermore closed, waited for again.
-    pub(crate) async fn load_trustr(self: &Arc<Self>) {
+    /// This account's saved ranking, back in use. It needs nothing but the
+    /// store, so it's there as soon as you're signed in.
+    pub(crate) async fn recall_trustr(self: &Arc<Self>) {
         let Some(me) = self.account().await else { return };
-        if self.trust.read().await.trustr.as_ref().is_none_or(|r| r.owner != me)
-            && let Ok(Some(json)) = self.store.value(SCOPE, &me.to_hex()).await
+        if self.trust.read().await.trustr.as_ref().is_some_and(|r| r.owner == me) {
+            return;
+        }
+        let Ok(Some(json)) = self.store.value(SCOPE, &me.to_hex()).await else { return };
+        let parsed = tokio::task::spawn_blocking(move || {
+            let saved: Saved = serde_json::from_str(&json).ok()?;
+            let ranks = saved.ranks.iter().filter_map(|(k, r)| Some((PublicKey::from_hex(k).ok()?, *r))).collect();
+            Some(Ranking { owner: me, at: saved.at, ranks })
+        })
+        .await;
+        let Ok(Some(ranking)) = parsed else { return };
         {
-            let parsed = tokio::task::spawn_blocking(move || {
-                let saved: Saved = serde_json::from_str(&json).ok()?;
-                let ranks = saved.ranks.iter().filter_map(|(k, r)| Some((PublicKey::from_hex(k).ok()?, *r))).collect();
-                Some(Ranking { owner: me, at: saved.at, ranks })
-            })
-            .await
-            .ok()
-            .flatten();
             // Holding the signer still: the account can't change in between.
             let signer = self.signer.read().await;
-            if let Some(ranking) = parsed
-                && signer.as_ref().is_some_and(|s| s.account() == me)
-            {
-                let mut t = self.trust.write().await;
-                // One that finished in the meantime is newer.
-                if t.trustr.as_ref().is_none_or(|r| r.owner != me) {
-                    t.trustr = Some(ranking);
-                }
+            if signer.as_ref().is_none_or(|s| s.account() != me) {
+                return;
             }
+            let mut t = self.trust.write().await;
+            // One that finished in the meantime is newer.
+            if t.trustr.as_ref().is_some_and(|r| r.owner == me) {
+                return;
+            }
+            t.trustr = Some(ranking);
         }
+        let _ = self.events.send(CoreEvent::TrustrChanged);
+    }
+
+    /// The saved ranking, and a request that was under way when Nevermore
+    /// closed, waited for again. Then the schedule may run: your relay lists
+    /// are in by now, blocked relays too.
+    pub(crate) async fn load_trustr(self: &Arc<Self>) {
+        let Some(me) = self.account().await else { return };
+        self.recall_trustr().await;
         if self.account().await != Some(me) {
             return;
         }

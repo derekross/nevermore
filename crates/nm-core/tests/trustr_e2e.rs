@@ -435,3 +435,36 @@ async fn a_ranking_and_its_schedule_survive() {
     assert_eq!(requests(&seed).await.len(), known.len());
     core.shutdown().await;
 }
+
+/// The ranking is there as soon as Nevermore opens: it doesn't wait for
+/// relays, which may be slow or not there at all.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_saved_ranking_needs_no_relays() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let (me, known, trustr) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let seed = common::client(&url).await;
+    let dir = std::env::temp_dir().join(format!("nm-trustr-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let keyring = Keyring::in_memory();
+    let (_bunker, link) = common::start_signer(&me, &url);
+    let core = start(&dir, &url, keyring.clone(), &trustr).await;
+    common::sign_in(&core, &link).await;
+    core.ask_trustr().await.unwrap();
+    let request = next_request(&seed, &[]).await;
+    answer(&seed, &trustr, &request, &[(known.public_key(), "0.9")]).await;
+    say(&seed, &trustr, &request, "success", "Request 1: Completed successfully").await;
+    until(&core, "the ranking", |s| s.on && !s.working).await;
+    core.shutdown().await;
+    drop(core);
+
+    // Takes connections and never says a word.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let nowhere = format!("ws://{}", silent.local_addr().unwrap());
+    let core = start(&dir, &nowhere, keyring, &trustr).await;
+    let opened = std::time::Instant::now();
+    core.restore_session().await.unwrap();
+    until(&core, "the ranking at once", |s| s.on && s.people == 1).await;
+    assert!(opened.elapsed() < Duration::from_secs(4), "{:?}", opened.elapsed());
+}
