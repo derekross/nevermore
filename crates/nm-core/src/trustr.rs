@@ -50,6 +50,8 @@ const TICK: Duration = Duration::from_secs(30 * 60);
 const NAME: &str = "nevermore-wot-";
 /// A thousand people each: far more than any result so far (55).
 const MOST_PAGES: usize = 200;
+/// The lowest rank asked for, out of 100.
+const LEAST: f64 = 5.0;
 /// The most relays taken from its announcement.
 const MOST_RELAYS: usize = 5;
 /// Where rankings and unfinished requests are kept, by account.
@@ -359,30 +361,54 @@ fn stated_total(first: &Event) -> Option<usize> {
     })
 }
 
-/// The people on a page: `["p", key, "0.68"]`, 0 to 1. Other `p` tags (who
-/// asked) carry no number.
-fn rows(page: &Event) -> impl Iterator<Item = (PublicKey, u8)> + '_ {
+/// The people on a page, with their scores as written: `["p", key, "0.68"]`.
+/// Other `p` tags (who asked) carry no number.
+fn rows(page: &Event) -> impl Iterator<Item = (PublicKey, f64)> + '_ {
     page.tags.iter().filter(|t| t.kind() == "p").filter_map(|t| {
         let t = t.as_slice();
-        let rank: f64 = t.get(2)?.parse().ok()?;
-        if !rank.is_finite() || rank <= 0.0 {
+        let score: f64 = t.get(2)?.parse().ok()?;
+        if !score.is_finite() || score <= 0.0 {
             return None;
         }
-        Some((PublicKey::from_hex(t.get(1)?).ok()?, (rank.min(1.0) * 100.0).round().max(1.0) as u8))
+        Some((PublicKey::from_hex(t.get(1)?).ok()?, score))
     })
 }
 
-/// The whole ranking, or `None` while any of it is missing.
-fn assemble(owner: PublicKey, name: &str, pages: &HashMap<String, Event>) -> Option<Ranking> {
-    let first = pages.get(name)?;
-    let mut ranks = HashMap::new();
+/// What a full score is, going by the highest one in the whole ranking.
+/// TrustR sends 0 to 1 (December 2026), its standard says 0 to 100, and
+/// nothing in a result tells which. `None` when it's neither: a best score
+/// between 1 and [`LEAST`], or over 100.
+fn full_score(highest: f64) -> Option<f64> {
+    match highest {
+        h if h <= 1.0 => Some(1.0),
+        h if (LEAST..=100.0).contains(&h) => Some(100.0),
+        _ => None,
+    }
+}
+
+/// The whole ranking, or `None` while any of it is missing. The highest score
+/// is the error when it fits neither scale.
+fn assemble(owner: PublicKey, name: &str, pages: &HashMap<String, Event>) -> Result<Option<Ranking>, f64> {
+    let Some(first) = pages.get(name) else { return Ok(None) };
+    let mut scores = HashMap::new();
     for d in page_names(first, name) {
-        ranks.extend(rows(pages.get(&d)?));
+        let Some(page) = pages.get(&d) else { return Ok(None) };
+        scores.extend(rows(page));
     }
-    if stated_total(first).is_some_and(|n| ranks.len() < n) {
-        return None;
+    if stated_total(first).is_some_and(|n| scores.len() < n) {
+        return Ok(None);
     }
-    Some(Ranking { owner, at: first.created_at.as_secs(), ranks })
+    // One scale for all of it: a page of low scores looks like the other one.
+    let highest = scores.values().copied().fold(0.0, f64::max);
+    let full = full_score(highest).ok_or(highest)?;
+    // The request's minimum is written for 0 to 1. Out of 100 it lets nearly
+    // everyone in, so it's applied here.
+    let ranks = scores
+        .into_iter()
+        .filter(|(_, score)| full == 1.0 || *score >= LEAST)
+        .map(|(who, score)| (who, (score / full * 100.0).round().clamp(1.0, 100.0) as u8))
+        .collect();
+    Ok(Some(Ranking { owner, at: first.created_at.as_secs(), ranks }))
 }
 
 /// How a new ranking compares with the NIP-85 ranks known this session, over
@@ -1012,7 +1038,12 @@ impl Core {
                     self.trustr_say(run, "Fetching the ranking");
                 }
                 fetch_pages(client, service, &request, &pending.name, &mut pages).await;
-                if let Some(ranking) = assemble(me, &pending.name, &pages) {
+                let whole = assemble(me, &pending.name, &pages).map_err(|highest| {
+                    End::over(format!(
+                        "TrustR's best score is {highest}, on a scale Nevermore doesn't know, so its ranking isn't used."
+                    ))
+                })?;
+                if let Some(ranking) = whole {
                     if ranking.ranks.is_empty() {
                         return Err(End::over("TrustR's ranking came back empty."));
                     }
@@ -1311,15 +1342,39 @@ mod tests {
         assert!(!ok(&page(&service, &request, "wide", 1, &["w"], &[(a, "1")])), "another name");
 
         let mut pages = HashMap::from([("w".to_string(), one)]);
-        assert!(assemble(me, "w", &pages).is_none(), "a page is missing");
+        assert!(assemble(me, "w", &pages).unwrap().is_none(), "a page is missing");
         pages.insert("w:2".into(), two);
-        let r = assemble(me, "w", &pages).unwrap();
+        let r = assemble(me, "w", &pages).unwrap().unwrap();
         assert_eq!(r.ranks, HashMap::from([(a, 100), (b, 68), (c, 5)]), "who asked isn't ranked");
         assert_eq!(r.owner, me);
 
         // It says five people and holds one: not whole.
         let short = page(&service, &request, "w", 5, &["w"], &[(a, "1")]);
-        assert!(assemble(me, "w", &HashMap::from([("w".to_string(), short)])).is_none());
+        assert!(assemble(me, "w", &HashMap::from([("w".to_string(), short)])).unwrap().is_none());
+    }
+
+    #[test]
+    fn scores_are_read_on_either_scale() {
+        let (service, me, request) =
+            (Keys::generate(), Keys::generate().public_key(), EventId::from_byte_array([1; 32]));
+        let [a, b, c] = std::array::from_fn(|_| Keys::generate().public_key());
+        // Two pages: the second holds only low scores, which say nothing alone.
+        let read = |high: &str, middle: &str, low: &str| {
+            let list = ["w", "w:2"];
+            let one = page(&service, &request, "w", 3, &list, &[(a, high), (b, middle)]);
+            let two = page(&service, &request, "w:2", 3, &list, &[(c, low)]);
+            assemble(me, "w", &HashMap::from([("w".into(), one), ("w:2".into(), two)])).map(|r| r.unwrap().ranks)
+        };
+        let expected = HashMap::from([(a, 100), (b, 68), (c, 5)]);
+        assert_eq!(read("1.000000", "0.681000", "0.050000").unwrap(), expected, "out of 1");
+        assert_eq!(read("100", "68.1", "5").unwrap(), expected, "out of 100");
+        // Under the minimum: left out, and the ranking is still whole.
+        assert_eq!(read("100", "68.1", "0.9").unwrap(), HashMap::from([(a, 100), (b, 68)]));
+        // A weak ranking out of 1 (its best 0.051, seen December 2026).
+        assert_eq!(read("0.051320", "0.051", "0.05").unwrap(), HashMap::from([(a, 5), (b, 5), (c, 5)]));
+        for odd in ["1.5", "4.9", "100.1", "1000"] {
+            assert_eq!(read(odd, "0.5", "0.05").unwrap_err(), odd.parse::<f64>().unwrap(), "{odd}");
+        }
     }
 
     #[test]
@@ -1408,8 +1463,12 @@ mod tests {
         assert!(!relays.is_empty());
         let (mut pages, started) = (HashMap::new(), Instant::now());
         fetch_pages(&client, &service, &request, "baseline_wot", &mut pages).await;
-        let whole = assemble(service.key, "baseline_wot", &pages).expect("every page");
+        let whole = assemble(service.key, "baseline_wot", &pages).expect("a known scale").expect("every page");
         println!("{} pages, {} people, {:?}", pages.len(), whole.ranks.len(), started.elapsed());
         assert!(whole.ranks.len() > 10_000);
+        // Not everyone at the top, as when the scale is misread.
+        let top = whole.ranks.values().filter(|r| **r == 100).count();
+        println!("{top} at 100, {} below 50", whole.ranks.values().filter(|r| **r < 50).count());
+        assert!(top < whole.ranks.len() / 2);
     }
 }
