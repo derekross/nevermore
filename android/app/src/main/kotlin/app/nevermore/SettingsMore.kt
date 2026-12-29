@@ -312,7 +312,7 @@ private fun TrustrSection() {
         }
         Toggle(
             "Refresh automatically",
-            "While Nevermore is open, or the next time you open it, it sends a new public request to your signer without asking here first. Your signer still decides: let it always allow kind 37572 from Nevermore and refreshes are silent. For this account on this device.$next",
+            "Sends the request without asking you here first.$next",
             t.auto,
         ) { on -> act { session.core.setTrustrAuto(if (on) 7u else 0u) } }
         if (t.auto) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

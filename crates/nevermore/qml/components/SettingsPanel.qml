@@ -772,7 +772,7 @@ Popup {
                     }
                     Quiet {
                         visible: settings.trustr.on === true || settings.trustr.auto === true
-                        text: "While Nevermore is open, or the next time you open it, it sends a new public request to your signer without asking here first. Your signer still decides: let it always allow kind 37572 from Nevermore and refreshes are silent. For this account on this device."
+                        text: "Sends the request without asking you here first."
                             + (settings.trustr.auto ? " Next: " + (settings.trustr.next * 1000 <= Date.now() ? "due now."
                                 : new Date(settings.trustr.next * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + ".") : "")
                     }
