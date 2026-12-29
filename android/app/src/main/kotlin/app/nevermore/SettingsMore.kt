@@ -78,7 +78,7 @@ internal fun RelaysPage() {
     }
     Page("Relays") {
         Heading("Relays")
-        Hint("Outbox: where your posts go and others read them. Inbox: where others send replies and mentions. These are published as your NIP-65 list, so changing one asks your signer.")
+        Hint("Outbox: where you post. Inbox: where you get replies and mentions. Both lists are public.")
         val all = lists
         if (all == null) Hint("Loading…")
         if (error.isNotEmpty()) Text("Couldn't change this list: $error", color = Skin.danger)
@@ -131,7 +131,7 @@ internal fun RelaysPage() {
         var authRound by remember { mutableIntStateOf(0) }
         LaunchedEffect(authRound) { auth = runCatching { session.core.relaySignIn() }.getOrNull() ?: auth }
         Heading("Relay sign-in")
-        Hint("Some relays ask who you are before they serve you or take your posts (often DM inboxes and paid relays). Signing in tells that relay your public key and that you're connected now; your signer signs a short proof for it.")
+        Hint("Some relays need to know who you are. Signing in shows them your public key.")
         val a = auth
         if (a != null) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -155,7 +155,7 @@ internal fun RelaysPage() {
         var saved by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { proxy = runCatching { session.core.proxy() }.getOrNull() }
         Heading("Proxy (Tor)")
-        Hint("Route connections through a SOCKS5 proxy, such as Tor (Orbot) at 127.0.0.1:9050. \"Everything\" covers relays, pictures, video, link previews, uploads, GIF search and wallet lookups, with names looked up by the proxy. Audio rooms can't use a SOCKS proxy and connect directly. Changes apply after you close and reopen Nevermore.")
+        Hint("Sends connections through a SOCKS5 proxy, such as Tor (Orbot) at 127.0.0.1:9050. Audio rooms still connect directly. Restart to apply.")
         val p = proxy
         if (p != null) {
             var mode by remember(p.mode) { mutableStateOf(p.mode) }
@@ -286,7 +286,7 @@ private fun TrustrSection() {
         }
     }
     Sub("TrustR")
-    Hint("Ranks people from your point of view, far past the people your follows know. Nevermore uses it for strangers; your own network still decides first.")
+    Hint("Ranks people your network doesn't know. Your request and ranking are public.")
     val t = trustr ?: return
     if (t.on) {
         val day = SimpleDateFormat.getDateInstance().format(Date(t.at.toLong() * 1000))
@@ -353,10 +353,10 @@ internal fun SafetyPage() {
                 Text("at", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
                 Stepper(prefs.spamPercent.toInt(), 50..99, "% spam score") { n -> session.setPrefs { it.copy(spamPercent = n.toUByte()) } }
             }
-            Hint("Uses the nspam model on this phone to score an author from their recent notes. Never applies to people you follow; \"Not spam\" exempts an author. Higher means fewer notes collapsed.")
+            Hint("Scores authors by their recent notes, on this phone. People you follow are never scored. Higher collapses fewer notes.")
             Toggle(
                 "Let strangers' replies through with ${prefs.powBadgeMin.toInt().coerceAtLeast(1)}+ bits of proof of work",
-                "Replies from outside your network are normally collapsed. Proof of work costs the sender computing time, so enough of it can stand in for trust. They're still checked for spam. The number of bits is your ⛏ badge setting (Posting & alerts).",
+                "Lets a stranger's reply through if their device did enough work to send it. Spam checks still apply.",
                 prefs.powPassesTrust,
             ) { on -> session.setPrefs { it.copy(powPassesTrust = on) } }
         }
@@ -367,7 +367,7 @@ internal fun SafetyPage() {
         TrustrSection()
 
         Sub("Other trust providers")
-        Hint("Any service that publishes NIP-85 rank cards. Nevermore uses them for strangers TrustR hasn't ranked. Published as your kind 10040 list, which other apps read too.")
+        Hint("Used for people TrustR hasn't ranked. Your list is public.")
         if (s.providers.isEmpty()) Hint("None.")
         for (p in s.providers) {
             val label = p.name.ifEmpty { p.pubkey.take(16) + "…" } + if (p.note.isNotEmpty()) "  ${p.note}" else ""
@@ -412,7 +412,7 @@ internal fun SafetyPage() {
         for (p in s.notSpam) Entry(p.name) { act { session.core.setNotSpam(p.pubkey, false) } }
 
         Sub("Filtered this session")
-        Hint("Authors whose posts were collapsed since Nevermore started, and why. Nothing is deleted: collapsed posts open with a tap.")
+        Hint("People whose posts were collapsed since Nevermore started.")
         if (s.filtered.isEmpty()) Hint("Nothing filtered yet.")
         for (p in s.filtered) Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable { session.open(Screen.Profile(p.pubkey)) }) {
@@ -422,7 +422,7 @@ internal fun SafetyPage() {
             TextButton(onClick = { act { session.core.setNotSpam(p.pubkey, true) } }) { Text("Not spam") }
         }
         if (s.droppedRelays.isNotEmpty()) {
-            Hint("Relays dropped for this session because most of what they sent was the same posts again and again. Your own relays are never dropped.")
+            Hint("Dropped for this session for sending too many duplicates.")
             for (r in s.droppedRelays) Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -438,7 +438,7 @@ internal fun SafetyPage() {
         }
 
         Heading("Signed by Nevermore")
-        Hint("Everything Nevermore asked your signer to sign for this account, newest first. Changes to your profile, follows, mutes and relays are described so you can check nothing was signed that you didn't ask for.")
+        Hint("Everything Nevermore asked your signer to sign, newest first.")
         if (s.signatures.isEmpty()) Hint("Nothing signed yet.")
         var shown by remember { mutableIntStateOf(20) }
         val time = remember { SimpleDateFormat("d MMM HH:mm", Locale.getDefault()) }
@@ -552,7 +552,7 @@ internal fun CompromisedPage() {
         var note by remember { mutableStateOf("") }
         LaunchedEffect(Unit) { verifies = runCatching { session.core.verifiesMigrations() }.getOrNull() }
         Heading("Helping friends who lost their key")
-        Hint("When someone you know moves to a new key, they ask people to vouch for it. Saying you check key migrations shows on your profile and marks you in their list of people to ask. Only vouch after checking with them another way: a call, in person, or something only they would know.")
+        Hint("Shows on your profile that you'll vouch for people who change keys. Always check with them outside Nostr first.")
         Toggle("I check key migrations for people I know", "", verifies == true, enabled = verifies != null) { on ->
             val before = verifies
             verifies = on

@@ -448,7 +448,7 @@ Popup {
                         checked: Actions.mentionRelaySearch
                         onToggled: Actions.setMentionRelaySearch(checked)
                     }
-                    Quiet { text: "Typing @name suggests people from what's already on this computer, people you follow first. When nothing here matches, this also asks your search relays, which sends them what you typed." }
+                    Quiet { text: "If nobody on this computer matches, your search relays see what you typed." }
                     RowLayout {
                         spacing: 10
                         Toggle {
@@ -589,7 +589,7 @@ Popup {
                             onPicked: (text, code, url) => { if (reactionRow.editing >= 0) reactionRow.put(reactionRow.editing, text) }
                         }
                     }
-                    Quiet { text: "Six reactions to choose from: hold or right-click the reaction button on a note. Click a square to pick its emoji; the default (outlined) is what a click or f sends. Click ★ under another to make it the default." }
+                    Quiet { text: "Click a square to change it, or ★ to make it the default. Hold or right-click the reaction button to see all six." }
 
                 }
                 ColumnLayout {
@@ -613,7 +613,7 @@ Popup {
                         onEditingFinished: assistantTab.save()
                     }
                     SectionTitle { text: "Lenore" }
-                    Quiet { text: "Lenore is your assistant: Lenore builds columns, decks and dashboards, and finds people and posts. Lenore only reads; anything that would be signed waits for your approval. Choose the program Lenore runs on." }
+                    Quiet { text: "Builds columns and finds people and posts. Nothing is signed without your approval." }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 8
@@ -630,7 +630,7 @@ Popup {
                     PrefField { id: aiModel; text: Actions.aiModel; placeholderText: "Model (blank = the program's default)"; Accessible.name: "Lenore's model" }
 
                     SectionTitle { text: "Local model for column rules" }
-                    Quiet { text: "A column can have a rule in plain words, like “no memes”. A model running on this computer or your own network reads each post and keeps the ones that fit. Any OpenAI-compatible server works: Ollama, llama.cpp, LM Studio. Posts never go to an outside service." }
+                    Quiet { text: "Reads posts for rules like “no memes”. Works with Ollama, llama.cpp or LM Studio, on this computer or your network." }
                     PrefField { id: localUrl; text: Actions.classifierUrl; placeholderText: "http://127.0.0.1:11434/v1"; Accessible.name: "Local model address" }
                     RowLayout {
                         Layout.fillWidth: true
@@ -650,7 +650,7 @@ Popup {
                         checked: Actions.syncSettings
                         onToggled: Actions.setSyncSettings(checked)
                     }
-                    Quiet { text: "Saved on your own relays, encrypted so only you can read them (your signer encrypts and decrypts). Each change asks your signer once, a few seconds after you stop changing things." }
+                    Quiet { text: "Saved on your relays, encrypted so only you can read it." }
 
                 }
                 ColumnLayout {
@@ -659,7 +659,7 @@ Popup {
                     visible: settings.tab === "appearance"
                     // ---- Profiles
                     SectionTitle { text: "Profiles" }
-                    Quiet { text: "Tabs on profiles, in this order. Optional tabs only appear when the person has that kind of content. About always shows: it has trust and safety information." }
+                    Quiet { text: "Some tabs only show when the person has that content. About always shows." }
                     Repeater {
                         id: tabPrefs
                         readonly property var tabs: Actions.profileTabsJson.length > 0 ? JSON.parse(Actions.profileTabsJson) : []
@@ -709,16 +709,16 @@ Popup {
                         }
                         Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
                     }
-                    Quiet { text: "Uses the nspam model on this computer to score an author from their recent notes. Never applies to people you follow; \"Not spam\" on a note exempts its author. Higher means fewer notes collapsed." }
+                    Quiet { text: "Scores authors by their recent notes, on this computer. People you follow are never scored. Higher collapses fewer notes." }
                     Toggle {
                         text: "Let strangers' replies through with " + Math.max(1, Actions.powBadgeMin) + "+ bits of proof of work"
                         checked: Actions.powPassesTrust
                         onToggled: Actions.setPowPassesTrust(checked)
                     }
-                    Quiet { text: "Replies from outside your network are normally collapsed. Proof of work costs the sender computing time, so enough of it can stand in for trust. They're still checked for spam. The number of bits is your ⛏ badge setting (Posting & alerts)." }
+                    Quiet { text: "Lets a stranger's reply through if their device did enough work to send it. Spam checks still apply." }
 
                     Text { textFormat: Text.PlainText; text: "TrustR"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
-                    Quiet { text: "Ranks people from your point of view, far past the people your follows know. Nevermore uses it for strangers; your own network still decides first. The request you sign and the ranking TrustR makes are both public." }
+                    Quiet { text: "Ranks people your network doesn't know. Your request and ranking are public." }
                     Quiet {
                         visible: settings.trustr.on === true
                         text: Number(settings.trustr.people || 0).toLocaleString(Qt.locale(), "f", 0) + " people ranked on "
@@ -777,7 +777,7 @@ Popup {
                     }
 
                     Text { textFormat: Text.PlainText; text: "Other trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
-                    Quiet { text: "Any service that publishes NIP-85 rank cards. Nevermore uses them for strangers TrustR hasn't ranked. Saved in your public provider list (kind 10040), which other apps read too." }
+                    Quiet { text: "Used for people TrustR hasn't ranked. Your list is public." }
                     Quiet { visible: (settings.safety.providers || []).length === 0; text: "None." }
                     Repeater {
                         model: settings.safety.providers || []
@@ -865,7 +865,7 @@ Popup {
                     }
 
                     Text { textFormat: Text.PlainText; text: "Filtered this session"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
-                    Quiet { text: "Authors whose posts were collapsed since Nevermore started, and why. Nothing is deleted: collapsed posts open with a click." }
+                    Quiet { text: "People whose posts were collapsed since Nevermore started." }
                     Quiet { visible: (settings.safety.filtered || []).length === 0; text: "Nothing filtered yet." }
                     Repeater {
                         model: settings.safety.filtered || []
@@ -888,7 +888,7 @@ Popup {
                     }
                     Quiet {
                         visible: (settings.safety.noisy_relays || []).length > 0
-                        text: "Relays dropped for this session because most of what they sent was the same posts again and again. Your own relays are never dropped."
+                        text: "Dropped for this session for sending too many duplicates."
                     }
                     Repeater {
                         model: settings.safety.noisy_relays || []
@@ -910,7 +910,7 @@ Popup {
 
                     // ---- Audit log
                     SectionTitle { text: "Signed by Nevermore" }
-                    Quiet { text: "Everything Nevermore asked your signer to sign for this account, newest first. Changes to your profile, follows, mutes and relays are described; ones you cancelled or your signer declined are listed too." }
+                    Quiet { text: "Everything Nevermore asked your signer to sign, newest first." }
                     Quiet { visible: (settings.safety.signatures || []).length === 0; text: "Nothing signed yet." }
                     Repeater {
                         model: (settings.safety.signatures || []).slice(0, settings.auditShown)
@@ -971,7 +971,7 @@ Popup {
                             }
                         }
                     }
-                    Quiet { text: "\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way." }
+                    Quiet { text: "Collapses notifications from people outside your network." }
 
                     // ---- Spell check
                     SectionTitle { text: "Spell check" }
@@ -1061,7 +1061,7 @@ Popup {
                             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { networkBox.toggle(); Actions.setMediaFromNetwork(networkBox.checked) } }
                         }
                     }
-                    Quiet { text: "Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically. Your network adds the people they follow (unless several of them muted or reported the person). \"People I don't follow\" above loads from everyone." }
+                    Quiet { text: "Loading media shows your IP address to the server it's on. \"My network\" adds people your follows follow." }
 
                     // ---- Picture cache
                     SectionTitle { text: "Picture cache" }
@@ -1076,7 +1076,7 @@ Popup {
                         }
                         SmallButton { text: "Clear"; enabled: Actions.mediaCacheSize !== "Empty" && Actions.mediaCacheSize !== "Clearing…"; onClicked: Actions.clearMediaCache() }
                     }
-                    Quiet { text: "Profile pictures, custom emoji and post pictures are kept on this computer (up to 512 MB, oldest removed first) so they don't download again each time. They're stored unencrypted in your data folder; clearing removes them." }
+                    Quiet { text: "Keeps up to 512 MB of pictures on this computer, unencrypted." }
 
                 }
                 ColumnLayout {
@@ -1273,7 +1273,7 @@ Popup {
 
                     // ---- Helping others (kind 11871)
                     SectionTitle { text: "Helping friends who lost their key" }
-                    Quiet { text: "When someone you know moves to a new key, they ask people to vouch for it. Saying you check key migrations shows on your profile and marks you in their list of people to ask. Only vouch after checking with them another way: a call, in person, or something only they would know." }
+                    Quiet { text: "Shows on your profile that you'll vouch for people who change keys. Always check with them outside Nostr first." }
                     Toggle {
                         text: "I check key migrations for people I know"
                         checked: migration.verifies
@@ -1349,7 +1349,7 @@ Popup {
                     visible: settings.tab === "media"
                     // ---- Media servers
                     SectionTitle { text: "Media servers (Blossom)" }
-                    Quiet { text: "Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload." }
+                    Quiet { text: "Uploads go to the first server and are copied to the rest. Location is removed from photos. Your list is public." }
                     Repeater {
                         model: (JSON.parse(Actions.blossomJson || "{}").servers) || []
                         RowLayout {
@@ -1390,7 +1390,7 @@ Popup {
                     visible: settings.tab === "relays"
                     // ---- Relays
                     SectionTitle { text: "Relays" }
-                    Quiet { text: "Outbox: where your posts go and others read them. Inbox: where others send replies and mentions. These are published as your NIP-65 list; your signer will ask to approve changes. Broadcast and indexer relays have no Nostr list of their own: they're kept with your settings (and synced to your devices when sync is on)." }
+                    Quiet { text: "Outbox: where you post. Inbox: where you get replies and mentions. Both lists are public." }
                     Repeater {
                         model: [
                             { list: "outbox", title: "Public outbox (write)" },
@@ -1475,7 +1475,7 @@ Popup {
 
                     // ---- NIP-42 sign-in
                     SectionTitle { text: "Relay sign-in" }
-                    Quiet { text: "Some relays ask who you are before they serve you or take your posts (often DM inboxes and paid relays). Signing in tells that relay your public key; your signer signs it. Nevermore only signs in where you allow it." }
+                    Quiet { text: "Some relays need to know who you are. Signing in shows them your public key." }
                     readonly property var auth: JSON.parse(Session.relayAuthJson || "{}")
                     RowLayout {
                         spacing: 8
@@ -1535,7 +1535,7 @@ Popup {
 
                     // ---- Tor / SOCKS5
                     SectionTitle { text: "Proxy (Tor)" }
-                    Quiet { text: "Route connections through a SOCKS5 proxy, such as Tor at 127.0.0.1:9050. \"Everything\" covers relays, pictures, link previews, uploads, GIF search and wallet lookups, with names looked up by the proxy. Audio rooms and live video can't use a SOCKS proxy and connect directly. Changes apply after you restart Nevermore." }
+                    Quiet { text: "Sends connections through a SOCKS5 proxy, such as Tor at 127.0.0.1:9050. Audio rooms and live video still connect directly. Restart to apply." }
                     readonly property var net: JSON.parse(Session.networkJson || "{}")
                     Component.onCompleted: Session.loadNetwork()
                     RowLayout {

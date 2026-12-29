@@ -216,7 +216,7 @@ private fun AppearancePage() {
         }
 
         Heading("Profiles")
-        Hint("Tabs on profiles, in this order. Optional tabs only appear when the person has that kind of content. About always shows: it has trust and safety information.")
+        Hint("Some tabs only show when the person has that content. About always shows.")
         var tabs by remember { mutableStateOf<List<TabPref>>(emptyList()) }
         LaunchedEffect(Unit) { tabs = runCatching { session.core.profileTabPrefs() }.getOrDefault(emptyList()) }
         val save: (List<TabPref>) -> Unit = { next ->
@@ -247,7 +247,7 @@ private fun AccountPage() {
         val prefs = session.prefs
         Toggle(
             "Sync decks and settings between my devices",
-            "Saved on your own relays, encrypted so only you can read them (your signer encrypts and decrypts). Each change asks your signer once, a few seconds after you stop changing things.",
+            "Saved on your relays, encrypted so only you can read it.",
             prefs?.syncSettings ?: true, enabled = prefs != null,
         ) { on -> session.setPrefs { it.copy(syncSettings = on) } }
 
@@ -279,7 +279,7 @@ private fun PostingPage() {
         if (prefs == null) { Hint("Loading…"); return@Page }
         Heading("Posting")
         Toggle("Use Nevermore client ID tag", "Adds [\"client\", \"Nevermore\"] to public posts so others can see which app posted them. Never added to private messages.", prefs.clientTag) { on -> session.setPrefs { it.copy(clientTag = on) } }
-        Toggle("Search relays for people to mention", "Typing @name suggests people from what's already on this phone, people you follow first. When nothing here matches, this also asks your search relays, which sends them what you typed.", prefs.mentionRelaySearch) { on -> session.setPrefs { it.copy(mentionRelaySearch = on) } }
+        Toggle("Search relays for people to mention", "If nobody on this phone matches, your search relays see what you typed.", prefs.mentionRelaySearch) { on -> session.setPrefs { it.copy(mentionRelaySearch = on) } }
         var estimate by remember { mutableStateOf("") }
         val bits = prefs.powBits.toInt()
         LaunchedEffect(bits) { estimate = runCatching { session.core.powEstimate(bits.toUByte()) }.getOrDefault("") }
@@ -305,7 +305,7 @@ private fun PostingPage() {
             Hint("The first (outlined) is the default.")
             TextButton(onClick = { session.setPrefs { it.copy(reactions = emptyList()) } }) { Text("Reset") }
         }
-        Hint("Six reactions to choose from: hold the reaction button on a note. Tap a square to pick its emoji, make it the default, or remove it; the default is what a tap sends.")
+        Hint("Tap a square to change it or make it the default. Hold the reaction button to see all six.")
         if (editing >= 0) {
             var typed by remember(editing) { mutableStateOf(mine.getOrNull(editing) ?: "") }
             val put: (List<String>) -> Unit = { next -> editing = -1; session.setPrefs { it.copy(reactions = next) } }
@@ -336,7 +336,7 @@ private fun PostingPage() {
             Choice("From everyone", !prefs.networkNotifications) { session.setPrefs { it.copy(networkNotifications = false) } }
             Choice("Only from my network", prefs.networkNotifications) { session.setPrefs { it.copy(networkNotifications = true) } }
         }
-        Hint("\"Only from my network\" collapses notifications from people neither you nor the people you follow follow. Spam filters and \"Not spam\" work either way.")
+        Hint("Collapses notifications from people outside your network.")
         val store = remember { context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE) }
         var notify by remember { mutableStateOf(store.getBoolean("on", true)) }
         Toggle("Notify me on this phone", "Checked about every 15 minutes while the app is closed. Nothing stays connected in between. Tap a notification to open that note.", notify) {
@@ -391,7 +391,7 @@ private fun MediaPage() {
         session.prefs?.let { prefs ->
             Toggle("Load pictures and media from people in my network", "", prefs.mediaFromNetwork) { on -> session.setPrefs { it.copy(mediaFromNetwork = on) } }
         }
-        Hint("Loading media from someone's server tells that server your IP address, so by default only people you follow load automatically. Your network adds the people they follow (unless several of them muted or reported the person). \"People I don't follow\" loads from everyone. The first four are kept on this phone.")
+        Hint("Loading media shows your IP address to the server it's on. \"My network\" adds people your follows follow.")
 
         Heading("Picture cache")
         var stored by remember { mutableStateOf("…") }
@@ -410,10 +410,10 @@ private fun MediaPage() {
                 }
             }) { Text("Clear") }
         }
-        Hint("Profile pictures, custom emoji and post pictures are kept on this phone so they don't download again each time. They're in the app's private storage; Android removes them first when the phone runs short of space.")
+        Hint("Keeps pictures on this phone so they don't download again.")
 
         Heading("Media servers (Blossom)")
-        Hint("Your photos and videos upload to the first server and are copied to the others, so they stay up if one goes down. Published as your kind 10063 list. Location and camera details are removed from photos before upload; videos are uploaded as they are.")
+        Hint("Uploads go to the first server and are copied to the rest. Location is removed from photos, not videos. Your list is public.")
         val s = servers
         if (error.isNotEmpty()) Text(error, color = Skin.danger)
         if (s != null) {
