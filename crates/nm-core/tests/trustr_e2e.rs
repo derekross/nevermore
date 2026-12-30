@@ -533,3 +533,158 @@ async fn the_picture_follows_the_ranking() {
     assert_eq!(core.constellation(None).await.unwrap().further, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_column_of_people_beyond_your_follows() {
+    use nm_core::{CoreError, FeedKind, FeedSpec};
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    // You follow `friend`, who follows `near` and muted `bad`. TrustR ranks
+    // them all, and `far`; nobody ranked `noise`.
+    let [me, friend, near, far, bad, noise, trustr] = std::array::from_fn(|_| Keys::generate());
+    let seed = common::client(&url).await;
+    let list = |kind: Kind, who: &[&Keys]| {
+        EventBuilder::new(kind, "").tags(who.iter().map(|k| Tag::public_key(k.public_key())))
+    };
+    let mut events = vec![
+        list(Kind::ContactList, &[&friend]).finalize(&me).unwrap(),
+        list(Kind::ContactList, &[&near]).finalize(&friend).unwrap(),
+        list(Kind::MuteList, &[&bad]).finalize(&friend).unwrap(),
+    ];
+    for (k, name) in [(&friend, "friend"), (&near, "near"), (&far, "far"), (&bad, "bad"), (&noise, "noise")] {
+        events.push(EventBuilder::new(Kind::TextNote, name).finalize(k).unwrap());
+        events.push(
+            EventBuilder::new(Kind::TextNote, format!("{name} #rust")).tag(Tag::hashtag("rust")).finalize(k).unwrap(),
+        );
+    }
+    for e in &events {
+        seed.send_event(e).await.unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nm-trustr-column-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_bunker, link) = common::start_signer(&me, &url);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    common::sign_in(&core, &link).await;
+    for _ in 0..40 {
+        core.refresh_trust().await;
+        if core.standing(&bad.public_key()).await.unwrap().flagged_by == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    let column = |extra: &str| {
+        let json = format!(r#"{{"title":"New voices","sources":[{{"kinds":[1],"authors":["$trustr"]{extra}}}]}}"#);
+        FeedKind::Spec(Box::new(FeedSpec::from_json(&json).unwrap()))
+    };
+    assert!(matches!(core.open_feed(column("")).await, Err(CoreError::NoRanking)), "TrustR is off");
+
+    core.ask_trustr().await.unwrap();
+    let request = next_request(&seed, &[]).await;
+    let ranked = [(&friend, "1"), (&near, "0.9"), (&far, "0.5"), (&bad, "0.8")].map(|(k, r)| (k.public_key(), r));
+    answer(&seed, &trustr, &request, &ranked).await;
+    say(&seed, &trustr, &request, "success", "Request 1: Completed successfully").await;
+    until(&core, "the ranking", |s| s.on && !s.working).await;
+
+    for (extra, expect) in [
+        ("", vec!["far", "far #rust", "near", "near #rust"]),
+        // Everyone is asked; only ranked people are kept.
+        (r##","tags":{"t":["rust"]}"##, vec!["far #rust", "near #rust"]),
+    ] {
+        let feed = core.open_feed(column(extra)).await.unwrap();
+        let mut got: Vec<String> = Vec::new();
+        for _ in 0..40 {
+            got = core.feed_page(&feed, None, 50).await.into_iter().map(|e| e.content).collect();
+            got.sort();
+            if got.len() >= expect.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        assert_eq!(got, expect);
+        // The same for a note that arrives while it's open.
+        for (k, fits) in [(&near, true), (&noise, false), (&bad, false), (&friend, false)] {
+            let e = EventBuilder::new(Kind::TextNote, "live #rust").tag(Tag::hashtag("rust")).finalize(k).unwrap();
+            assert_eq!(feed.matches(&e), fits);
+        }
+        core.close_feed(&feed).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What an app holds of a column.
+#[derive(Clone)]
+struct Shown(Arc<std::sync::Mutex<nm_view::state::Rows>>);
+
+impl nm_view::column::Sink for Shown {
+    fn send(&self, batch: Vec<nm_view::column::Update>) -> bool {
+        let mut rows = self.0.lock().unwrap();
+        batch.into_iter().for_each(|u| rows.apply(u));
+        true
+    }
+}
+
+impl Shown {
+    async fn until(&self, what: &str, status: &str, texts: &[&str]) {
+        let mut last = (String::new(), Vec::new());
+        for _ in 0..100 {
+            {
+                let rows = self.0.lock().unwrap();
+                let mut now: Vec<String> = rows.rows().iter().map(|r| r.text.clone()).collect();
+                now.sort();
+                last = (rows.status.clone(), now);
+            }
+            if last.0.starts_with(status) && last.1 == texts {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("{what}: {last:?}");
+    }
+}
+
+/// Opened while TrustR is off, a column says so, fills by itself once there's
+/// a ranking, changes with the next one, and says so again when it's off.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn an_open_column_follows_the_ranking() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let [me, one, two, trustr] = std::array::from_fn(|_| Keys::generate());
+    let seed = common::client(&url).await;
+    for (k, name) in [(&one, "one"), (&two, "two")] {
+        seed.send_event(&EventBuilder::new(Kind::TextNote, name).finalize(k).unwrap()).await.unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nm-trustr-follows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_bunker, link) = common::start_signer(&me, &url);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    common::sign_in(&core, &link).await;
+    core.refresh_trust().await;
+
+    let spec = nm_core::FeedSpec::from_json(r#"{"title":"New","sources":[{"kinds":[1],"authors":["$trustr"]}]}"#);
+    let kind = nm_core::FeedKind::Spec(Box::new(spec.unwrap()));
+    let shown = Shown(Arc::new(std::sync::Mutex::new(nm_view::state::Rows::new(false))));
+    let (_older, older_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(nm_view::column::feed(core.clone(), kind, None, shown.clone(), older_rx));
+    shown.until("off", "TrustR is off", &[]).await;
+
+    let mut known = Vec::new();
+    for (who, texts) in [(vec![&one], vec!["one"]), (vec![&two], vec!["two"])] {
+        core.ask_trustr().await.unwrap();
+        let request = next_request(&seed, &known).await;
+        known.push(request.id);
+        let ranked: Vec<_> = who.iter().map(|k| (k.public_key(), "0.9")).collect();
+        answer(&seed, &trustr, &request, &ranked).await;
+        say(&seed, &trustr, &request, "success", "Request 1: Completed successfully").await;
+        shown.until("ranked", "", &texts).await;
+        until(&core, "done", |s| !s.working).await;
+        // Rankings are told apart by when they were made, in seconds.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    core.stop_trustr().await.unwrap();
+    shown.until("off again", "TrustR is off", &[]).await;
+    core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

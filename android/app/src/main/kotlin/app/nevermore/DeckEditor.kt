@@ -41,6 +41,7 @@ import uniffi.nm_mobile.DeckEdit
 /** What can be added without typing anything: (kind, value, name, what it shows). */
 private val READY = listOf(
     listOf("builtin", "notes", "Notes", "New posts from people you follow"),
+    listOf("beyond", "", "Beyond my follows", "New posts from people TrustR trusts"),
     listOf("builtin", "conversations", "Conversations", "Replies from people you follow"),
     listOf("builtin", "notifications", "Notifications", "Replies, zaps and follows"),
     listOf("builtin", "articles", "Articles", "Long-form from people you follow"),

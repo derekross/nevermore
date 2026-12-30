@@ -18,6 +18,8 @@ const OLDER_PAGE: usize = 200;
 /// A change to a column. Updates sent together are applied together.
 #[derive(Debug)]
 pub enum Update {
+    /// Empty it: the column starts over.
+    Restart,
     Status {
         loading: bool,
         text: String,
@@ -90,11 +92,57 @@ pub async fn feed<S: Sink>(
             resolve(&core, &sink, wants);
         }
     }
+    // A column of people TrustR trusts starts over with each new ranking.
+    while follow(&core, &kind, pinned, &sink, &mut older_rx, &mut events).await {}
+}
+
+/// Whether this column follows a TrustR ranking, and whose.
+async fn ranked_for(core: &nm_core::Core, kind: &FeedKind, pinned: Option<PublicKey>) -> Option<PublicKey> {
+    match kind {
+        FeedKind::Spec(s) if s.uses_trustr() => match pinned {
+            Some(pk) => Some(pk),
+            None => core.account().await,
+        },
+        _ => None,
+    }
+}
+
+/// Open the feed and follow it until the column closes. True: open it again
+/// (the ranking it goes by changed).
+async fn follow<S: Sink>(
+    core: &std::sync::Arc<nm_core::Core>,
+    kind: &FeedKind,
+    pinned: Option<PublicKey>,
+    sink: &S,
+    older_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Timestamp>,
+    events: &mut tokio::sync::broadcast::Receiver<CoreEvent>,
+) -> bool {
+    let (core, kind, sink) = (core.clone(), kind.clone(), sink.clone());
+    let ranked = ranked_for(&core, &kind, pinned).await;
+    let ranking = match &ranked {
+        Some(pk) => core.trustr_ranking_at(pk).await,
+        None => None,
+    };
     let feed = match core.open_feed_as(kind.clone(), pinned).await {
         Ok(f) => f,
         Err(e) => {
-            sink.send(vec![Update::Status { loading: false, text: e.to_string() }]);
-            return;
+            let off = matches!(e, nm_core::CoreError::NoRanking);
+            if !sink.send(vec![Update::Status { loading: false, text: e.to_string() }]) || !off {
+                return false;
+            }
+            // Until there's a ranking.
+            loop {
+                match events.recv().await {
+                    Ok(CoreEvent::TrustrChanged) | Err(RecvError::Lagged(_)) => {
+                        let Some(pk) = &ranked else { return false };
+                        if core.trustr_ranking_at(pk).await.is_some() {
+                            return sink.send(vec![Update::Status { loading: true, text: "Loading".into() }]);
+                        }
+                    }
+                    Ok(CoreEvent::SignedOut) | Err(RecvError::Closed) => return false,
+                    Ok(_) => {}
+                }
+            }
         }
     };
 
@@ -205,6 +253,13 @@ pub async fn feed<S: Sink>(
                 continue;
             }
         };
+        // A new ranking, or none: other people belong here now.
+        if let (Some(pk), Ok(CoreEvent::TrustrChanged) | Err(RecvError::Lagged(_))) = (&ranked, &ev)
+            && core.trustr_ranking_at(pk).await != ranking
+        {
+            core.close_feed(&feed).await;
+            return sink.send(vec![Update::Restart, Update::Status { loading: true, text: "Loading".into() }]);
+        }
         let batch = match ev {
             Ok(CoreEvent::Stored(batch)) => batch,
             Ok(CoreEvent::TrustUpdated) if !rejudge_now => {
@@ -303,6 +358,7 @@ pub async fn feed<S: Sink>(
         resolve(&core, &sink, wants);
     }
     core.close_feed(&feed).await;
+    false
 }
 
 /// Stored notes that judging a page needs, read together: what its replies

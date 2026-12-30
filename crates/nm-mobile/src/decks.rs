@@ -151,7 +151,7 @@ pub enum DeckEdit {
     },
     /// `kind`: builtin (value: notes, conversations, notifications,
     /// articles, bookmarks), widget (value: people, live, stats, trending,
-    /// readlater, searches), hashtag, search, or person (value: their key).
+    /// readlater, searches), beyond (people TrustR trusts), hashtag, search, or person (value: their key).
     AddColumn {
         deck: String,
         kind: String,
@@ -224,6 +224,7 @@ fn fill(spec: &mut FeedSpec, form: &ColumnForm) -> Result<(), MobileError> {
     }
     let authors = match form.who.as_str() {
         "follows" => vec!["$contacts".to_string()],
+        "trustr" => vec![nm_core::beyond::VARIABLE.to_string()],
         "everyone" => Vec::new(),
         "people" => {
             let mut keys = Vec::new();
@@ -279,10 +280,13 @@ fn fill(spec: &mut FeedSpec, form: &ColumnForm) -> Result<(), MobileError> {
 fn form_of(spec: &FeedSpec) -> ColumnForm {
     let q = spec.sources.first().cloned().unwrap_or_default();
     let follows = q.authors.iter().any(|a| a == "$contacts");
+    let trustr = q.authors == [nm_core::beyond::VARIABLE];
     ColumnForm {
         title: spec.title.clone(),
         who: if follows {
             "follows"
+        } else if trustr {
+            "trustr"
         } else if q.authors.is_empty() {
             "everyone"
         } else {
@@ -320,7 +324,7 @@ fn form_of(spec: &FeedSpec) -> ColumnForm {
             || spec.ai.is_some()
             || spec.rule.is_some()
             || q.dvm.is_some()
-            || q.authors.iter().any(|a| a.starts_with('$') && a != "$contacts")
+            || q.authors.iter().any(|a| a.starts_with('$') && a != "$contacts" && !trustr)
             || q.tags.keys().any(|k| k != "t"),
     }
 }
@@ -357,6 +361,7 @@ fn new_column(kind: &str, value: &str) -> Result<SavedColumn, MobileError> {
     match kind {
         "builtin" => named(BUILTIN, ""),
         "widget" => named(WIDGETS, "widget:"),
+        "beyond" => Ok(SavedColumn::custom(nm_core::feedspec::presets::beyond())),
         "hashtag" => {
             let tag = value.trim_start_matches('#').to_lowercase();
             if tag.is_empty() || tag.contains(char::is_whitespace) {

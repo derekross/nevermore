@@ -97,10 +97,12 @@ fun ColumnFormDialog(start: ColumnForm?, error: String, close: () -> Unit, save:
                     Label("Whose posts")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pick("People I follow", who == "follows") { who = "follows" }
+                        Pick("People TrustR trusts", who == "trustr") { who = "trustr" }
                         Pick("Everyone", who == "everyone") { who = "everyone" }
                         Pick("These people", who == "people") { who = "people" }
                     }
                     if (who == "people") OutlinedTextField(people, { people = it }, Modifier.fillMaxWidth(), label = { Text("Their npubs, one per line") }, minLines = 2)
+                    if (who == "trustr") Text("People you don't follow yet. Needs TrustR, in Settings › Web of trust.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
                     if (who == "everyone") Text("Everyone's posts need a hashtag or search words below.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
 
                     Label("What kinds")

@@ -76,6 +76,13 @@ impl Rows {
 
     pub fn apply(&mut self, update: Update) {
         match update {
+            Update::Restart => {
+                self.rows.clear();
+                self.ids.clear();
+                self.stats.clear();
+                self.older_busy = false;
+                self.older_done = false;
+            }
             Update::Status { loading, text } => {
                 self.loading = loading;
                 self.status = text;

@@ -66,6 +66,19 @@ pub fn note_card(
     })
 }
 
+/// "Followed by Mara, Silas and 12 others".
+fn followed_by(names: &[&str], n: u32) -> String {
+    let rest = n.saturating_sub(names.len() as u32);
+    match (names, rest) {
+        ([], 1) => "Followed by 1 person you follow".into(),
+        ([], n) => format!("Followed by {n} people you follow"),
+        ([one], 0) => format!("Followed by {one}"),
+        ([first, .., last], 0) => format!("Followed by {first} and {last}"),
+        (_, 1) => format!("Followed by {} and 1 other", names.join(", ")),
+        (_, n) => format!("Followed by {} and {n} others", names.join(", ")),
+    }
+}
+
 /// Minutes to read an article at an unhurried pace.
 fn reading_minutes(md: &str) -> u32 {
     let words = md.split_whitespace().count() as u32;
@@ -79,7 +92,8 @@ pub async fn compute(core: &Arc<Core>, kind: &str, utc_offset: i64) -> Result<Va
         "people" => {
             let s = core.suggest_people(12).await;
             let pks: Vec<PublicKey> = s.iter().filter_map(|x| PublicKey::from_hex(&x.pubkey).ok()).collect();
-            let who = people(core, &pks).await;
+            let known = s.iter().flat_map(|x| x.known.iter().copied());
+            let who = people(core, &pks.iter().copied().chain(known).collect::<Vec<_>>()).await;
             // Suggestions are people you don't follow: their pictures load
             // only if your network's do (Settings › Media).
             let trusted = trusted_set(core).await;
@@ -89,6 +103,13 @@ pub async fn compute(core: &Arc<Core>, kind: &str, utc_offset: i64) -> Result<Va
                     .map(|(x, pk)| {
                         let mut p = person(&who, pk);
                         p["followed_by"] = json!(x.followed_by);
+                        // Only names that are here: a key says nothing.
+                        let names: Vec<&str> = x
+                            .known
+                            .iter()
+                            .filter_map(|k| who.get(k).map(|w| w.0.as_str()).filter(|n| !n.is_empty()))
+                            .collect();
+                        p["why"] = json!(followed_by(&names, x.followed_by));
                         p["media"] = json!(trusted.contains(pk));
                         p
                     })
@@ -179,5 +200,18 @@ pub async fn compute(core: &Arc<Core>, kind: &str, utc_offset: i64) -> Result<Va
                 .collect::<Vec<_>>()))
         }
         other => Err(format!("unknown widget: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_follows_a_suggestion() {
+        assert_eq!(followed_by(&["Mara", "Silas"], 14), "Followed by Mara, Silas and 12 others");
+        assert_eq!(followed_by(&["Mara"], 2), "Followed by Mara and 1 other");
+        assert_eq!(followed_by(&["Mara", "Silas"], 2), "Followed by Mara and Silas");
+        assert_eq!(followed_by(&[], 3), "Followed by 3 people you follow");
     }
 }

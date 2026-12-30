@@ -419,6 +419,7 @@ impl qobject::Decks {
 
     pub fn preset_form(&self, preset: &QString) -> QString {
         let mut spec = match preset.to_string().as_str() {
+            "beyond" => presets::beyond(),
             "hashtag" => presets::hashtag(""),
             "pow" => presets::proof_of_work(20),
             "conversations" => builtin_spec("conversations").unwrap_or_default(),

@@ -11,7 +11,7 @@ use crate::feedspec::{FeedSpec, PostFilters, Query, Replies, Sort, Variable};
 #[serde(default)]
 pub struct SourceForm {
     pub kinds: Vec<u16>,
-    /// "follows" (+ you), "me", "everyone", "people", "list", "mentions", "dvm".
+    /// "follows" (+ you), "trustr" (ranked, not followed), "me", "everyone", "people", "list", "mentions", "dvm".
     pub who: String,
     /// npub of a content discovery DVM (NIP-90), when `who` is "dvm".
     pub dvm: String,
@@ -186,6 +186,7 @@ impl ColumnForm {
             }
             match s.who.as_str() {
                 "follows" | "" => q.authors = vec!["$contacts".into(), "$me".into()],
+                "trustr" => q.authors = vec![crate::beyond::VARIABLE.into()],
                 "me" => q.authors = vec!["$me".into()],
                 "mentions" => {
                     q.tags.insert("p".into(), vec!["$me".into()]);
@@ -298,6 +299,7 @@ fn source_form(q: &Query, vars: &[Variable]) -> SourceForm {
         [] if mentions => "mentions".into(),
         [] => "everyone".into(),
         ["$contacts", "$me"] | ["$me", "$contacts"] | ["$contacts"] if !mentions => "follows".into(),
+        [crate::beyond::VARIABLE] if !mentions => "trustr".into(),
         ["$me"] if !mentions => "me".into(),
         [v] if v.starts_with("$list") && !mentions => {
             let Some(var) = vars.iter().find(|x| x.name == *v) else { return raw() };
@@ -419,6 +421,7 @@ pub fn describe_source(s: &SourceForm) -> String {
     }
     parts.push(match s.who.as_str() {
         "follows" => "from people you follow".into(),
+        "trustr" => "from people TrustR trusts".into(),
         "me" => "from you".into(),
         "people" => "from chosen people".into(),
         "mentions" => "mentioning you".into(),
@@ -482,13 +485,45 @@ pub fn diff(before: &ColumnForm, after: &ColumnForm) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_trustr_trusts() {
+        let form = ColumnForm {
+            title: "New voices".into(),
+            sources: vec![SourceForm {
+                kinds: vec![1],
+                who: "trustr".into(),
+                hashtags: "rust".into(),
+                ..Default::default()
+            }],
+            replies: "hide".into(),
+            sort: "recent".into(),
+            ..Default::default()
+        };
+        let spec = form.to_spec(None).unwrap();
+        assert_eq!(spec.sources[0].authors, ["$trustr"]);
+        assert!(spec.uses_trustr());
+        let back = ColumnForm::from_spec(&spec);
+        assert_eq!((back.sources[0].who.as_str(), back.sources[0].hashtags.as_str()), ("trustr", "rust"));
+        assert_eq!(describe_source(&back.sources[0]), "notes tagged #rust from people TrustR trusts");
+        // Shared as a rule: whoever adds it sees their own ranking.
+        let tags = crate::decks::spell_tags(&spec.sources[0], &[]);
+        assert!(tags.contains(&vec!["authors".to_string(), "$trustr".into()]));
+        assert_eq!(crate::decks::parse_spell_tags(&tags).unwrap().0, spec.sources[0]);
+    }
     use crate::feedspec::presets;
 
     #[test]
     fn presets_round_trip_through_the_form() {
         let k = Keys::generate();
         let list = Coordinate::new(Kind::FollowSet, k.public_key()).identifier("rust");
-        for spec in [presets::notes(), presets::hashtag("nostr"), presets::proof_of_work(20), presets::list(&list)] {
+        for spec in [
+            presets::notes(),
+            presets::beyond(),
+            presets::hashtag("nostr"),
+            presets::proof_of_work(20),
+            presets::list(&list),
+        ] {
             let form = ColumnForm::from_spec(&spec);
             assert!(form.sources.iter().all(|s| s.raw.is_none()), "{form:?}");
             let mut back = form.to_spec(None).unwrap();

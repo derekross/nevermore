@@ -8,6 +8,7 @@ pub mod articles;
 pub mod assistant;
 mod badges;
 mod batch;
+pub mod beyond;
 mod blossom;
 mod bookmarks;
 pub mod calendar;
@@ -164,6 +165,9 @@ pub enum CoreError {
     Cancelled,
     #[error("that event isn't available yet")]
     NotFound,
+    /// A column of people TrustR trusts, without a ranking to go by.
+    #[error("TrustR is off. This column needs its ranking.")]
+    NoRanking,
 }
 
 /// Something the UI should react to.

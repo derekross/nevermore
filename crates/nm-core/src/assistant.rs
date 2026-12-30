@@ -216,7 +216,7 @@ pub fn tools() -> Vec<Tool> {
                     "description":{"type":"string"},
                     "sources":{"type":"array","items":{"type":"object","properties":{
                         "kinds":{"type":"array","items":{"type":"integer"}},
-                        "who":{"type":"string","enum":["follows","everyone","people","me","mentions","dvm"]},
+                        "who":{"type":"string","enum":["follows","trustr","everyone","people","me","mentions","dvm"]},
                         "people":{"type":"string"},
                         "dvm":{"type":"string"},
                         "hashtags":{"type":"string"},
@@ -1089,9 +1089,10 @@ impl Core {
         let mut found: Vec<Event> = Vec::new();
         let mut waiting: Vec<String> = Vec::new();
         let mut set = tokio::task::JoinSet::new();
-        for (f, relays) in sources {
+        for source in sources {
+            let (f, relays) = (source.filter.clone(), source.relays.clone());
             if let Ok(local) = self.store.query(f.clone().limit(200)).await {
-                found.extend(local);
+                found.extend(local.into_iter().filter(|e| source.allows(e)));
             }
             let named = !relays.is_empty();
             let mut relays = relays;
@@ -1118,7 +1119,8 @@ impl Core {
                     let relays = core.visit_relays(relays, 8, crate::visits::Stay::Once).await;
                     ReqTarget::manual(relays.iter().map(|r| (r.clone(), vec![f.clone()])))
                 };
-                core.ask(target, std::time::Duration::from_secs(6)).await.ok()
+                let events = core.ask(target, std::time::Duration::from_secs(6)).await.ok()?;
+                Some(events.into_iter().filter(|e| source.allows(e)).collect::<Vec<Event>>())
             });
         }
         while let Some(r) = set.join_next().await {

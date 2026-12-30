@@ -398,6 +398,20 @@ impl qobject::Timeline {
         }
     }
 
+    /// Empty it: the column starts over.
+    fn restart(mut self: Pin<&mut Self>) {
+        unsafe {
+            self.as_mut().begin_reset_model();
+            let mut r = self.as_mut().rust_mut();
+            r.rows.clear();
+            r.ids.clear();
+            r.stats.clear();
+            r.older_busy = false;
+            r.older_done = false;
+            self.as_mut().end_reset_model();
+        }
+    }
+
     /// Drop rows (e.g. from someone you just muted).
     fn remove_rows(mut self: Pin<&mut Self>, ids: &HashSet<EventId>) {
         if ids.is_empty() {
@@ -751,6 +765,7 @@ impl nm_view::column::Sink for QtSink {
 impl qobject::Timeline {
     fn apply(self: Pin<&mut Self>, update: Update) {
         match update {
+            Update::Restart => self.restart(),
             Update::Status { loading, text } => self.set_status(loading, &text),
             Update::Trusted(trusted) => self.set_trusted(trusted),
             Update::Names(who) => self.names(who),

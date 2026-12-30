@@ -779,19 +779,28 @@ impl Core {
 
     /// This account's saved ranking, back in use. It needs nothing but the
     /// store, so it's there as soon as you're signed in.
+    /// An account's ranking: the one in use, or its saved one.
+    pub(crate) async fn ranking_of(&self, me: &PublicKey) -> Option<Ranking> {
+        if let Some(r) = self.trust.read().await.trustr.as_ref().filter(|r| r.owner == *me) {
+            return Some(r.clone());
+        }
+        let json = self.store.value(SCOPE, &me.to_hex()).await.ok()??;
+        let me = *me;
+        tokio::task::spawn_blocking(move || {
+            let saved: Saved = serde_json::from_str(&json).ok()?;
+            let ranks = saved.ranks.iter().filter_map(|(k, r)| Some((PublicKey::from_hex(k).ok()?, *r))).collect();
+            Some(Ranking { owner: me, at: saved.at, ranks })
+        })
+        .await
+        .ok()?
+    }
+
     pub(crate) async fn recall_trustr(self: &Arc<Self>) {
         let Some(me) = self.account().await else { return };
         if self.trust.read().await.trustr.as_ref().is_some_and(|r| r.owner == me) {
             return;
         }
-        let Ok(Some(json)) = self.store.value(SCOPE, &me.to_hex()).await else { return };
-        let parsed = tokio::task::spawn_blocking(move || {
-            let saved: Saved = serde_json::from_str(&json).ok()?;
-            let ranks = saved.ranks.iter().filter_map(|(k, r)| Some((PublicKey::from_hex(k).ok()?, *r))).collect();
-            Some(Ranking { owner: me, at: saved.at, ranks })
-        })
-        .await;
-        let Ok(Some(ranking)) = parsed else { return };
+        let Some(ranking) = self.ranking_of(&me).await else { return };
         {
             // Holding the signer still: the account can't change in between.
             let signer = self.signer.read().await;

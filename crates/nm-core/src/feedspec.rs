@@ -18,7 +18,7 @@ pub const KIND_COLUMN: u16 = 30777;
 pub const KIND_SPELL: u16 = 777;
 
 /// One query, spells-style. String values may be variables (`$me`,
-/// `$contacts`, or a name from `variables`).
+/// `$contacts`, `$trustr`, or a name from `variables`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Query {
@@ -306,6 +306,12 @@ impl Query {
         Ok(Some(f))
     }
 
+    /// Posts tagged or matching something, from people TrustR trusts: too
+    /// many to name, so everyone is asked and the rest left out here.
+    fn asks_everyone(&self) -> bool {
+        self.authors == [crate::beyond::VARIABLE] && (!self.tags.is_empty() || self.search.is_some())
+    }
+
     /// Names of variables this query uses.
     pub fn variables(&self) -> Vec<String> {
         self.authors.iter().chain(self.tags.values().flatten()).filter(|v| v.starts_with('$')).cloned().collect()
@@ -402,6 +408,17 @@ pub mod presets {
         }
     }
 
+    /// People TrustR trusts whom you don't follow.
+    pub fn beyond() -> FeedSpec {
+        FeedSpec {
+            title: "Beyond my follows".into(),
+            description: "New posts from people TrustR trusts".into(),
+            sources: vec![q(&[1], &[crate::beyond::VARIABLE])],
+            filters: PostFilters { replies: Replies::Hide, ..Default::default() },
+            ..Default::default()
+        }
+    }
+
     pub fn hashtag(tag: &str) -> FeedSpec {
         let mut query = q(&[1, 1111], &[]);
         query.tags.insert("t".into(), vec![tag.to_lowercase()]);
@@ -445,29 +462,59 @@ pub mod presets {
     }
 }
 
+/// One of a column's sources, ready to ask for.
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub filter: Filter,
+    /// The relays it names (empty = outbox routing).
+    pub relays: Vec<RelayUrl>,
+    /// Only these authors belong, whatever the filter lets through.
+    pub only: Option<std::sync::Arc<std::collections::HashSet<PublicKey>>>,
+}
+
+impl Source {
+    /// Whether its author may be shown (the filter is checked apart).
+    pub fn allows(&self, event: &Event) -> bool {
+        self.only.as_ref().is_none_or(|o| o.contains(&event.pubkey))
+    }
+}
+
+impl FeedSpec {
+    /// Every variable it uses, its own definitions' included.
+    fn used_variables(&self) -> impl Iterator<Item = String> + '_ {
+        self.sources.iter().flat_map(|q| q.variables()).chain(self.variables.iter().flat_map(|v| v.filter.variables()))
+    }
+
+    /// Whether it follows your TrustR ranking.
+    pub fn uses_trustr(&self) -> bool {
+        self.used_variables().any(|v| v == crate::beyond::VARIABLE)
+    }
+}
+
 impl crate::Core {
     /// A spec's relay filters with variables resolved, each with the relays
-    /// it names (empty = outbox routing). Variables: `$me`, `$contacts`,
-    /// and the spec's own (spells 2), resolved in order.
+    /// it names. Variables: `$me`, `$contacts`, `$trustr` (whoever opens the
+    /// column: their ranking, not the one of who made it), and the spec's own (spells 2), resolved in order.
     pub async fn spec_filters(
         self: &std::sync::Arc<Self>,
         me: &PublicKey,
         spec: &FeedSpec,
-    ) -> Result<Vec<(Filter, Vec<RelayUrl>)>, crate::CoreError> {
+    ) -> Result<Vec<Source>, crate::CoreError> {
         use nm_store::nostr_database::NostrDatabase;
         let err = |e: SpecError| crate::CoreError::Publish(e.to_string());
         let now = Timestamp::now();
         let mut vars: HashMap<String, Vec<String>> = HashMap::new();
         vars.insert("$me".into(), vec![me.to_hex()]);
-        let uses_contacts = spec
-            .sources
-            .iter()
-            .flat_map(|q| q.variables())
-            .chain(spec.variables.iter().flat_map(|v| v.filter.variables()))
-            .any(|v| v == "$contacts");
-        if uses_contacts {
+        if spec.used_variables().any(|v| v == "$contacts") {
             let follows = self.wait_for_follows(me, std::time::Duration::from_secs(8)).await;
             vars.insert("$contacts".into(), follows.iter().map(|p| p.to_hex()).collect());
+        }
+        let beyond = match spec.uses_trustr() {
+            true => Some(self.beyond(me).await.ok_or(crate::CoreError::NoRanking)?),
+            false => None,
+        };
+        if let Some(b) = &beyond {
+            vars.insert(crate::beyond::VARIABLE.into(), b.top.iter().map(|p| p.to_hex()).collect());
         }
         for v in spec.variables.iter().take(8) {
             let Some(filter) = v.filter.to_filter(&vars, now).map_err(err)? else {
@@ -524,12 +571,14 @@ impl crate::Core {
                 if !q.kinds.is_empty() {
                     f = f.kinds(q.kinds.iter().map(|k| Kind::from(*k)));
                 }
-                out.push((f, Vec::new()));
+                out.push(Source { filter: f, relays: Vec::new(), only: None });
                 continue;
             }
-            if let Some(f) = q.to_filter(&vars, now).map_err(err)? {
+            let only = beyond.as_ref().filter(|_| q.asks_everyone()).map(|b| b.all.clone());
+            let open = only.is_some().then(|| Query { authors: Vec::new(), ..q.clone() });
+            if let Some(filter) = open.as_ref().unwrap_or(q).to_filter(&vars, now).map_err(err)? {
                 let relays: Vec<RelayUrl> = q.relays.iter().filter_map(|r| RelayUrl::parse(r).ok()).collect();
-                out.push((f, relays));
+                out.push(Source { filter, relays, only });
             }
         }
         Ok(out)

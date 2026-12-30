@@ -43,6 +43,8 @@ base64 = "0.22"
 bytes = "1"
 
 [dev-dependencies]
+# The column runner, for tests that follow a column as an app does.
+nm-view = { path = "../nm-view" }
 tokio = { workspace = true, features = ["test-util"] }
 # The other side of DM tests uses rust-nostr's own NIP-59 (interop check).
 nostr = { workspace = true, features = ["nip59"] }

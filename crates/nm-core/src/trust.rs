@@ -170,7 +170,7 @@ impl Core {
         self.trust.write().await.compromised = compromised;
     }
 
-    async fn build_graph(&self, me: &PublicKey, follows: &[PublicKey]) -> Graph {
+    pub(crate) async fn build_graph(&self, me: &PublicKey, follows: &[PublicKey]) -> Graph {
         let mine = self
             .store
             .query(Filter::new().author(*me).kind(Kind::ContactList).limit(1))

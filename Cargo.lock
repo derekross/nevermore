@@ -3429,6 +3429,7 @@ dependencies = [
  "nm-signer",
  "nm-store",
  "nm-trust",
+ "nm-view",
  "nostr",
  "nostr-gossip-memory",
  "nostr-sdk",

@@ -16,6 +16,7 @@ Window {
     color: Skin.bg
 
     property int activeColumn: 0
+    readonly property bool trustrOff: Actions.trustrJson.length > 0 && JSON.parse(Actions.trustrJson).on !== true
     // Focus mode: just the active column, centred at a reading width.
     // h / l still move between columns.
     property bool focusMode: false
@@ -393,6 +394,8 @@ Window {
                     }
                     onReplyRequested: (note) => composer.replyToNote(note)
                     onLinkActivated: (link) => root.openLink(link)
+                    needsTrustr: account.length === 0 && key.indexOf('"$trustr"') >= 0 && root.trustrOff
+                    onOpenTrust: { settingsPanel.it().tab = "trust"; settingsPanel.open() }
                     titleActions: Component {
                         IconButton {
                             iconPath: "M5 12h.01M12 12h.01M19 12h.01"

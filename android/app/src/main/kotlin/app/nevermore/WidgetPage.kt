@@ -111,8 +111,7 @@ fun WidgetPage(kind: String, top: Dp = 0.dp) {
                             Face(p, p.optBoolean("media") || Skin.strangerMedia)
                             Column {
                                 Text(p.optString("name"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val n = p.optInt("followed_by")
-                                Note(if (n == 1) "Followed by 1 person you follow" else "Followed by $n people you follow")
+                                Note(p.optString("why"))
                             }
                         }
                         TextButton(onClick = {

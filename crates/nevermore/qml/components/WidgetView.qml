@@ -133,7 +133,7 @@ Flickable {
                         spacing: 1
                         Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
                             color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: Skin.bodySize - 1; font.weight: Font.DemiBold }
-                        Muted { Layout.fillWidth: true; text: "Followed by " + modelData.followed_by + " you follow" }
+                        Muted { Layout.fillWidth: true; text: modelData.why }
                     },
                     // Close: shown on hover (or keyboard focus); they're never suggested again.
                     IconButton {

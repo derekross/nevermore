@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -199,6 +200,10 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                 )
+                val session = LocalSession.current
+                if (status.startsWith("TrustR is off")) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    OutlinedButton(onClick = { session.open(Screen.Settings("trust")) }) { Text("Turn on TrustR") }
+                }
             }
         }
         item(key = "end") { Box(Modifier.navigationBarsPadding().padding(bottom = 80.dp)) }

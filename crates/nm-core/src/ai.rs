@@ -89,7 +89,7 @@ The form:
 - title: short column name. description: one line.
 - sources: 1 to 4 objects, each:
   - kinds: event kinds. 1 = notes, 1111 = comments, 6 = reposts, 30023 = articles, 20 = pictures, 21/22 = videos, 9802 = highlights, 30311 = live streams, 30617 = git repositories, 30402 = listings, 31922/31923 = calendar events, 1068 = polls.
-  - who: "follows" (people the user follows, and the user), "me", "mentions" (posts that mention the user), "everyone", "people" (put npubs in "people"; only use npubs the user gave you), "list" (put a follow set/pack naddr from the context in "list").
+  - who: "follows" (people the user follows, and the user), "me", "trustr" (people the user doesn't follow, ranked highly for them by TrustR: good for discovery; needs TrustR turned on), "mentions" (posts that mention the user), "everyone", "people" (put npubs in "people"; only use npubs the user gave you), "list" (put a follow set/pack naddr from the context in "list").
   - hashtags: space-separated, no #. search: words for full-text search relays (use sparingly).
   - relay: one wss:// relay URL, or "". since: "", "1d", "7d" or "30d".
   - "everyone" needs hashtags, search, a relay or since, or it would be the whole network.
@@ -113,7 +113,7 @@ fn schema() -> serde_json::Value {
         "type": "object",
         "properties": {
             "kinds": {"type": "array", "items": {"type": "integer"}},
-            "who": {"type": "string", "enum": ["follows", "me", "mentions", "everyone", "people", "list"]},
+            "who": {"type": "string", "enum": ["follows", "trustr", "me", "mentions", "everyone", "people", "list"]},
             "people": {"type": "string"}, "list": {"type": "string"},
             "hashtags": {"type": "string"}, "search": {"type": "string"},
             "relay": {"type": "string"}, "since": {"type": "string"}

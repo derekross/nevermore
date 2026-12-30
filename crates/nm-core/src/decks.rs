@@ -286,12 +286,17 @@ pub fn spell_tags(q: &Query, vars: &[Variable]) -> Vec<Vec<String>> {
     t
 }
 
+/// Variables Nevermore knows by itself, whatever a spell defines.
+fn built_in(name: &str) -> bool {
+    matches!(name, "$me" | "$contacts" | crate::beyond::VARIABLE)
+}
+
 /// Limits on what an imported column may ask for.
 const MAX_SOURCES: usize = 8;
 const MAX_VALUES: usize = 5_000;
 
-/// Read spell tags back (unknown tags ignored). Variables `$me` and
-/// `$contacts` are built in; others must be defined by `variable` tags.
+/// Read spell tags back (unknown tags ignored). Variables `$me`, `$contacts`
+/// and `$trustr` are built in; others must be defined by `variable` tags.
 pub fn parse_spell_tags(tags: &[Vec<String>]) -> Result<(Query, Vec<Variable>), String> {
     let mut q = Query::default();
     let mut vars = Vec::new();
@@ -309,8 +314,7 @@ pub fn parse_spell_tags(tags: &[Vec<String>]) -> Result<(Query, Vec<Variable>), 
             "relays" => q.relays.extend(rest),
             "since" => q.since = rest.first().cloned(),
             "limit" => q.limit = rest.first().and_then(|l| l.parse().ok()),
-            // `$me` and `$contacts` are built in here, whatever a spell defines.
-            "variable" if rest.len() >= 3 && (rest[0] == "$me" || rest[0] == "$contacts") => {}
+            "variable" if rest.len() >= 3 && built_in(&rest[0]) => {}
             "variable" if rest.len() >= 3 && rest[0].starts_with('$') => {
                 let mut filter = Query::default();
                 for field in &rest[2..] {
@@ -336,7 +340,7 @@ pub fn parse_spell_tags(tags: &[Vec<String>]) -> Result<(Query, Vec<Variable>), 
     }
     let defined: Vec<&str> = vars.iter().map(|v| v.name.as_str()).collect();
     for v in q.variables().iter().chain(vars.iter().flat_map(|v| v.filter.variables()).collect::<Vec<_>>().iter()) {
-        if v != "$me" && v != "$contacts" && !defined.contains(&v.as_str()) {
+        if !built_in(v) && !defined.contains(&v.as_str()) {
             return Err(format!("uses {v}, which isn't defined"));
         }
     }

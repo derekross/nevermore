@@ -45,6 +45,7 @@ Popup {
     ]
     readonly property var whoChoices: [
         { key: "follows", label: "People I follow" },
+        { key: "trustr", label: "People TrustR trusts" },
         { key: "people", label: "Specific people" },
         { key: "list", label: "A follow set or follow pack" },
         { key: "everyone", label: "Everyone" },
@@ -54,7 +55,7 @@ Popup {
     ]
     readonly property var dvms: { try { return JSON.parse(Decks.dvmsJson || "[]") } catch (e) { return [] } }
     readonly property var presets: [
-        { key: "notes", label: "Notes" }, { key: "hashtag", label: "Hashtag" }, { key: "people", label: "People" },
+        { key: "notes", label: "Notes" }, { key: "beyond", label: "Beyond my follows" }, { key: "hashtag", label: "Hashtag" }, { key: "people", label: "People" },
         { key: "list", label: "List or pack" }, { key: "search", label: "Search" }, { key: "pow", label: "Proof of work" },
         { key: "conversations", label: "Conversations" }, { key: "articles", label: "Articles" },
         { key: "notifications", label: "Notifications" }
@@ -283,6 +284,17 @@ Popup {
                                     onActivated: (i) => builder.form.sources[srcBox.index].since = values[i]
                                     Accessible.name: "How far back"
                                 }
+                            }
+                            Text {
+                                visible: !srcBox.src.raw && srcBox.src.who === "trustr"
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                color: Skin.textMuted
+                                font.family: Skin.bodyFont
+                                font.pixelSize: 12
+                                readonly property bool on: Actions.trustrJson.length > 0 && JSON.parse(Actions.trustrJson).on === true
+                                text: on ? "People you don't follow yet." : "People you don't follow yet. Turn on TrustR first, in Settings › Web of trust."
                             }
                             TextArea {
                                 visible: !srcBox.src.raw && srcBox.src.who === "people"

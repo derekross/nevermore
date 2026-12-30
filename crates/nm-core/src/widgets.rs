@@ -15,6 +15,8 @@ pub struct Suggestion {
     pub pubkey: String,
     /// How many people you follow follow them.
     pub followed_by: u32,
+    /// Two of those, best known first.
+    pub known: Vec<PublicKey>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,8 +96,9 @@ impl Core {
     }
 
     /// People your follows follow (at least two of them), not muted and not
-    /// closed by you (`hide_suggestion`).
-    pub async fn suggest_people(&self, limit: usize) -> Vec<Suggestion> {
+    /// closed by you (`hide_suggestion`). With TrustR, its highest scores
+    /// come first, then who most of your follows follow.
+    pub async fn suggest_people(self: &std::sync::Arc<Self>, limit: usize) -> Vec<Suggestion> {
         // Right after start the web of trust is still being built.
         for _ in 0..40 {
             if self.trust.read().await.ready {
@@ -107,17 +110,31 @@ impl Core {
         let hidden: std::collections::HashSet<String> = self.prefs().await.hidden_suggestions.into_iter().collect();
         let picks = {
             use nm_trust::provider::{RankCards, TrustProvider, recommend};
+            let me = self.account().await;
             let t = self.trust.read().await;
-            let cards = RankCards(&t.provider_ranks);
-            let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
-            recommend(&providers, limit * 2 + hidden.len().min(limit * 8))
+            match t.trustr.as_ref().filter(|r| Some(r.owner) == me) {
+                Some(r) => {
+                    crate::beyond::order(&r.ranks, &t.graph, |pk| Some(*pk) == me || t.graph.followed_by(pk) < 2)
+                        .into_iter()
+                        .map(|pk| (pk, t.graph.followed_by(&pk)))
+                        .collect()
+                }
+                None => {
+                    let cards = RankCards(&t.provider_ranks);
+                    let providers: [&dyn TrustProvider; 2] = [&t.graph, &cards];
+                    recommend(&providers, limit * 2 + hidden.len().min(limit * 8))
+                }
+            }
         };
-        picks
-            .into_iter()
-            .filter(|(pk, _)| !mutes.people.contains(pk) && !hidden.contains(&pk.to_hex()))
-            .take(limit)
-            .map(|(pk, n)| Suggestion { pubkey: pk.to_hex(), followed_by: n })
-            .collect()
+        let mut out = Vec::new();
+        for (pk, followed_by) in
+            picks.into_iter().filter(|(pk, _)| !mutes.people.contains(pk) && !hidden.contains(&pk.to_hex())).take(limit)
+        {
+            let mut known = self.standing(&pk).await.map(|s| s.followed_by).unwrap_or_default();
+            known.truncate(2);
+            out.push(Suggestion { pubkey: pk.to_hex(), followed_by, known });
+        }
+        out
     }
 
     /// Close someone in "People to follow": kept in your settings (synced

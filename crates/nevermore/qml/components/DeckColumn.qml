@@ -57,6 +57,9 @@ FocusScope {
 
     signal replyRequested(var note)
     signal linkActivated(string link)
+    /// It shows people TrustR trusts, and TrustR is off.
+    property bool needsTrustr: false
+    signal openTrust()
     // The selected note, for keyboard actions: { id, author, content } or null.
     function currentNote() {
         const item = list.currentItem
@@ -222,6 +225,19 @@ FocusScope {
                 width: ListView.view.width
                 current: column.active && ListView.isCurrentItem
             }
+        }
+        // A column of people TrustR trusts, while TrustR is off (the line above says so).
+        Button {
+            id: trustButton
+            visible: column.body === null && column.needsTrustr
+            anchors { left: list.left; top: list.top; margins: 20 }
+            text: "Turn on TrustR"
+            onClicked: column.openTrust()
+            contentItem: Text {
+                textFormat: Text.PlainText; text: trustButton.text; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            background: Rectangle { implicitHeight: 34; implicitWidth: 130; radius: Skin.pill > 0 ? 17 : 0; color: trustButton.hovered ? Skin.surfaceRaised : "transparent"
+                border.width: trustButton.visualFocus ? 2 : 1; border.color: trustButton.visualFocus ? Skin.link : Skin.line }
         }
         // Scrolled a screen or more down: back to the top in one click.
         AbstractButton {

@@ -113,6 +113,8 @@ impl FeedKind {
 pub struct Feed {
     pub kind: FeedKind,
     pub filters: Vec<Filter>,
+    /// For the filter at the same place: the only authors that belong.
+    only: Vec<Option<Arc<HashSet<PublicKey>>>>,
     /// Some(false): no replies (Notes). Some(true): only replies (Conversations).
     pub replies: Option<bool>,
     /// Custom columns: post-filters applied to everything shown.
@@ -134,11 +136,19 @@ const CATCH_UP_EVERY: Duration = Duration::from_secs(90);
 
 impl Feed {
     pub fn matches(&self, event: &Event) -> bool {
-        self.filters.iter().any(|f| f.match_event(event, MatchEventOptions::default()))
+        self.filters
+            .iter()
+            .enumerate()
+            .any(|(i, f)| self.allows(i, event) && f.match_event(event, MatchEventOptions::default()))
             && self.replies.is_none_or(|want| is_reply(event) == want)
             && self.spec.as_ref().is_none_or(|s| s.passes(event))
             && self.passes_semantic(event)
             && self.passes_rule(event)
+    }
+
+    /// Whether the author may come from the filter at `i`.
+    fn allows(&self, i: usize, event: &Event) -> bool {
+        self.only.get(i).and_then(Option::as_ref).is_none_or(|o| o.contains(&event.pubkey))
     }
 
     pub fn passes_rule(&self, event: &Event) -> bool {
@@ -636,7 +646,7 @@ impl Core {
             FeedKind::Search(text) => {
                 vec![Filter::new().search(text).kinds([Kind::TextNote, Kind::Comment, Kind::LongFormTextNote])]
             }
-            FeedKind::Spec(_) => spec_sources.iter().map(|(f, _)| f.clone()).collect(),
+            FeedKind::Spec(_) => spec_sources.iter().map(|s| s.filter.clone()).collect(),
             FeedKind::Bookmarks => {
                 let ids: Vec<EventId> = self.bookmarks().await.unwrap_or_default().into_iter().collect();
                 if ids.is_empty() {
@@ -664,6 +674,7 @@ impl Core {
         let mut feed = Feed {
             kind: kind.clone(),
             filters: filters.clone(),
+            only: spec_sources.iter().map(|s| s.only.clone()).collect(),
             replies,
             spec,
             subscription: Default::default(),
@@ -703,11 +714,11 @@ impl Core {
         // Custom-column sources that name relays are subscribed there; the
         // rest go through outbox routing like any other column.
         let pinned_at: HashSet<usize> =
-            spec_sources.iter().enumerate().filter(|(_, (_, r))| !r.is_empty()).map(|(i, _)| i).collect();
+            spec_sources.iter().enumerate().filter(|(_, s)| !s.relays.is_empty()).map(|(i, _)| i).collect();
         let pinned: Vec<(Filter, Vec<RelayUrl>)> = spec_sources
             .into_iter()
-            .filter(|(_, relays)| !relays.is_empty())
-            .map(|(f, relays)| (f.limit(self.live_limit()), relays))
+            .filter(|s| !s.relays.is_empty())
+            .map(|s| (s.filter.limit(self.live_limit()), s.relays))
             .collect();
         let live: Vec<Filter> = filters
             .into_iter()
@@ -854,14 +865,14 @@ impl Core {
         let mut seen = HashSet::new();
         let mut out: Vec<Event> = Vec::new();
         // When filtering replies in or out, look further back to fill the page.
-        let fetch = if feed.wants_semantic() {
+        let fetch = if feed.wants_semantic() || feed.only.iter().any(Option::is_some) {
             limit * 10
         } else if feed.replies.is_some() || feed.spec.is_some() {
             limit * 4
         } else {
             limit
         };
-        for f in &feed.filters {
+        for (i, f) in feed.filters.iter().enumerate() {
             let mut filter = f.clone().limit(fetch);
             if let Some(until) = until {
                 filter = filter.until(until);
@@ -870,6 +881,7 @@ impl Core {
                 Ok(events) => out.extend(
                     events
                         .into_iter()
+                        .filter(|e| feed.allows(i, e))
                         .filter(|e| feed.replies.is_none_or(|want| is_reply(e) == want))
                         .filter(|e| feed.spec.as_ref().is_none_or(|s| s.passes(e)))
                         .filter(|e| feed.passes_semantic(e))

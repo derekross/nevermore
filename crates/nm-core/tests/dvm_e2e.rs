@@ -95,7 +95,7 @@ async fn discovery_dvm_picks_notes_for_a_column() {
     };
     let sources = core.spec_filters(&me.public_key(), &spec).await.unwrap();
     assert_eq!(sources.len(), 1);
-    let filter = &sources[0].0;
+    let filter = &sources[0].filter;
     assert_eq!(filter.ids.as_ref().map(|s| s.len()), Some(2));
     // A second load reuses the answer instead of asking again.
     let _ = core.spec_filters(&me.public_key(), &spec).await.unwrap();
