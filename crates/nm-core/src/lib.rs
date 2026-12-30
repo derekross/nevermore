@@ -15,6 +15,7 @@ pub mod classify;
 pub mod client_tag;
 pub mod colform;
 pub mod compose;
+pub mod constellation;
 pub mod conversation;
 mod crowd;
 pub mod deck_icons;

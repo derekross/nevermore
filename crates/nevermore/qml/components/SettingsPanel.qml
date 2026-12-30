@@ -9,6 +9,7 @@ Popup {
     id: settings
     signal addAccountRequested()
     signal openProfile(string hex)
+    signal openConstellation()
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -690,6 +691,7 @@ Popup {
                     spacing: 12
                     visible: settings.tab === "trust"
                     // ---- Web of trust
+                    SmallButton { text: "See my web of trust"; implicitWidth: 170; onClicked: { settings.close(); settings.openConstellation() } }
                     SectionTitle { text: "TrustR" }
                     Quiet { text: "Ranks people your network doesn't know. Your request and ranking are public." }
                     Quiet {

@@ -98,6 +98,16 @@ impl Graph {
         &self.follows
     }
 
+    /// How many of your follows follow them (someone you follow too).
+    pub fn followed_by(&self, pk: &PublicKey) -> u32 {
+        self.followed_by.get(pk).copied().unwrap_or(0)
+    }
+
+    /// Everyone your follows follow whom you don't, whatever their rank.
+    pub fn second_ring(&self) -> impl Iterator<Item = PublicKey> + '_ {
+        self.followed_by.keys().filter(|pk| Some(**pk) != self.me && !self.follows.contains(*pk)).copied()
+    }
+
     /// People your follows follow, with at least this rank (flags from your
     /// follows count against it): your network beyond the people you follow.
     pub fn network(&self, min_rank: u8) -> impl Iterator<Item = PublicKey> + '_ {

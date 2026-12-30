@@ -750,6 +750,32 @@ pub struct Reactions {
 }
 
 impl Store {
+    /// Who has an event of this kind with this single-letter tag (e.g. whose
+    /// contact list names someone), without reading the events themselves.
+    pub async fn tagged_by(
+        &self,
+        name: &str,
+        value: &str,
+        kind: Kind,
+    ) -> Result<Vec<nostr::prelude::PublicKey>, DatabaseError> {
+        let (name, value, kind) = (name.to_string(), value.to_string(), kind.as_u16());
+        let rows: Vec<Vec<u8>> = self
+            .reading(move |c| {
+                let mut st = c
+                    .prepare(
+                        "SELECT DISTINCT e.pubkey FROM tags t JOIN events e ON e.id = t.event_id
+                         WHERE t.name = ?1 AND t.value = ?2 AND t.kind = ?3",
+                    )
+                    .map_err(storage)?;
+                st.query_map(rusqlite::params![name, value, kind], |r| r.get(0))
+                    .map_err(storage)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(storage)
+            })
+            .await?;
+        Ok(rows.iter().filter_map(|b| nostr::prelude::PublicKey::from_slice(b).ok()).collect())
+    }
+
     /// Reaction and repost counts for `targets`, leaving out `excluded`
     /// authors (muted, spammy; never `me`). `me` gets their own reaction.
     pub async fn reactions(

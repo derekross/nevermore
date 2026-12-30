@@ -57,6 +57,7 @@ const QML: &[&str] = &[
     "qml/components/NestPanel.qml",
     "qml/components/StartRoomDialog.qml",
     "qml/components/WidgetView.qml",
+    "qml/components/ConstellationView.qml",
     "qml/components/ProfileEditor.qml",
     "qml/components/ProfileHeader.qml",
     "qml/components/ArticleCard.qml",
@@ -197,6 +198,7 @@ fn main() {
             "src/editor.rs",
             "src/vault.rs",
             "src/confirm.rs",
+            "src/constellation.rs",
             "src/spell.rs",
         ])
         .qrc_resources(QResources::new().resource(fonts))

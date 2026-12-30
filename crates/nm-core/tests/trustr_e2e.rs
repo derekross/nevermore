@@ -468,3 +468,68 @@ async fn a_saved_ranking_needs_no_relays() {
     until(&core, "the ranking at once", |s| s.on && s.people == 1).await;
     assert!(opened.elapsed() < Duration::from_secs(4), "{:?}", opened.elapsed());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn the_picture_follows_the_ranking() {
+    use nm_core::constellation::Ring;
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let [me, a, b, c, far, trustr] = std::array::from_fn(|_| Keys::generate());
+    let seed = common::client(&url).await;
+    let follow = |who: &[&Keys]| {
+        EventBuilder::new(Kind::ContactList, "").tags(who.iter().map(|k| Tag::public_key(k.public_key())))
+    };
+    let named = |n: &str| EventBuilder::new(Kind::Metadata, format!(r#"{{"name":"{n}"}}"#));
+    for e in [
+        follow(&[&a, &b]).finalize(&me).unwrap(),
+        follow(&[&c, &b]).finalize(&a).unwrap(),
+        // A stranger's list says nothing about who you know.
+        follow(&[&c]).finalize(&far).unwrap(),
+        named("Corvin").finalize(&c).unwrap(),
+        named("Corvina").finalize(&trustr).unwrap(),
+    ] {
+        seed.send_event(&e).await.unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nm-trustr-sky-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_bunker, link) = common::start_signer(&me, &url);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    assert!(core.constellation(None).await.is_none(), "nobody is signed in");
+    common::sign_in(&core, &link).await;
+    // The lists are still arriving.
+    for _ in 0..40 {
+        core.refresh_trust().await;
+        if core.constellation(None).await.is_some_and(|s| s.follows_of_follows > 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let sky = core.constellation(None).await.unwrap();
+    assert_eq!((sky.follows, sky.follows_of_follows, sky.further, sky.ranked_at), (2, 1, 0, None));
+    let s = core.standing(&c.public_key()).await.unwrap();
+    assert_eq!((s.ring, s.followed_by), (Some(Ring::FollowOfFollow), vec![a.public_key()]));
+    let s = core.standing(&b.public_key()).await.unwrap();
+    assert_eq!((s.ring, s.score, s.followed_by), (Some(Ring::Follow), None, vec![a.public_key()]), "not you yourself");
+    assert_eq!(core.standing(&far.public_key()).await.unwrap().ring, None);
+
+    core.ask_trustr().await.unwrap();
+    let request = next_request(&seed, &[]).await;
+    answer(&seed, &trustr, &request, &[(c.public_key(), "0.9"), (far.public_key(), "0.2")]).await;
+    say(&seed, &trustr, &request, "success", "Request 1: Completed successfully").await;
+    until(&core, "the ranking", |s| s.on && !s.working).await;
+    let sky = core.constellation(None).await.unwrap();
+    assert_eq!((sky.follows, sky.follows_of_follows, sky.further), (2, 1, 1));
+    assert!(sky.ranked_at.is_some());
+    let s = core.standing(&far.public_key()).await.unwrap();
+    assert_eq!((s.ring, s.score), (Some(Ring::Further), Some(20)));
+
+    // By name, only people in your web.
+    core.ensure_profiles(&[c.public_key(), trustr.public_key()]).await;
+    let found: Vec<PublicKey> = core.find_in_web("corv", 6).await.iter().map(|p| p.pubkey).collect();
+    assert_eq!(found, [c.public_key()]);
+
+    core.stop_trustr().await.unwrap();
+    assert_eq!(core.constellation(None).await.unwrap().further, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

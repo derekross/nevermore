@@ -4,6 +4,7 @@
 //! desktop (Qt) and Android (Compose) apps only draw the results.
 
 pub mod column;
+pub mod constellation;
 pub mod content;
 pub mod emoji;
 pub mod kinds;

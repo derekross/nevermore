@@ -42,6 +42,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("voice").length > 0) { composer.compose(); composer.testVoice(parseInt(root.arg("voice"))) }
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") { columnBuilder.create(); if (root.arg("who").length > 0) columnBuilder.update(f => f.sources[0].who = root.arg("who")); if (root.arg("rule").length > 0) columnBuilder.update(f => f.rule = root.arg("rule")) }
+            if (Session.state === "signedIn" && root.arg("open") === "constellation" && !constellation.visible) { constellation.open(); if (root.arg("pick").length > 0) constellation.it().testPick(parseInt(root.arg("pick"))) }
             if (Session.state === "signedIn" && root.arg("open") === "palette") commandPalette.open()
             if (root.arg("mpv").length > 0 && Qt.application.arguments.indexOf("--ephemeral") >= 0) MediaPrefs.mpvLive = root.arg("mpv") === "1"
             if (Session.state === "signedIn" && root.arg("open") === "dashboard") dashTimer.start()
@@ -540,6 +541,7 @@ Window {
                 { label: lenore.shown ? "Hide Lenore" : "Show Lenore", key: "", run: () => lenore.toggle() },
                 { label: "Bookmarks", key: "", run: () => detail.open("bookmarks") },
                 { label: "My profile", key: "", run: () => detail.open("nostr:" + Session.npub) },
+                { label: "See my web of trust", key: "", run: () => constellation.open() },
                 { label: "Settings", key: "Ctrl+,", run: () => settingsPanel.open() },
                 { label: "New deck", key: "", run: () => prompt.ask("New deck", "", "Create", (name) => Decks.addDeck(name)) },
                 { label: "Rename this deck", key: "", run: () => { const d = root.deckList[Decks.active]; prompt.ask("Rename deck", d ? d.name : "", "Rename", (n) => Decks.renameDeck(Decks.active, n)) } },
@@ -756,7 +758,14 @@ Window {
         onTriggered: gaps.push(Math.round(frameTime * 1000))
     }
     StartRoomDialog { id: startRoom; onStarted: (address) => detail.open("live:" + address) }
-    Loader { id: settingsLoader; active: false; sourceComponent: SettingsPanel { onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex) } }
+    Loader { id: settingsLoader; active: false; sourceComponent: SettingsPanel { onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex); onOpenConstellation: constellation.open() } }
+    Loader { id: constellationLoader; active: false; sourceComponent: ConstellationView { onOpenProfile: (hex) => detail.open("profile:" + hex) } }
+    QtObject {
+        id: constellation
+        readonly property bool visible: !!constellationLoader.item && constellationLoader.item.visible
+        function it() { constellationLoader.active = true; return constellationLoader.item }
+        function open() { it().open() }
+    }
     QtObject {
         id: settingsPanel
         readonly property bool visible: !!settingsLoader.item && settingsLoader.item.visible
@@ -805,7 +814,7 @@ Window {
     Shortcut { sequence: "k"; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c) c.previous() } }
     Shortcut { sequences: ["g", "Home"]; enabled: root.keysLive; onActivated: { const c = root.columnAt(root.activeColumn); if (c && c.scrollToTop) c.scrollToTop() } }
     // Note actions on the selected note.
-    readonly property bool keysLive: Session.state === "signedIn" && !commandPalette.visible && !composer.visible && !settingsPanel.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
+    readonly property bool keysLive: Session.state === "signedIn" && !commandPalette.visible && !composer.visible && !settingsPanel.visible && !constellation.visible && !articleEditor.visible && !searchBox.visible && !columnBuilder.visible
     function selectedNote() { const c = root.columnAt(root.activeColumn); return c ? c.currentNote() : null }
     // Test hook (--open=zap): the zap dialog for the selected note.
     Timer { id: dashboardHookTimer; interval: 2500; onTriggered: {

@@ -14,6 +14,7 @@ mod article;
 mod assistant;
 mod clipboard;
 mod confirm;
+mod constellation;
 mod decks;
 mod editor;
 #[cfg(test)]
