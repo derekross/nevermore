@@ -254,6 +254,7 @@ fun Composer(screen: Screen.Write) {
             }
         }
     }
+    LaunchedEffect(Unit) { screen.picture?.let(attach) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris: List<Uri> ->
         for (uri in uris) attach(uri)
     }

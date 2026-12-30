@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pictures made here that you send to another app. Nothing else can be read. -->
+<paths>
+    <cache-path name="shared" path="shared/" />
+</paths>

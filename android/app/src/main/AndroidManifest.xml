@@ -69,6 +69,11 @@
                 <data android:pathPrefix="/naddr1" />
             </intent-filter>
         </activity>
+        <!-- Hands another app a picture you share to it. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_files" />
+        </provider>
         <!-- The "Reply" and "Mark as read" buttons on a notification. -->
         <receiver android:name=".NotifyActions" android:exported="false" />
         <service android:name=".RoomService" android:exported="false"

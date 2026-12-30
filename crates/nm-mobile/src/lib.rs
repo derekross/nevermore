@@ -69,6 +69,7 @@ mod settings;
 mod signer;
 mod stream;
 mod wallet;
+mod web;
 
 pub use actions::*;
 pub use article::*;

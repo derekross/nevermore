@@ -321,14 +321,18 @@ private fun TrustrSection() {
             }
         }
     }
-    if (asking) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { asking = false },
-        title = { Text("Ask TrustR to rank people?") },
-        text = { Text("You sign a public request, sent to TrustR's relays. TrustR reads public follows, mutes and reports, up to three steps from you. The ranking it publishes from your point of view is public too.") },
-        confirmButton = { TextButton(onClick = { asking = false; act { session.core.askTrustr() } }) { Text("Sign") } },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
-    )
+    if (asking) AskTrustr({ asking = false }) { asking = false; act { session.core.askTrustr() } }
 }
+
+/** What asking TrustR means, before your signer is asked. */
+@Composable
+internal fun AskTrustr(close: () -> Unit, sign: () -> Unit) = androidx.compose.material3.AlertDialog(
+    onDismissRequest = close,
+    title = { Text("Ask TrustR to rank people?") },
+    text = { Text("You sign a public request, sent to TrustR's relays. TrustR reads public follows, mutes and reports, up to three steps from you. The ranking it publishes from your point of view is public too.") },
+    confirmButton = { TextButton(onClick = sign) { Text("Sign") } },
+    dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+)
 
 /** Who ranks people for you: TrustR, and any other service you add. */
 @Composable
@@ -346,6 +350,7 @@ internal fun WebOfTrustPage() {
         }
     }
     Page("Web of trust") {
+        OutlinedButton(onClick = { session.open(Screen.Web) }) { Text("See my web of trust") }
         TrustrSection()
         if (error.isNotEmpty()) Text(error, color = Skin.danger)
         val s = safety

@@ -141,6 +141,7 @@ fun Shell() {
                             is Screen.Stream -> StreamScreen(screen.address)
                             is Screen.Article -> ArticleScreen(screen.at)
                             is Screen.Settings -> SettingsScreen(screen.page)
+                            is Screen.Web -> WebScreen()
                             is Screen.Chat -> ChatScreen(screen.id, screen.name)
                             is Screen.Feed -> Titled(screen.title) { ColumnPage(top.open.of(screen.feed, screen.feed)) }
                         }

@@ -43,11 +43,13 @@ sealed interface Screen {
     data class Article(val at: String) : Screen
     /** Settings, or one of its pages (relays, muted, media, wallet). */
     data class Settings(val page: String = "") : Screen
+    /** Your web of trust, drawn. */
+    data object Web : Screen
     data class Chat(val id: String, val name: String) : Screen
     /** A built-in column on its own (notifications, bookmarks). */
     data class Feed(val title: String, val feed: String) : Screen
-    /** A new post, a reply to `to`, or a post quoting `quote`. */
-    data class Write(val to: NoteRef?, val quote: NoteRef? = null, val draft: Draft? = null) : Screen
+    /** A new post, a reply to `to`, or a post quoting `quote`; `picture` is uploaded and attached. */
+    data class Write(val to: NoteRef?, val quote: NoteRef? = null, val draft: Draft? = null, val picture: android.net.Uri? = null) : Screen
 }
 
 /** A note as the composer refers to it (answering or quoting it). */
