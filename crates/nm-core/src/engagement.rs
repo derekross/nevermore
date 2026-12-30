@@ -83,6 +83,8 @@ impl Core {
         let needs_counts = f.min_zap_sats > 0 || spec.sort.ranked();
         let ids: Vec<EventId> = events.iter().map(|e| target(e).0).collect();
         let counts = if needs_counts { self.engagement(&ids).await } else { HashMap::new() };
+        // A ranking of notes comes in its own order.
+        let places = if spec.sort == Sort::Top { self.published_places(spec) } else { HashMap::new() };
         let mut compromised: HashMap<PublicKey, bool> = HashMap::new();
         let mut out = HashMap::new();
         // Ranked columns show each note once: the note itself if it's here,
@@ -120,7 +122,7 @@ impl Core {
                 + (n.zap_sats / 100) as i64;
             let rank = match spec.sort {
                 Sort::Recent => 0,
-                Sort::Top => engagement,
+                Sort::Top => places.get(&id).copied().unwrap_or(engagement),
                 Sort::Trusted => i64::from(self.score(&author).await.rank) * 1_000_000 + engagement,
             };
             out.insert(e.id, rank);

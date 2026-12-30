@@ -18,6 +18,7 @@ use nostr_sdk::prelude::*;
 fn service(k: &Keys, url: &str) -> Service {
     Service {
         key: k.public_key(),
+        topics: k.public_key(),
         relays: vec![RelayUrl::parse(url).unwrap()],
         look: Duration::from_millis(200),
         pickup: Duration::from_secs(5),
@@ -686,5 +687,115 @@ async fn an_open_column_follows_the_ranking() {
     core.stop_trustr().await.unwrap();
     shown.until("off again", "TrustR is off", &[]).await;
     core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Someone else's rankings: listed once each, only whole ones from TrustR's
+/// key; notes in the ranking's order; and nobody's trust changes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn a_published_ranking_fills_a_column_and_nothing_else() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let [me, author, trustr, forger, a, b] = std::array::from_fn(|_| Keys::generate());
+    let seed = common::client(&url).await;
+    let mut notes = Vec::new();
+    for (k, text, at) in [(&a, "first", 1_000), (&b, "second", 3_000), (&a, "third", 2_000)] {
+        let at = Timestamp::now() - Duration::from_secs(at);
+        let e = EventBuilder::new(Kind::TextNote, text).custom_created_at(at).finalize(k).unwrap();
+        seed.send_event(&e).await.unwrap();
+        notes.push(e);
+    }
+    let ask = |d: &str, title: &str, at: u64| {
+        EventBuilder::new(Kind::from(KIND_REQUEST), "")
+            .custom_created_at(Timestamp::now() - Duration::from_secs(at))
+            .tags([
+                Tag::identifier(d),
+                Tag::public_key(trustr.public_key()),
+                Tag::parse(["option", "context", title]).unwrap(),
+            ])
+            .finalize(&author)
+            .unwrap()
+    };
+    let (people, empty, forged) = (ask("p1", "People", 50), ask("p2", "People", 10), ask("f", "Forged", 5));
+    let (topic, broken) = (ask("t", "Topic", 30), ask("x", "Broken", 20));
+    for e in [&people, &empty, &forged, &topic, &broken] {
+        seed.send_event(e).await.unwrap();
+    }
+    answer(&seed, &trustr, &people, &[(b.public_key(), "0.4"), (a.public_key(), "0.9")]).await;
+    answer(&seed, &forger, &forged, &[(a.public_key(), "1")]).await;
+    // Topic results: rows of notes, two a page, and only a total.
+    let page = |request: &Event, d: &str, total: &str, rows: &[(&Event, &str)]| {
+        let mut tags = vec![
+            Tag::identifier(d),
+            Tag::event(request.id),
+            Tag::parse(["total", total]).unwrap(),
+            Tag::parse(["page-size", "2"]).unwrap(),
+        ];
+        tags.extend(rows.iter().map(|(n, s)| Tag::parse(["e", &n.id.to_hex(), s, "1"]).unwrap()));
+        EventBuilder::new(Kind::from(KIND_RESULT), "").tags(tags).finalize(&trustr).unwrap()
+    };
+    for e in [
+        page(&topic, "t", "3", &[(&notes[2], "1.0"), (&notes[0], "0.9")]),
+        page(&topic, "t:2", "3", &[(&notes[1], "0.2")]),
+        page(&broken, "x", "3", &[(&notes[0], "1.0"), (&notes[1], "0.5")]),
+    ] {
+        seed.send_event(&e).await.unwrap();
+    }
+
+    let dir = std::env::temp_dir().join(format!("nm-published-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    let (_bunker, link) = common::start_signer(&me, &url);
+    common::sign_in(&core, &link).await;
+    core.refresh_trust().await;
+
+    let list = core.published_rankings().await.unwrap();
+    let found = |t: &str| list.iter().find(|l| l.title == t);
+    assert!(found("Forged").is_none(), "another key signed it");
+    let listed = found("People").expect("the newest try has no result: the one before it counts");
+    assert_eq!((listed.request, listed.size, listed.notes, listed.author), (people.id, 2, false, author.public_key()));
+    assert_eq!(found("Topic").map(|l| (l.size, l.notes)), Some((3, true)));
+
+    let spec = |id: &EventId, sort| nm_core::FeedSpec {
+        title: "Ranked".into(),
+        sources: vec![nm_core::feedspec::Query {
+            kinds: vec![1],
+            authors: vec![nm_core::published::variable(id)],
+            ..Default::default()
+        }],
+        sort,
+        ..Default::default()
+    };
+    use nm_core::feedspec::Sort;
+    let by_people = spec(&people.id, Sort::Recent);
+    let sources = core.spec_filters(&me.public_key(), &by_people).await.unwrap();
+    let authors = sources[0].filter.authors.clone().unwrap();
+    assert_eq!(authors.len(), 2);
+    assert!(authors.contains(&a.public_key()) && authors.contains(&b.public_key()));
+
+    let by_notes = spec(&topic.id, Sort::Top);
+    let sources = core.spec_filters(&me.public_key(), &by_notes).await.unwrap();
+    assert_eq!(sources[0].filter.ids.as_ref().map(|i| i.len()), Some(3));
+    let places = core.arrange(&by_notes, &notes).await;
+    let mut order: Vec<&Event> = notes.iter().collect();
+    order.sort_by_key(|e| std::cmp::Reverse(places[&e.id]));
+    assert_eq!(order.iter().map(|e| e.content.as_str()).collect::<Vec<_>>(), ["third", "first", "second"]);
+
+    let broken = core.spec_filters(&me.public_key(), &spec(&broken.id, Sort::Top)).await;
+    assert!(matches!(broken, Err(nm_core::CoreError::RankingGone)), "a page is missing");
+    assert!(
+        !core.published_rankings().await.unwrap().iter().any(|l| l.title == "Broken"),
+        "and it's not offered again"
+    );
+
+    // It says nothing about who you trust, and nothing was asked of TrustR.
+    assert_eq!(core.score(&a.public_key()).await.rank, core.score(&Keys::generate().public_key()).await.rank);
+    assert!(core.trustr_ranking_at(&me.public_key()).await.is_none());
+    assert_eq!(requests(&seed).await.len(), 5);
+
+    // Kept: still there once the relay is gone.
+    drop(relay);
+    assert!(core.spec_filters(&me.public_key(), &by_people).await.is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }

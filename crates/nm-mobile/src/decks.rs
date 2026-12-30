@@ -187,10 +187,12 @@ pub enum DeckEdit {
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct ColumnForm {
     pub title: String,
-    /// follows, everyone or people.
+    /// follows, trustr, ranking, everyone or people.
     pub who: String,
     /// For `people`: npubs or hex keys.
     pub people: Vec<String>,
+    /// For `ranking`: its request's id.
+    pub ranking: String,
     pub kinds: Vec<u16>,
     pub hashtags: Vec<String>,
     pub search: String,
@@ -225,6 +227,10 @@ fn fill(spec: &mut FeedSpec, form: &ColumnForm) -> Result<(), MobileError> {
     let authors = match form.who.as_str() {
         "follows" => vec!["$contacts".to_string()],
         "trustr" => vec![nm_core::beyond::VARIABLE.to_string()],
+        "ranking" => match nm_core::nostr_sdk::prelude::EventId::from_hex(&form.ranking) {
+            Ok(id) => vec![nm_core::published::variable(&id)],
+            Err(_) => return Err(no("Pick a ranking")),
+        },
         "everyone" => Vec::new(),
         "people" => {
             let mut keys = Vec::new();
@@ -281,12 +287,19 @@ fn form_of(spec: &FeedSpec) -> ColumnForm {
     let q = spec.sources.first().cloned().unwrap_or_default();
     let follows = q.authors.iter().any(|a| a == "$contacts");
     let trustr = q.authors == [nm_core::beyond::VARIABLE];
+    let ranking = match q.authors.as_slice() {
+        [one] => nm_core::published::of_variable(one).map(|id| id.to_hex()),
+        _ => None,
+    }
+    .unwrap_or_default();
     ColumnForm {
         title: spec.title.clone(),
         who: if follows {
             "follows"
         } else if trustr {
             "trustr"
+        } else if !ranking.is_empty() {
+            "ranking"
         } else if q.authors.is_empty() {
             "everyone"
         } else {
@@ -299,6 +312,7 @@ fn form_of(spec: &FeedSpec) -> ColumnForm {
             .filter(|a| !a.starts_with('$'))
             .map(|a| PublicKey::from_hex(a).ok().and_then(|pk| pk.to_bech32().ok()).unwrap_or_else(|| a.clone()))
             .collect(),
+        ranking: ranking.clone(),
         kinds: q.kinds.clone(),
         hashtags: q.tags.get("t").cloned().unwrap_or_default(),
         search: q.search.clone().unwrap_or_default(),
@@ -324,7 +338,7 @@ fn form_of(spec: &FeedSpec) -> ColumnForm {
             || spec.ai.is_some()
             || spec.rule.is_some()
             || q.dvm.is_some()
-            || q.authors.iter().any(|a| a.starts_with('$') && a != "$contacts" && !trustr)
+            || q.authors.iter().any(|a| a.starts_with('$') && a != "$contacts" && !trustr && ranking.is_empty())
             || q.tags.keys().any(|k| k != "t"),
     }
 }

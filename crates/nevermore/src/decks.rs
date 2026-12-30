@@ -29,6 +29,7 @@ pub mod qobject {
         #[qproperty(QString, shared_json, cxx_name = "sharedJson", READ, NOTIFY = busy_changed)]
         /// Content discovery DVMs (NIP-90): [{npub, name, about, picture, followed_by}].
         #[qproperty(QString, dvms_json, cxx_name = "dvmsJson", READ, NOTIFY = busy_changed)]
+        #[qproperty(QString, rankings_json, cxx_name = "rankingsJson", READ, NOTIFY = busy_changed)]
         /// First run for this account here: ask "What do you want to see?".
         #[qproperty(bool, welcome, READ, NOTIFY = changed)]
         /// Hashtags your follows use most (JSON array), for its suggestions.
@@ -139,6 +140,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "loadDvms"]
         fn load_dvms(self: Pin<&mut Decks>);
+
+        /// Look up published rankings (rankingsJson: "" while looking).
+        #[qinvokable]
+        #[cxx_name = "loadRankings"]
+        fn load_rankings(self: Pin<&mut Decks>);
+        /// Read one that was picked; rankingsJson loses it if it's incomplete.
+        #[qinvokable]
+        #[cxx_name = "pickRanking"]
+        fn pick_ranking(self: Pin<&mut Decks>, id: &QString);
         #[qinvokable]
         #[cxx_name = "addImported"]
         fn add_imported(self: Pin<&mut Decks>, keep_in_sync: bool);
@@ -181,6 +191,7 @@ pub struct DecksRust {
     import_json: QString,
     shared_json: QString,
     dvms_json: QString,
+    rankings_json: QString,
     thinking: bool,
     assistant: QString,
     welcome: bool,
@@ -602,6 +613,23 @@ impl qobject::Decks {
             let json = serde_json::to_string(&core.discovery_dvms(30).await).unwrap_or_default();
             let _ = qt.queue(move |mut this| {
                 this.as_mut().rust_mut().dvms_json = QString::from(&json);
+                this.busy_changed();
+            });
+        });
+    }
+
+    pub fn load_rankings(self: Pin<&mut Self>) {
+        self.pick_ranking(&QString::default());
+    }
+
+    pub fn pick_ranking(self: Pin<&mut Self>, id: &QString) {
+        let Some(core) = app::core() else { return };
+        let qt = self.qt_thread();
+        let id = id.to_string();
+        app::spawn(async move {
+            let json = nm_view::published::pick(&core, &id).await.to_string();
+            let _ = qt.queue(move |mut this| {
+                this.as_mut().rust_mut().rankings_json = QString::from(&json);
                 this.busy_changed();
             });
         });

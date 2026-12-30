@@ -11,10 +11,12 @@ use crate::feedspec::{FeedSpec, PostFilters, Query, Replies, Sort, Variable};
 #[serde(default)]
 pub struct SourceForm {
     pub kinds: Vec<u16>,
-    /// "follows" (+ you), "trustr" (ranked, not followed), "me", "everyone", "people", "list", "mentions", "dvm".
+    /// "follows" (+ you), "trustr" (ranked, not followed), "ranking" (a published one), "me", "everyone", "people", "list", "mentions", "dvm".
     pub who: String,
     /// npub of a content discovery DVM (NIP-90), when `who` is "dvm".
     pub dvm: String,
+    /// Its request's id, when `who` is "ranking".
+    pub ranking: String,
     /// npubs or hex, separated by spaces/commas/newlines.
     pub people: String,
     /// naddr of a follow set (30000) or follow pack (39089).
@@ -187,6 +189,10 @@ impl ColumnForm {
             match s.who.as_str() {
                 "follows" | "" => q.authors = vec!["$contacts".into(), "$me".into()],
                 "trustr" => q.authors = vec![crate::beyond::VARIABLE.into()],
+                "ranking" => {
+                    let id = EventId::from_hex(s.ranking.trim()).map_err(|_| format!("Source {n}: pick a ranking"))?;
+                    q.authors = vec![crate::published::variable(&id)];
+                }
                 "me" => q.authors = vec!["$me".into()],
                 "mentions" => {
                     q.tags.insert("p".into(), vec!["$me".into()]);
@@ -300,6 +306,10 @@ fn source_form(q: &Query, vars: &[Variable]) -> SourceForm {
         [] => "everyone".into(),
         ["$contacts", "$me"] | ["$me", "$contacts"] | ["$contacts"] if !mentions => "follows".into(),
         [crate::beyond::VARIABLE] if !mentions => "trustr".into(),
+        [v] if !mentions && crate::published::of_variable(v).is_some() => {
+            f.ranking = v[crate::published::PREFIX.len()..].to_string();
+            "ranking".into()
+        }
         ["$me"] if !mentions => "me".into(),
         [v] if v.starts_with("$list") && !mentions => {
             let Some(var) = vars.iter().find(|x| x.name == *v) else { return raw() };
@@ -422,6 +432,7 @@ pub fn describe_source(s: &SourceForm) -> String {
     parts.push(match s.who.as_str() {
         "follows" => "from people you follow".into(),
         "trustr" => "from people TrustR trusts".into(),
+        "ranking" => "from a published ranking".into(),
         "me" => "from you".into(),
         "people" => "from chosen people".into(),
         "mentions" => "mentioning you".into(),

@@ -19,6 +19,16 @@ impl Mobile {
         nm_view::constellation::standing(&self.core, &pk).await.map(|v| v.to_string()).map_err(MobileError::Failed)
     }
 
+    /// Published rankings a column can show.
+    pub async fn published_rankings(&self) -> String {
+        nm_view::published::list(&self.core).await.to_string()
+    }
+
+    /// Read one that was picked; the list again, without it if it's incomplete.
+    pub async fn pick_ranking(&self, id: String) -> String {
+        nm_view::published::pick(&self.core, &id).await.to_string()
+    }
+
     /// People in it with a name like this.
     pub async fn web_find(&self, name: String) -> String {
         nm_view::constellation::find(&self.core, &name).await.to_string()

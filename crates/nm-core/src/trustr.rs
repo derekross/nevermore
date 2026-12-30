@@ -37,6 +37,8 @@ const KIND_NOTE: u16 = 7000;
 /// TrustR's GrapeRank service, and the relays it announced when this was
 /// written: where its announcement is looked for, and used until one is found.
 const GRAPERANK: &str = "9331ff6ecb651162f64ff1a54f8b69f82d72cb93b979bf4635b59b989ec543ae";
+/// Its service that ranks notes by topic.
+const TOPICS: &str = "68bb72c016397a902d087a7ad594e9e10c070bc3158d0af77d708d006ff6a2f4";
 const RELAYS: &[&str] = &["wss://relay.trustr.ing", "wss://relay.primal.net"];
 
 /// Offer a refresh once a ranking is this many days old.
@@ -47,7 +49,7 @@ const EVERY: std::ops::RangeInclusive<u32> = 7..=90;
 /// until one is). Short, as a timer stands still while a computer sleeps.
 const TICK: Duration = Duration::from_secs(30 * 60);
 /// What Nevermore's requests are called, before the random part.
-const NAME: &str = "nevermore-wot-";
+pub(crate) const NAME: &str = "nevermore-wot-";
 /// A thousand people each: far more than any result so far (55).
 const MOST_PAGES: usize = 200;
 /// The lowest rank asked for, out of 100.
@@ -55,7 +57,7 @@ const LEAST: f64 = 5.0;
 /// The most relays taken from its announcement.
 const MOST_RELAYS: usize = 5;
 /// Where rankings and unfinished requests are kept, by account.
-const SCOPE: &str = "trustr";
+pub(crate) const SCOPE: &str = "trustr";
 /// Its relays as last announced, in that scope.
 const RELAYS_KEY: &str = "relays";
 /// Back on screen: how long connections get before a refresh may start (one
@@ -66,6 +68,8 @@ const SETTLE_IN: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone)]
 pub struct Service {
     pub key: PublicKey,
+    /// The one that ranks notes by topic.
+    pub topics: PublicKey,
     pub relays: Vec<RelayUrl>,
     /// How often to look for news.
     pub look: Duration,
@@ -83,6 +87,7 @@ impl Default for Service {
     fn default() -> Self {
         Self {
             key: PublicKey::from_hex(GRAPERANK).expect("a valid key"),
+            topics: PublicKey::from_hex(TOPICS).expect("a valid key"),
             relays: RELAYS.iter().filter_map(|r| RelayUrl::parse(r).ok()).collect(),
             look: Duration::from_secs(4),
             pickup: Duration::from_secs(90),
@@ -326,7 +331,7 @@ fn announced_relays(e: &Event) -> Vec<RelayUrl> {
 /// Is this a page of the result of *this* request? Results are stored under
 /// the service's key and the request's name, which anyone may reuse, so the
 /// request's id is what counts.
-fn is_page(e: &Event, service: &PublicKey, request: &EventId, name: &str) -> bool {
+pub(crate) fn is_page(e: &Event, service: &PublicKey, request: &EventId, name: &str) -> bool {
     e.kind.as_u16() == KIND_RESULT
         && e.pubkey == *service
         && e.tags.iter().any(|t| t.kind() == "e" && t.content() == Some(request.to_hex().as_str()))
@@ -335,14 +340,19 @@ fn is_page(e: &Event, service: &PublicKey, request: &EventId, name: &str) -> boo
 }
 
 /// The names of all pages, from the first one (`["v", "page:1", "[…]"]`).
-fn page_names(first: &Event, name: &str) -> Vec<String> {
+pub(crate) fn page_names(first: &Event, name: &str) -> Vec<String> {
     let listed: Vec<String> = first
         .tags
         .iter()
         .map(|t| t.as_slice())
         .find(|t| t[0] == "v" && t.get(1).is_some_and(|v| v.starts_with("page:")))
         .and_then(|t| serde_json::from_str(t.get(2)?).ok())
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            // Topic results don't list them, only how many rows there are.
+            let size = number(first, "page-size").filter(|s| *s > 0);
+            let pages = number(first, "total").zip(size).map_or(1, |(total, size)| total.div_ceil(size));
+            (2..=pages.min(MOST_PAGES)).map(|n| format!("{name}:{n}")).collect()
+        });
     let mut seen = HashSet::from([name.to_string()]);
     let mut out = vec![name.to_string()];
     for d in listed {
@@ -354,11 +364,17 @@ fn page_names(first: &Event, name: &str) -> Vec<String> {
 }
 
 /// How many people the result says it holds.
-fn stated_total(first: &Event) -> Option<usize> {
-    first.tags.iter().find_map(|t| {
+pub(crate) fn stated_total(first: &Event) -> Option<usize> {
+    let listed = first.tags.iter().find_map(|t| {
         let t = t.as_slice();
         (t[0] == "v").then(|| t.get(1)?.strip_prefix("total:")?.parse().ok()).flatten()
-    })
+    });
+    listed.or_else(|| number(first, "total"))
+}
+
+/// A tag that holds a number.
+fn number(e: &Event, tag: &str) -> Option<usize> {
+    e.tags.iter().find(|t| t.kind() == tag)?.content()?.parse().ok()
 }
 
 /// The people on a page, with their scores as written: `["p", key, "0.68"]`.
@@ -832,13 +848,13 @@ impl Core {
         self.tick_trustr().await;
     }
 
-    fn trustr_service(&self) -> Service {
+    pub(crate) fn trustr_service(&self) -> Service {
         self.trustr.service.read().expect("not poisoned").clone()
     }
 
     /// Its relays, without any you've blocked: the ones it last announced, or
     /// else the ones Nevermore knows.
-    async fn trustr_relays(&self, service: &Service) -> Vec<RelayUrl> {
+    pub(crate) async fn trustr_relays(&self, service: &Service) -> Vec<RelayUrl> {
         let mut relays = self.trustr_announced(service).await;
         if relays.is_empty() {
             relays = service.relays.clone();
@@ -898,7 +914,7 @@ impl Core {
 
     /// A connection of its own: a result is megabytes of tags that belong
     /// neither in the event store nor in anyone's feed.
-    async fn trustr_client(&self, relays: &[RelayUrl]) -> Client {
+    pub(crate) async fn trustr_client(&self, relays: &[RelayUrl]) -> Client {
         let mut builder = Client::builder().verify_subscriptions(true).relay_limits(crate::relay_limits());
         if let Some(proxy) = crate::network::relay_proxy(&self.network) {
             builder = builder.proxy(proxy);
@@ -1140,7 +1156,7 @@ impl Core {
 }
 
 /// Fetch the pages not here yet: the first names the rest.
-async fn fetch_pages(
+pub(crate) async fn fetch_pages(
     client: &Client,
     service: &Service,
     request: &EventId,

@@ -127,6 +127,12 @@ async fn follow<S: Sink>(
         Ok(f) => f,
         Err(e) => {
             let off = matches!(e, nm_core::CoreError::NoRanking);
+            if matches!(e, nm_core::CoreError::RankingGone) {
+                // Its relays may be back shortly.
+                let said = sink.send(vec![Update::Status { loading: false, text: e.to_string() }]);
+                tokio::time::sleep(RETRY).await;
+                return said && sink.send(vec![Update::Status { loading: true, text: "Loading".into() }]);
+            }
             if !sink.send(vec![Update::Status { loading: false, text: e.to_string() }]) || !off {
                 return false;
             }
@@ -741,6 +747,8 @@ pub type Who = (Option<String>, Option<String>, Option<String>);
 
 /// Rows painted before the rest of the first page is built.
 const FIRST_PAINT: usize = 40;
+/// How soon to look again for a published ranking that couldn't be read.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(120);
 /// Trust updates within this long are handled as one.
 const TRUST_COALESCE: std::time::Duration = std::time::Duration::from_secs(2);
 /// And at least this long between two re-judgings of one column.

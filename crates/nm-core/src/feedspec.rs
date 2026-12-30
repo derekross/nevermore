@@ -306,10 +306,11 @@ impl Query {
         Ok(Some(f))
     }
 
-    /// Posts tagged or matching something, from people TrustR trusts: too
+    /// Posts tagged or matching something, from people in a ranking: too
     /// many to name, so everyone is asked and the rest left out here.
     fn asks_everyone(&self) -> bool {
-        self.authors == [crate::beyond::VARIABLE] && (!self.tags.is_empty() || self.search.is_some())
+        matches!(self.authors.as_slice(), [one] if one == crate::beyond::VARIABLE || crate::published::of_variable(one).is_some())
+            && (!self.tags.is_empty() || self.search.is_some())
     }
 
     /// Names of variables this query uses.
@@ -485,6 +486,18 @@ impl FeedSpec {
         self.sources.iter().flat_map(|q| q.variables()).chain(self.variables.iter().flat_map(|v| v.filter.variables()))
     }
 
+    /// The published rankings it shows.
+    pub fn rankings(&self) -> Vec<EventId> {
+        let mut out: Vec<EventId> = Vec::new();
+        for id in self.used_variables().filter_map(|v| crate::published::of_variable(&v)) {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out.truncate(crate::published::MOST_IN_COLUMN);
+        out
+    }
+
     /// Whether it follows your TrustR ranking.
     pub fn uses_trustr(&self) -> bool {
         self.used_variables().any(|v| v == crate::beyond::VARIABLE)
@@ -515,6 +528,17 @@ impl crate::Core {
         };
         if let Some(b) = &beyond {
             vars.insert(crate::beyond::VARIABLE.into(), b.top.iter().map(|p| p.to_hex()).collect());
+        }
+        // Someone else's ranking only says whose posts, or which, belong here.
+        let mut published: HashMap<String, crate::published::Use> = HashMap::new();
+        for id in spec.rankings() {
+            let used = self.use_published(&id).await?;
+            let people = match &used {
+                crate::published::Use::People { top, .. } => top.iter().map(|p| p.to_hex()).collect(),
+                crate::published::Use::Notes(_) => Vec::new(),
+            };
+            vars.insert(crate::published::variable(&id), people);
+            published.insert(crate::published::variable(&id), used);
         }
         for v in spec.variables.iter().take(8) {
             let Some(filter) = v.filter.to_filter(&vars, now).map_err(err)? else {
@@ -574,7 +598,19 @@ impl crate::Core {
                 out.push(Source { filter: f, relays: Vec::new(), only: None });
                 continue;
             }
-            let only = beyond.as_ref().filter(|_| q.asks_everyone()).map(|b| b.all.clone());
+            let shown = q.authors.first().filter(|_| q.authors.len() == 1).and_then(|a| published.get(a));
+            if let Some(crate::published::Use::Notes(ids)) = shown {
+                let open = Query { authors: Vec::new(), ..q.clone() };
+                if let Some(filter) = open.to_filter(&vars, now).map_err(err)? {
+                    out.push(Source { filter: filter.ids(ids.iter().copied()), relays: Vec::new(), only: None });
+                }
+                continue;
+            }
+            let ranked = match shown {
+                Some(crate::published::Use::People { all, .. }) => Some(all),
+                _ => beyond.as_ref().filter(|_| q.authors == [crate::beyond::VARIABLE]).map(|b| &b.all),
+            };
+            let only = ranked.filter(|_| q.asks_everyone()).cloned();
             let open = only.is_some().then(|| Query { authors: Vec::new(), ..q.clone() });
             if let Some(filter) = open.as_ref().unwrap_or(q).to_filter(&vars, now).map_err(err)? {
                 let relays: Vec<RelayUrl> = q.relays.iter().filter_map(|r| RelayUrl::parse(r).ok()).collect();

@@ -47,6 +47,7 @@ pub mod pow;
 mod prefs;
 pub mod profile_tabs;
 mod publish;
+pub mod published;
 pub mod relay_auth;
 pub mod relay_info;
 mod relays;
@@ -168,6 +169,9 @@ pub enum CoreError {
     /// A column of people TrustR trusts, without a ranking to go by.
     #[error("TrustR is off. This column needs its ranking.")]
     NoRanking,
+    /// A column's published ranking can't be read, or not all of it.
+    #[error("This ranking can't be loaded right now.")]
+    RankingGone,
 }
 
 /// Something the UI should react to.
@@ -278,6 +282,8 @@ pub struct Core {
     trust: RwLock<trust::TrustState>,
     /// The TrustR request under way, if any.
     trustr: trustr::Shared,
+    /// Rankings other people published.
+    published: published::Shared,
     /// The account's own lists were fetched from relays this session; only
     /// then may contact and mute lists be edited.
     /// Whose lists have been fetched from relays this session (edits to a
@@ -538,6 +544,7 @@ impl Core {
             prefs: RwLock::new(prefs),
             trust: RwLock::new(Default::default()),
             trustr: Default::default(),
+            published: Default::default(),
             lists_loaded: RwLock::new(None),
             proposals: RwLock::new(Default::default()),
             embedder: RwLock::new(None),

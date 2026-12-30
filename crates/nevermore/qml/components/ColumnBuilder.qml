@@ -17,11 +17,11 @@ Popup {
     readonly property var preview: Decks.importJson.length > 0 ? JSON.parse(Decks.importJson) : null
 
     function create() { columnId = ""; tab = 0; usePreset("notes"); importLink.text = ""; explanation = ""; askField.text = ""; open() }
-    function edit(id) { columnId = id; tab = 0; error = ""; explanation = ""; askField.text = ""; form = JSON.parse(Decks.formFor(id)); open() }
+    function edit(id) { columnId = id; tab = 0; given = ""; givenAbout = ""; error = ""; explanation = ""; askField.text = ""; form = JSON.parse(Decks.formFor(id)); open() }
     function startImport(link) { columnId = ""; tab = 1; importLink.text = link || ""; open(); if (link) Decks.previewImport(link) }
     onTabChanged: if (tab === 1) Decks.loadShared()
     readonly property var shared: Decks.sharedJson.length > 0 ? JSON.parse(Decks.sharedJson) : []
-    function usePreset(p) { preset = p; error = ""; form = JSON.parse(Decks.presetForm(p)) }
+    function usePreset(p) { preset = p; error = ""; form = JSON.parse(Decks.presetForm(p)); given = form.title || ""; givenAbout = form.description || "" }
     // Changes that show or hide parts of the form re-render it; typing just
     // writes into the form object.
     function update(change) { const f = JSON.parse(JSON.stringify(form)); change(f); form = f }
@@ -46,6 +46,7 @@ Popup {
     readonly property var whoChoices: [
         { key: "follows", label: "People I follow" },
         { key: "trustr", label: "People TrustR trusts" },
+        { key: "ranking", label: "A published ranking" },
         { key: "people", label: "Specific people" },
         { key: "list", label: "A follow set or follow pack" },
         { key: "everyone", label: "Everyone" },
@@ -54,6 +55,35 @@ Popup {
         { key: "dvm", label: "A discovery service (DVM)" }
     ]
     readonly property var dvms: { try { return JSON.parse(Decks.dvmsJson || "[]") } catch (e) { return [] } }
+    /// A name you didn't type: picking a ranking may replace it.
+    property string given: ""
+    property string givenAbout: ""
+    /// {error, rankings}, or null while looking.
+    readonly property var published: { try { return JSON.parse(Decks.rankingsJson) } catch (e) { return null } }
+    property string rankingWords: ""
+    readonly property var rankings: {
+        const w = rankingWords.trim().toLowerCase()
+        return (published ? published.rankings : []).filter(r => (r.title + " " + r.by.name).toLowerCase().indexOf(w) >= 0)
+    }
+    function rankingOf(id) { return (published ? published.rankings : []).filter(r => r.id === id)[0] || null }
+    function pickRanking(i, r) {
+        update(f => {
+            f.sources[i].ranking = r.id
+            // A ranking of notes has an order of its own.
+            f.sort = r.notes ? "top" : "recent"
+            const name = (f.title || "").trim()
+            if (name.length === 0 || name === given) { f.title = r.title; given = r.title }
+            if ((f.description || "").trim() === givenAbout) {
+                givenAbout = (r.mine ? "Your ranking, " : "Ranked by " + r.by.name + ", ") + new Date(r.at * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                f.description = givenAbout
+            }
+        })
+        Decks.pickRanking(r.id)
+    }
+    readonly property bool byRanking: (form.sources || []).some(s => {
+        const r = s.who === "ranking" ? rankingOf(s.ranking) : null
+        return !!r && r.notes
+    })
     readonly property var presets: [
         { key: "notes", label: "Notes" }, { key: "beyond", label: "Beyond my follows" }, { key: "hashtag", label: "Hashtag" }, { key: "people", label: "People" },
         { key: "list", label: "List or pack" }, { key: "search", label: "Search" }, { key: "pow", label: "Proof of work" },
@@ -312,6 +342,79 @@ Popup {
                                 Accessible.name: "People"
                             }
                             ColumnLayout {
+                                id: rankingBox
+                                readonly property string chosen: srcBox.src.ranking || ""
+                                visible: !srcBox.src.raw && srcBox.src.who === "ranking"
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Component.onCompleted: if (visible) Decks.loadRankings()
+                                onVisibleChanged: if (visible) Decks.loadRankings()
+                                Field {
+                                    Layout.fillWidth: true
+                                    visible: !!builder.published && builder.published.rankings.length > 8
+                                    placeholderText: "Find by title or person"
+                                    text: builder.rankingWords
+                                    onTextEdited: builder.rankingWords = text
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                    color: builder.published && builder.published.error ? Skin.danger : Skin.textMuted
+                                    font.family: Skin.bodyFont
+                                    font.pixelSize: 12
+                                    text: !builder.published ? "Looking for rankings…"
+                                        : builder.published.error ? builder.published.error
+                                        : builder.rankings.length === 0 ? "None found."
+                                        : rankingBox.chosen && !builder.rankingOf(rankingBox.chosen) ? "The one this column uses isn't listed anymore."
+                                        : ""
+                                }
+                                ListView {
+                                    id: rankingList
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.min(contentHeight, 232)
+                                    visible: count > 0
+                                    clip: true
+                                    spacing: 2
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    model: builder.rankings
+                                    ScrollBar.vertical: ScrollBar { }
+                                    delegate: AbstractButton {
+                                        id: rk
+                                        required property var modelData
+                                        readonly property bool picked: rankingBox.chosen === modelData.id
+                                        readonly property string about: (modelData.mine ? "You" : modelData.by.name)
+                                            + " · " + modelData.size.toLocaleString(Qt.locale(), "f", 0) + (modelData.notes ? " notes" : " people")
+                                            + " · " + new Date(modelData.at * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                                        width: rankingList.width
+                                        padding: 8
+                                        Accessible.role: Accessible.RadioButton
+                                        Accessible.checked: picked
+                                        Accessible.name: modelData.title + ", " + about
+                                        onClicked: builder.pickRanking(srcBox.index, modelData)
+                                        background: Rectangle {
+                                            color: rk.picked || rk.hovered ? Skin.surfaceRaised : "transparent"
+                                            radius: Skin.radius / 3
+                                            border.width: rk.visualFocus ? 2 : rk.picked ? 1 : 0
+                                            border.color: rk.visualFocus ? Skin.link : Skin.accent
+                                        }
+                                        contentItem: RowLayout {
+                                            spacing: 8
+                                            Avatar { size: 28; url: rk.modelData.by.picture; shape: rk.modelData.by.shape; name: rk.modelData.by.name; allowed: rk.modelData.mine || MediaPrefs.strangerMedia }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+                                                Text { Layout.fillWidth: true; text: rk.modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight
+                                                    color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                                Text { Layout.fillWidth: true; text: rk.about; textFormat: Text.PlainText; elide: Text.ElideRight
+                                                    color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            ColumnLayout {
                                 visible: !srcBox.src.raw && srcBox.src.who === "dvm"
                                 Layout.fillWidth: true
                                 spacing: 6
@@ -444,7 +547,7 @@ Popup {
                         Layout.fillWidth: true
                         visible: (builder.form.sort || "recent") !== "recent"
                         text: builder.form.sort === "top"
-                              ? "Reactions, reposts, replies and zaps this computer has seen."
+                              ? (builder.byRanking ? "In the ranking's order." : "Reactions, reposts, replies and zaps this computer has seen.")
                               : "People you trust most first, then engagement."
                         color: Skin.textMuted
                         font.pixelSize: 12

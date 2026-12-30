@@ -42,7 +42,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("type").length > 0) { composer.compose(); composer.testType(root.arg("type")); if (root.arg("mention-post").length > 0) composer.testMentionPost(root.arg("mention-post")) }
             if (Session.state === "signedIn" && root.arg("voice").length > 0) { composer.compose(); composer.testVoice(parseInt(root.arg("voice"))) }
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
-            if (Session.state === "signedIn" && root.arg("open") === "addcolumn") { columnBuilder.create(); if (root.arg("who").length > 0) columnBuilder.update(f => f.sources[0].who = root.arg("who")); if (root.arg("rule").length > 0) columnBuilder.update(f => f.rule = root.arg("rule")) }
+            if (Session.state === "signedIn" && root.arg("open") === "addcolumn") { columnBuilder.create(); if (root.arg("who").length > 0) columnBuilder.update(f => f.sources[0].who = root.arg("who")); if (root.arg("rule").length > 0) columnBuilder.update(f => f.rule = root.arg("rule")); if (root.arg("pick").length > 0) pickLater.start() }
             if (Session.state === "signedIn" && root.arg("open") === "constellation" && !constellation.visible) { constellation.open(); if (root.arg("pick").length > 0) constellation.it().testPick(parseInt(root.arg("pick"))); if (root.arg("sharepng").length > 0) constellation.it().testShare(root.arg("sharepng"), root.arg("sharefaces").length > 0) }
             if (Session.state === "signedIn" && root.arg("open") === "palette") commandPalette.open()
             if (root.arg("mpv").length > 0 && Qt.application.arguments.indexOf("--ephemeral") >= 0) MediaPrefs.mpvLive = root.arg("mpv") === "1"
@@ -651,6 +651,8 @@ Window {
     ImageViewer { id: testGallery }
     Timer { id: settingsEndTimer; interval: 3000; onTriggered: settingsPanel.testScrollToEnd() }
     Timer { id: emojiTimer; interval: 800; onTriggered: composer.testEmoji() }
+    // Test hook (--open=addcolumn --who=ranking --pick=<n>): choose one.
+    Timer { id: pickLater; interval: 5000; onTriggered: { const b = columnBuilder.it(); const r = b.rankings[Number(root.arg("pick"))]; if (r) b.pickRanking(0, r) } }
     // Test hook (--open=quote): quote the first note once the feed has loaded.
     Timer { id: quoteTimer; interval: 4000; onTriggered: { const n = root.selectedNote(); if (n) root.openQuote(n.id, n.pubkey, n.author, n.content) } }
     Timer { id: gifTimer; interval: 800; onTriggered: { composer.pickGif(); if (root.arg("query").length > 0) Actions.searchGifs(root.arg("query")) } }

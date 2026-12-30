@@ -288,7 +288,7 @@ pub fn spell_tags(q: &Query, vars: &[Variable]) -> Vec<Vec<String>> {
 
 /// Variables Nevermore knows by itself, whatever a spell defines.
 fn built_in(name: &str) -> bool {
-    matches!(name, "$me" | "$contacts" | crate::beyond::VARIABLE)
+    matches!(name, "$me" | "$contacts" | crate::beyond::VARIABLE) || crate::published::of_variable(name).is_some()
 }
 
 /// Limits on what an imported column may ask for.
