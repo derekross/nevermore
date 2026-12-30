@@ -37,6 +37,11 @@ pub mod qobject {
         /// Look someone up ("" for nobody). They're drawn if they weren't.
         #[qinvokable]
         fn select(self: Pin<&mut Constellation>, pubkey_hex: &QString);
+        /// Where to put a picture that is about to be posted, or
+        /// "" when there's nowhere.
+        #[qinvokable]
+        #[cxx_name = "pictureFile"]
+        fn picture_file(self: &Constellation) -> QString;
         #[qinvokable]
         fn find(self: Pin<&mut Constellation>, name: &QString);
     }
@@ -181,6 +186,17 @@ impl qobject::Constellation {
                 }
             });
         });
+    }
+
+    // Beside pasted pictures, which go after a day (clipboard.rs).
+    pub fn picture_file(&self) -> QString {
+        let Some(data) = &app::get().data_dir else { return QString::default() };
+        let dir = data.join("pasted");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("nowhere to put the picture: {e}");
+            return QString::default();
+        }
+        QString::from(dir.join(format!("web-of-trust-{}.png", Timestamp::now().as_secs())).to_string_lossy().as_ref())
     }
 
     pub fn find(mut self: Pin<&mut Self>, name: &QString) {

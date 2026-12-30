@@ -14,6 +14,8 @@ Item {
     property string name: ""
     property string shape: ""
     property bool allowed: false
+    /// The picture is on its way.
+    readonly property bool loading: img.status === Image.Loading
     property int size: 40
     width: size
     height: size

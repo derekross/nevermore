@@ -10,6 +10,8 @@ import app.nevermore
 Popup {
     id: view
     signal openProfile(string hex)
+    /// Write a note with this picture (a file) and these words.
+    signal post(string file, string text)
 
     parent: Overlay.overlay
     x: 0; y: 0
@@ -46,13 +48,12 @@ Popup {
     property var stars: []
     property var leaving: []
     property real glide: 1
-    /// Where each star was last drawn: [x, y, size], in the order of `stars`.
-    property var spots: []
     property int hovered: -1
     property string picked: ""
     property bool listed: false
+    readonly property var rings: !sky.ready ? [] : sky.rings[2] > 0 ? [0.35, 0.675, 0.97] : [0.35, 0.675]
     readonly property var pickedStar: { for (let i = 0; i < stars.length; i++) if (stars[i].pubkey === picked) return stars[i]; return null }
-    readonly property bool spinning: prefs.spin && !still && hovered < 0 && picked.length === 0 && !turning.pressed && !finder.activeFocus && !listed
+    readonly property bool spinning: prefs.spin && !still && hovered < 0 && picked.length === 0 && !turning.pressed && !finder.activeFocus && !listed && !share.opened
 
     function count(n) { return Number(n || 0).toLocaleString(Qt.locale(), "f", 0) }
     function ringName(s) {
@@ -84,22 +85,15 @@ Popup {
         sky = next
         stars = next.stars
         glide = moved && !still ? 0 : 1
-        sheet.requestPaint()
     }
     function eased() { const u = 1 - glide; return 1 - u * u * u }
 
     function pick(hex) {
         picked = hex
         web.select(hex)
-        sheet.requestPaint()
     }
     function turn(dx, dy) { yaw += dx; pitch = Math.max(-1.4, Math.min(1.4, pitch + dy)) }
     function zoomBy(f) { zoom = Math.max(0.5, Math.min(6, zoom * f)) }
-    onYawChanged: sheet.requestPaint()
-    onPitchChanged: sheet.requestPaint()
-    onZoomChanged: sheet.requestPaint()
-    onHoveredChanged: sheet.requestPaint()
-    onPersonChanged: sheet.requestPaint()
 
     // Test hook (--pick=<n>): select the n-th star.
     function testPick(n) { pickTimer.n = n; pickTimer.start() }
@@ -112,10 +106,24 @@ Popup {
         onTriggered: {
             owed += Math.min(frameTime, 0.1)
             if (owed < 0.0155) return
-            if (view.glide < 1) { view.glide = Math.min(1, view.glide + owed / 1.4); if (view.glide >= 1) view.leaving = []; sheet.requestPaint() }
+            if (view.glide < 1) { view.glide = Math.min(1, view.glide + owed / 1.4); if (view.glide >= 1) view.leaving = [] }
             if (view.spinning) view.yaw += owed * 0.06
             owed = 0
         }
+    }
+
+    // Test hook (--sharepng=<path>, with --sharefaces=1): save the shared picture there; "post" posts it.
+    function testShare(path, faces) { shareTimer.path = path; shareTimer.faces = faces; shareTimer.start() }
+    Timer { id: shareTimer; property string path: ""; property bool faces: false; interval: 12000; onTriggered: { share.show(); share.faces = faces; share.testSave(path) } }
+
+    ConstellationShare {
+        id: share
+        sky: view.sky
+        stars: view.stars
+        yaw: view.yaw
+        pitch: view.pitch
+        web: web
+        onPost: (file, text) => { view.close(); view.post(file, text) }
     }
 
     component SmallButton: Button {
@@ -143,8 +151,6 @@ Popup {
         readonly property real cx: (width - side) / 2
         readonly property real cy: height * 0.46
         readonly property real reach: Math.min((width - side) * 0.44, height * 0.56) * (view.sky.ready && view.sky.rings[2] > 0 ? 1 : 1.22) * view.zoom
-        onCxChanged: sheet.requestPaint()
-        onReachChanged: sheet.requestPaint()
 
         Keys.onLeftPressed: view.turn(-0.12, 0)
         Keys.onRightPressed: view.turn(0.12, 0)
@@ -155,99 +161,22 @@ Popup {
             else if (e.key === Qt.Key_Minus) { view.zoomBy(1 / 1.15); e.accepted = true }
         }
 
-        Canvas {
+        ConstellationSheet {
             id: sheet
             anchors.fill: parent
-            Accessible.ignored: true
-            onPaint: {
-                const c = getContext("2d")
-                c.clearRect(0, 0, width, height)
-                const cos = Math.cos(view.yaw), sin = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch)
-                const cx = stage.cx, cy = stage.cy, reach = stage.reach, t = view.eased()
-                // Where a place in the web falls on the screen, and how near it is.
-                function at(x, y, z) {
-                    const a = x * cos - z * sin, b = x * sin + z * cos
-                    const h = y * cp + b * sp, d = b * cp - y * sp
-                    const near = 3.2 / (3.2 + d)
-                    return [cx + a * reach * near, cy - h * reach * near, near]
-                }
-                const mine = String(Skin.link), theirs = String(Skin.text), far = String(Skin.textMuted), bad = String(Skin.warn)
-
-                // The rings, as faint circles.
-                c.lineWidth = 1
-                c.strokeStyle = far
-                c.globalAlpha = 0.18
-                const rings = view.sky.ready ? [0.35, 0.675].concat(view.sky.rings[2] > 0 ? [0.97] : []) : []
-                rings.forEach(r => {
-                    c.beginPath()
-                    for (let i = 0; i <= 90; i++) {
-                        const q = at(r * Math.cos(i / 90 * 2 * Math.PI), 0, r * Math.sin(i / 90 * 2 * Math.PI))
-                        if (i === 0) c.moveTo(q[0], q[1]); else c.lineTo(q[0], q[1])
-                    }
-                    c.stroke()
-                })
-
-                const spots = [], order = [], index = {}
-                const size = Math.sqrt(view.zoom) * Math.max(0.65, Math.min(1.8, Math.min(width, height * 1.5) / 1300))
-                view.stars.forEach((s, i) => {
-                    const q = at(s.fx + (s.x - s.fx) * t, s.fy + (s.y - s.fy) * t, s.fz + (s.z - s.fz) * t)
-                    spots.push([q[0], q[1], (2 + 5.5 * s.glow * s.glow) * q[2] * size, q[2]])
-                    order.push(i)
-                    index[s.pubkey] = i
-                })
-                view.spots = spots
-
-                // Someone selected: lines to the people you follow who follow
-                // them, and from those to you.
-                const linked = {}
-                const star = view.picked in index ? index[view.picked] : -1
-                if (star >= 0) {
-                    linked[star] = true
-                    const p = spots[star], me = at(0, 0, 0)
-                    c.strokeStyle = String(Skin.accent)
-                    const person = view.person && view.person.pubkey === view.picked ? view.person : null
-                    const via = person ? person.followers.filter(k => k in index).map(k => index[k]) : []
-                    via.forEach(i => {
-                        linked[i] = true
-                        c.globalAlpha = 0.5
-                        c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(spots[i][0], spots[i][1]); c.stroke()
-                        c.globalAlpha = 0.2
-                        c.beginPath(); c.moveTo(spots[i][0], spots[i][1]); c.lineTo(me[0], me[1]); c.stroke()
-                    })
-                    if (view.stars[star].ring === 1) {
-                        c.globalAlpha = 0.9
-                        c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(me[0], me[1]); c.stroke()
-                    }
-                }
-
-                // The furthest first, so the nearer ones are on top.
-                order.sort((a, b) => spots[a][3] - spots[b][3])
-                order.forEach(i => {
-                    const s = view.stars[i], q = spots[i]
-                    let a = (0.45 + 0.55 * s.glow) * Math.max(0.5, Math.min(1, (q[3] - 0.45) * 1.7))
-                    if (s.isNew) a *= t
-                    if (star >= 0) a = linked[i] ? 1 : a * 0.3
-                    c.fillStyle = s.flagged ? bad : s.ring === 1 ? mine : s.ring === 2 ? theirs : far
-                    if (s.glow > 0.6 || i === star) {
-                        c.globalAlpha = a * 0.13
-                        c.beginPath(); c.arc(q[0], q[1], q[2] * 2.6, 0, 2 * Math.PI); c.fill()
-                    }
-                    c.globalAlpha = a
-                    c.beginPath(); c.arc(q[0], q[1], q[2], 0, 2 * Math.PI); c.fill()
-                    if (i === star || i === view.hovered) {
-                        c.globalAlpha = 1
-                        c.strokeStyle = theirs
-                        c.beginPath(); c.arc(q[0], q[1], q[2] + 4, 0, 2 * Math.PI); c.stroke()
-                    }
-                })
-                view.leaving.forEach(s => {
-                    const q = at(s.x, s.y, s.z)
-                    c.globalAlpha = 0.6 * (1 - t)
-                    c.fillStyle = far
-                    c.beginPath(); c.arc(q[0], q[1], 2 * q[2], 0, 2 * Math.PI); c.fill()
-                })
-                c.globalAlpha = 1
-            }
+            stars: view.stars
+            leaving: view.leaving
+            settled: 1 - Math.pow(1 - view.glide, 3)
+            rings: view.rings
+            yaw: view.yaw
+            pitch: view.pitch
+            cx: stage.cx
+            cy: stage.cy
+            reach: stage.reach
+            dots: Math.sqrt(view.zoom) * Math.max(0.65, Math.min(1.8, Math.min(width, height * 1.5) / 1300))
+            hovered: view.hovered
+            picked: view.picked
+            person: view.person
         }
 
         MouseArea {
@@ -261,7 +190,7 @@ Popup {
             /// The star under the pointer: the nearest within a few pixels.
             function under(x, y) {
                 let best = -1, how = 1e9
-                view.spots.forEach((q, i) => {
+                sheet.spots.forEach((q, i) => {
                     const d = Math.hypot(q[0] - x, q[1] - y) - q[2]
                     if (d < 9 && d < how) { how = d; best = i }
                 })
@@ -301,7 +230,7 @@ Popup {
         Panel {
             id: tip
             readonly property var star: view.hovered >= 0 ? view.stars[view.hovered] : null
-            readonly property var spot: view.hovered >= 0 ? view.spots[view.hovered] : null
+            readonly property var spot: view.hovered >= 0 ? sheet.spots[view.hovered] : null
             visible: !!star && !!spot
             x: spot ? Math.max(8, Math.min(stage.width - width - 8, spot[0] + 14)) : 0
             y: spot ? Math.max(8, Math.min(stage.height - height - 8, spot[1] - height - 10)) : 0
@@ -379,6 +308,7 @@ Popup {
             }
             SmallButton { text: "List"; on: view.listed; Accessible.checkable: true; Accessible.checked: on
                 onClicked: { view.listed = !view.listed; if (view.listed) view.pick("") } }
+            SmallButton { text: "Share"; enabled: view.sky.ready && view.stars.length > 0; onClicked: share.show() }
             SmallButton { visible: !view.still; text: view.prefs.spin ? "Stop turning" : "Turn slowly"; implicitWidth: 110; onClicked: view.prefs.spin = !view.prefs.spin }
             IconButton { iconPath: Icons.close; label: "Close"; onClicked: view.close() }
         }

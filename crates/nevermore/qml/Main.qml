@@ -42,7 +42,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("voice").length > 0) { composer.compose(); composer.testVoice(parseInt(root.arg("voice"))) }
             if (Session.state === "signedIn" && root.arg("open") === "reply") replyTimer.start()
             if (Session.state === "signedIn" && root.arg("open") === "addcolumn") { columnBuilder.create(); if (root.arg("who").length > 0) columnBuilder.update(f => f.sources[0].who = root.arg("who")); if (root.arg("rule").length > 0) columnBuilder.update(f => f.rule = root.arg("rule")) }
-            if (Session.state === "signedIn" && root.arg("open") === "constellation" && !constellation.visible) { constellation.open(); if (root.arg("pick").length > 0) constellation.it().testPick(parseInt(root.arg("pick"))) }
+            if (Session.state === "signedIn" && root.arg("open") === "constellation" && !constellation.visible) { constellation.open(); if (root.arg("pick").length > 0) constellation.it().testPick(parseInt(root.arg("pick"))); if (root.arg("sharepng").length > 0) constellation.it().testShare(root.arg("sharepng"), root.arg("sharefaces").length > 0) }
             if (Session.state === "signedIn" && root.arg("open") === "palette") commandPalette.open()
             if (root.arg("mpv").length > 0 && Qt.application.arguments.indexOf("--ephemeral") >= 0) MediaPrefs.mpvLive = root.arg("mpv") === "1"
             if (Session.state === "signedIn" && root.arg("open") === "dashboard") dashTimer.start()
@@ -759,7 +759,7 @@ Window {
     }
     StartRoomDialog { id: startRoom; onStarted: (address) => detail.open("live:" + address) }
     Loader { id: settingsLoader; active: false; sourceComponent: SettingsPanel { onAddAccountRequested: root.addingAccount = true; onOpenProfile: (hex) => detail.open("profile:" + hex); onOpenConstellation: constellation.open() } }
-    Loader { id: constellationLoader; active: false; sourceComponent: ConstellationView { onOpenProfile: (hex) => detail.open("profile:" + hex) } }
+    Loader { id: constellationLoader; active: false; sourceComponent: ConstellationView { onOpenProfile: (hex) => detail.open("profile:" + hex); onPost: (file, text) => composer.composeWith(file, text) } }
     QtObject {
         id: constellation
         readonly property bool visible: !!constellationLoader.item && constellationLoader.item.visible

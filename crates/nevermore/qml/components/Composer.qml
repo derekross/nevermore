@@ -131,6 +131,14 @@ Popup {
         eventTitle.text = ""; eventAllDay = false; eventLocation.text = ""
         const t = new Date(Date.now() + 86400000); eventDate.text = isoDate(t); eventTime.text = "19:00"; eventEndDate.text = ""; eventEndTime.text = "" }
     function compose() { if (resume()) return; freshDraft(); replyTo = null; quoting = null; reset(); open() }
+    /// A new note with this file and these words, to finish and send.
+    function composeWith(file, text) {
+        if (resume()) { Actions.notify("Finish this note first, then share the picture again."); return }
+        compose()
+        editor.text = text
+        editor.cursorPosition = editor.length
+        Actions.attach(file)
+    }
     /// Replying to a note you have a draft for reopens that draft.
     function replyToNote(note) {
         if (resume()) return
