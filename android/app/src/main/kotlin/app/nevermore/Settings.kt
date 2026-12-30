@@ -163,6 +163,7 @@ fun SettingsScreen(page: String) {
         "media" -> MediaPage()
         "relays" -> RelaysPage()
         "wallet" -> WalletPage()
+        "trust" -> WebOfTrustPage()
         "safety" -> SafetyPage()
         "muted" -> MutedPage()
         "compromised" -> CompromisedPage()
@@ -175,7 +176,8 @@ fun SettingsScreen(page: String) {
             Go("Media", "What plays and loads by itself, the picture cache and media servers.", "media")
             Go("Relays", "Your relay lists, relay sign-in and the proxy.", "relays")
             Go("Wallet", "The wallet that pays your zaps, and its limits.", "wallet")
-            Go("Safety & spam", "Spam filter, trust providers, mutes and what was signed.", "safety")
+            Go("Web of trust", "TrustR and other services that rank people for you.", "trust")
+            Go("Safety & spam", "Spam filter, mutes and what was signed.", "safety")
             Go("Compromised key", "Move to a new key, or help a friend who did.", "compromised")
             Go("About", "Nevermore ${BuildConfig.VERSION_NAME}", "about")
         }

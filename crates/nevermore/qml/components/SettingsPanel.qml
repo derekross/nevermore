@@ -25,7 +25,7 @@ Popup {
     function startMigration(key) { tab = "compromised"; oldKeyField.text = key; migration.load(key) }
     // Test hook (--settingsend=1): scroll the tab to its end.
     function testScrollToEnd() { scroller.ScrollBar.vertical.position = 1 - scroller.ScrollBar.vertical.size }
-    onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); if (tab === "media") Actions.loadMediaCacheSize() }
+    onTabChanged: { scroller.ScrollBar.vertical.position = 0; if (tab === "safety" || tab === "trust") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); if (tab === "media") Actions.loadMediaCacheSize() }
     readonly property var tabs: [
         { key: "appearance", label: "Appearance" },
         { key: "account", label: "Account & sync" },
@@ -33,6 +33,7 @@ Popup {
         { key: "media", label: "Media" },
         { key: "relays", label: "Relays" },
         { key: "wallet", label: "Wallet" },
+        { key: "trust", label: "Web of trust" },
         { key: "safety", label: "Safety & spam" },
         { key: "compromised", label: "Compromised key" },
         { key: "assistant", label: "Lenore" },
@@ -45,7 +46,7 @@ Popup {
     readonly property var accounts: JSON.parse(Session.accountsJson)
     readonly property var relays: JSON.parse(Session.relaysJson)
 
-    onOpened: { if (tab === "media") Actions.loadMediaCacheSize(); if (tab === "safety") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
+    onOpened: { if (tab === "media") Actions.loadMediaCacheSize(); if (tab === "safety" || tab === "trust") Actions.refreshSafety(); if (tab === "relays") Session.loadRelayDetails(false); Session.refreshSettings(); Actions.refreshBlossom(); Actions.refreshWallet() }
     // Relay status changes while the screen is open.
     Timer { interval: 2000; repeat: true; running: settings.opened; onTriggered: { Session.refreshSettings(); Actions.refreshBlossom() } }
 
@@ -687,37 +688,9 @@ Popup {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12
-                    visible: settings.tab === "safety"
-                    // ---- Spam
-                    SectionTitle { text: "Spam" }
-                    RowLayout {
-                        spacing: 10
-                        Toggle {
-                            text: "Collapse likely spam replies from strangers"
-                            checked: Actions.spamFilter
-                            onToggled: Actions.setSpamFilter(checked, Actions.spamThreshold)
-                        }
-                        Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                        Stepper {
-                            visible: Actions.spamFilter
-                            from: 50; to: 99
-                            value: Actions.spamThreshold > 0 ? Actions.spamThreshold : 90
-                            onValueModified: Actions.setSpamFilter(true, value)
-                            implicitHeight: 26
-                            font.pixelSize: 12
-                            Accessible.name: "Spam score threshold, percent"
-                        }
-                        Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
-                    }
-                    Quiet { text: "Scores authors by their recent notes, on this computer. People you follow are never scored. Higher collapses fewer notes." }
-                    Toggle {
-                        text: "Let strangers' replies through with " + Math.max(1, Actions.powBadgeMin) + "+ bits of proof of work"
-                        checked: Actions.powPassesTrust
-                        onToggled: Actions.setPowPassesTrust(checked)
-                    }
-                    Quiet { text: "Lets a stranger's reply through if their device did enough work to send it. Spam checks still apply." }
-
-                    Text { textFormat: Text.PlainText; text: "TrustR"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    visible: settings.tab === "trust"
+                    // ---- Web of trust
+                    SectionTitle { text: "TrustR" }
                     Quiet { text: "Ranks people your network doesn't know. Your request and ranking are public." }
                     Quiet {
                         visible: settings.trustr.on === true
@@ -776,7 +749,7 @@ Popup {
                             : new Date(settings.trustr.next * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + ".")
                     }
 
-                    Text { textFormat: Text.PlainText; text: "Other trust providers"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
+                    SectionTitle { text: "Other trust providers" }
                     Quiet { text: "Used for people TrustR hasn't ranked. Your list is public." }
                     Quiet { visible: (settings.safety.providers || []).length === 0; text: "None." }
                     Repeater {
@@ -846,6 +819,39 @@ Popup {
                         visible: Actions.friendProvidersJson === "[]"
                         text: "Nobody you follow has a trust provider list yet."
                     }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "safety"
+                    // ---- Spam
+                    SectionTitle { text: "Spam" }
+                    RowLayout {
+                        spacing: 10
+                        Toggle {
+                            text: "Collapse likely spam replies from strangers"
+                            checked: Actions.spamFilter
+                            onToggled: Actions.setSpamFilter(checked, Actions.spamThreshold)
+                        }
+                        Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "at"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                        Stepper {
+                            visible: Actions.spamFilter
+                            from: 50; to: 99
+                            value: Actions.spamThreshold > 0 ? Actions.spamThreshold : 90
+                            onValueModified: Actions.setSpamFilter(true, value)
+                            implicitHeight: 26
+                            font.pixelSize: 12
+                            Accessible.name: "Spam score threshold, percent"
+                        }
+                        Text { textFormat: Text.PlainText; visible: Actions.spamFilter; text: "% spam score"; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 12 }
+                    }
+                    Quiet { text: "Scores authors by their recent notes, on this computer. People you follow are never scored. Higher collapses fewer notes." }
+                    Toggle {
+                        text: "Let strangers' replies through with " + Math.max(1, Actions.powBadgeMin) + "+ bits of proof of work"
+                        checked: Actions.powPassesTrust
+                        onToggled: Actions.setPowPassesTrust(checked)
+                    }
+                    Quiet { text: "Lets a stranger's reply through if their device did enough work to send it. Spam checks still apply." }
 
                     Text { textFormat: Text.PlainText; text: "Not spam"; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 10 }
                     Quiet { text: "People you marked \"Not spam\". Filters never collapse their posts. Kept with your settings." }

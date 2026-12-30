@@ -285,7 +285,7 @@ private fun TrustrSection() {
             trustr = session.core.trustr()
         }
     }
-    Sub("TrustR")
+    Heading("TrustR")
     Hint("Ranks people your network doesn't know. Your request and ranking are public.")
     val t = trustr ?: return
     if (t.on) {
@@ -330,8 +330,9 @@ private fun TrustrSection() {
     )
 }
 
+/** Who ranks people for you: TrustR, and any other service you add. */
 @Composable
-internal fun SafetyPage() {
+internal fun WebOfTrustPage() {
     val session = LocalSession.current
     var safety by remember { mutableStateOf<Safety?>(null) }
     var error by remember { mutableStateOf("") }
@@ -344,29 +345,13 @@ internal fun SafetyPage() {
             round++
         }
     }
-    Page("Safety & spam") {
-        val prefs = session.prefs
-        Heading("Spam")
-        if (prefs != null) {
-            Toggle("Collapse likely spam replies from strangers", "", prefs.spamFilter) { on -> session.setPrefs { it.copy(spamFilter = on) } }
-            if (prefs.spamFilter) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("at", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
-                Stepper(prefs.spamPercent.toInt(), 50..99, "% spam score") { n -> session.setPrefs { it.copy(spamPercent = n.toUByte()) } }
-            }
-            Hint("Scores authors by their recent notes, on this phone. People you follow are never scored. Higher collapses fewer notes.")
-            Toggle(
-                "Let strangers' replies through with ${prefs.powBadgeMin.toInt().coerceAtLeast(1)}+ bits of proof of work",
-                "Lets a stranger's reply through if their device did enough work to send it. Spam checks still apply.",
-                prefs.powPassesTrust,
-            ) { on -> session.setPrefs { it.copy(powPassesTrust = on) } }
-        }
+    Page("Web of trust") {
+        TrustrSection()
         if (error.isNotEmpty()) Text(error, color = Skin.danger)
         val s = safety
         if (s == null) { Hint("Loading…"); return@Page }
 
-        TrustrSection()
-
-        Sub("Other trust providers")
+        Heading("Other trust providers")
         Hint("Used for people TrustR hasn't ranked. Your list is public.")
         if (s.providers.isEmpty()) Hint("None.")
         for (p in s.providers) {
@@ -405,6 +390,42 @@ internal fun SafetyPage() {
                 TextButton(onClick = { act { session.core.setTrustProvider(f.service, f.relay, true) } }) { Text("Use") }
             }
         }
+    }
+}
+
+@Composable
+internal fun SafetyPage() {
+    val session = LocalSession.current
+    var safety by remember { mutableStateOf<Safety?>(null) }
+    var error by remember { mutableStateOf("") }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) { safety = runCatching { session.core.safety() }.getOrNull() ?: safety }
+    val act: (suspend () -> Unit) -> Unit = { work ->
+        error = ""
+        session.scope.launch {
+            runCatching { work() }.onFailure { error = it.said("That change didn't go through") }
+            round++
+        }
+    }
+    Page("Safety & spam") {
+        val prefs = session.prefs
+        Heading("Spam")
+        if (prefs != null) {
+            Toggle("Collapse likely spam replies from strangers", "", prefs.spamFilter) { on -> session.setPrefs { it.copy(spamFilter = on) } }
+            if (prefs.spamFilter) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("at", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+                Stepper(prefs.spamPercent.toInt(), 50..99, "% spam score") { n -> session.setPrefs { it.copy(spamPercent = n.toUByte()) } }
+            }
+            Hint("Scores authors by their recent notes, on this phone. People you follow are never scored. Higher collapses fewer notes.")
+            Toggle(
+                "Let strangers' replies through with ${prefs.powBadgeMin.toInt().coerceAtLeast(1)}+ bits of proof of work",
+                "Lets a stranger's reply through if their device did enough work to send it. Spam checks still apply.",
+                prefs.powPassesTrust,
+            ) { on -> session.setPrefs { it.copy(powPassesTrust = on) } }
+        }
+        if (error.isNotEmpty()) Text(error, color = Skin.danger)
+        val s = safety
+        if (s == null) { Hint("Loading…"); return@Page }
 
         Sub("Not spam")
         Hint("People you marked \"Not spam\". Filters never collapse their posts. Kept with your settings.")

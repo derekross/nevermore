@@ -58,7 +58,7 @@ pub mod qobject {
         #[qproperty(QString, media_cache_size, cxx_name = "mediaCacheSize", READ, NOTIFY = changed)]
         /// Files attached to the note being written: [{url, mime, size}].
         #[qproperty(QString, attachments_json, cxx_name = "attachmentsJson", READ, NOTIFY = changed)]
-        /// Safety screen: {safelist: [{pubkey, name}], filtered: [{pubkey, name, reason, count}]}
+        /// Safety and Web of trust tabs: {safelist: [{pubkey, name}], filtered: [{pubkey, name, reason, count}]}
         #[qproperty(QString, safety_json, cxx_name = "safetyJson", READ, NOTIFY = changed)]
         /// Rank providers people you follow use: [{service, relay, users, count}].
         #[qproperty(QString, friend_providers_json, cxx_name = "friendProvidersJson", READ, NOTIFY = changed)]
@@ -1782,7 +1782,7 @@ impl qobject::Actions {
             self.as_mut().rust_mut().trustr_reminded = true;
             let what = if status.auto { " and hasn't refreshed by itself" } else { "" };
             self.as_mut().rust_mut().notice = QString::from(&format!(
-                "Your TrustR ranking is {days} days old{what}. Refresh it in Settings › Safety & spam."
+                "Your TrustR ranking is {days} days old{what}. Refresh it in Settings › Web of trust."
             ));
         }
         self.changed();

@@ -83,7 +83,7 @@ fun DeckScreen() {
         val t = core.trustr()
         if (t.stale && !t.working) {
             session.trustrReminded = true
-            context.say("Your TrustR ranking is getting old. Refresh it in Settings › Safety & spam.")
+            context.say("Your TrustR ranking is getting old. Refresh it in Settings › Web of trust.")
         }
     }
     val all = session.decks?.decks ?: return
