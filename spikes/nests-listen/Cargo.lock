@@ -1965,9 +1965,9 @@ dependencies = [
 
 [[package]]
 name = "nostr-sdk"
-version = "0.45.7"
+version = "0.45.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffe41c8d0f3eb4f29cca139aa7901ac9ca0453bcb994d4f9613f0f774ce867c6"
+checksum = "7ef308a35d6febb8ea0b44d4ebedf4aad1059775e3ac2408b3b09ba323e6f33c"
 dependencies = [
  "async-utility",
  "async-wsocket",

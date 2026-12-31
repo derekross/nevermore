@@ -10,7 +10,7 @@ license.workspace = true
 nostr = { workspace = true, features = ["std", "nip44", "nip46", "os-rng"] }
 nostr-connect = "=0.45.4"
 # Relay options (the proxy) for the signer's own connection.
-nostr-sdk = { version = "=0.45.7", default-features = false }
+nostr-sdk = { version = "=0.45.8", default-features = false }
 nm-keyring = { path = "../nm-keyring" }
 thiserror.workspace = true
 tokio.workspace = true

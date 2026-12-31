@@ -158,7 +158,7 @@ were answered for: one note nobody has held back the rest.
 | Still "Loading…" when the first 40 rows show, everything stored | 40 of 40 | 0 |
 | Stored ones filled in, with one lost note among them | 11 s | 6 ms |
 | A stored thread whose root is lost | 8.2 s | 6 ms |
-| A missing note, on a relay that never says it's done | never (15 s limit) | 3.2 s |
+| A missing note, on a relay that never says it's done | never (15 s limit) | 3.2 s (0.36 s since SDK 0.45.8) |
 
 - Rows are filled from the store (one read) before they're first sent.
 - What's missing shows as each lands, and a lookup ends once it has
@@ -171,16 +171,8 @@ reasons: at launch it loads its newest 2,000 stored posts and their profiles
 into memory before asking a relay, quoted notes come from memory or the
 store first, and each fills in by itself when it arrives.
 
-**Still slow, in the SDK (0.45.7):** `RelayPool::sync` holds the relay list's
-read lock while it waits for relays, so once anything calls `add_relay`,
-every other request waits too. At launch that's the relay-list (gossip) sync:
-up to `sync_initial_timeout` (3 s) if one relay doesn't answer. It's most of
-the 3.2 s above. Lowering it to 1 s isn't the fix: a relay that misses it is
-asked again in chunks of 10 people, one after another.
-
-The fix is one line in the SDK's `RelayPool::sync` (`sdk/src/pool/mod.rs`):
-`self.relays.read().await.clone()`, a copy of the list instead of holding its
-lock. Measured 2026-12-24 with a patched copy of 0.45.7: a note on a relay
-that never says it's done shows after 0.31 s instead of 3.21 s
-(`a_note_shows_when_it_lands`). Not in Nevermore yet: it needs to go upstream,
-or Nevermore has to build against its own copy of the SDK.
+**Fixed in the SDK (0.45.8, 2026-12-26):** `RelayPool::sync` used to hold the
+relay list's lock while it waited for relays, so at launch one relay that
+didn't answer held up every other request for up to 3 s. A note on a relay
+that never says it's done now shows after 0.36 s instead of 3.21 s (measured
+2026-12-31, `a_note_shows_when_it_lands`).

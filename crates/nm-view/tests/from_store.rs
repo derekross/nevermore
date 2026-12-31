@@ -268,7 +268,7 @@ async fn a_note_shows_when_it_lands() {
     let cards: Vec<String> =
         column.rows.lock().unwrap().rows().iter().flat_map(|r| r.articles.clone()).filter_map(|a| a.1).collect();
     assert!(cards.len() == 1 && cards[0].contains("Article on the relay"), "{cards:?}");
-    assert!(landed.expect("they land") < Duration::from_secs(4));
+    assert!(landed.expect("they land") < Duration::from_secs(2), "the slow relay held it up");
 
     // Another column's lookup isn't held up by the one still out.
     let second = Column::open(&scene.core, FeedKind::Following);
