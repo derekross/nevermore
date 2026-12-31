@@ -6,6 +6,7 @@ const QML: &[&str] = &[
     "qml/Unlock.qml",
     "qml/components/Avatar.qml",
     "qml/components/Chip.qml",
+    "qml/components/Caret.qml",
     "qml/components/ColumnBuilder.qml",
     "qml/components/CommandPalette.qml",
     "qml/components/ConfirmDialog.qml",

@@ -482,6 +482,7 @@ Popup {
                     font.pixelSize: Skin.bodySize + 2
                     wrapMode: TextArea.Wrap
                     selectByMouse: true
+                    cursorDelegate: Caret { editor: visualArea }
                     persistentSelection: true
                     leftPadding: 18; rightPadding: 18; topPadding: 14; bottomPadding: 14
                     onTextChanged: if (activeFocus) editor.touched()
@@ -533,6 +534,7 @@ Popup {
                         font.pixelSize: Skin.bodySize - 1
                         wrapMode: TextArea.Wrap
                         selectByMouse: true
+                        cursorDelegate: Caret { editor: sourceArea }
                         tabStopDistance: 28
                         onTextChanged: { if (activeFocus) editor.touched(); previewTimer.restart() }
                         background: Rectangle { color: Skin.inset; radius: Skin.pill > 0 ? 12 : 2
