@@ -12,6 +12,7 @@ pub mod beyond;
 mod blossom;
 mod bookmarks;
 pub mod calendar;
+pub mod changes;
 pub mod classify;
 pub mod client_tag;
 pub mod colform;

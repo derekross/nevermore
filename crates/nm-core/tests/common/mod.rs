@@ -108,9 +108,14 @@ pub async fn client(relay: &str) -> Client {
     c
 }
 
+/// `nak bunker` prints its link before it's listening, and nothing keeps a
+/// message sent too early: on a busy computer the first try can go unheard.
 pub async fn sign_in(core: &std::sync::Arc<nm_core::Core>, link: &str) -> PublicKey {
-    tokio::time::timeout(Duration::from_secs(20), core.sign_in_with_bunker(link))
-        .await
-        .expect("sign-in timed out")
-        .expect("sign-in failed")
+    for _ in 0..4 {
+        match tokio::time::timeout(Duration::from_secs(10), core.sign_in_with_bunker(link)).await {
+            Ok(done) => return done.expect("sign-in failed"),
+            Err(_) => eprintln!("the signer didn't hear the sign-in; trying again"),
+        }
+    }
+    panic!("sign-in timed out");
 }

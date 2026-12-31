@@ -21,8 +21,9 @@ fn service(k: &Keys, url: &str) -> Service {
         topics: k.public_key(),
         relays: vec![RelayUrl::parse(url).unwrap()],
         look: Duration::from_millis(200),
-        pickup: Duration::from_secs(5),
-        quiet: Duration::from_secs(5),
+        // Longer than a busy computer takes to start a second app and signer.
+        pickup: Duration::from_secs(60),
+        quiet: Duration::from_secs(60),
         settle: Duration::from_secs(5),
         day: 86_400,
     }
@@ -42,7 +43,7 @@ async fn requests(relay: &Client) -> Vec<Event> {
 
 /// The first request not among `known`.
 async fn next_request(relay: &Client, known: &[EventId]) -> Event {
-    for _ in 0..60 {
+    for _ in 0..300 {
         if let Some(e) = requests(relay).await.into_iter().find(|e| !known.contains(&e.id)) {
             return e;
         }
@@ -80,7 +81,7 @@ async fn answer(relay: &Client, k: &Keys, request: &Event, who: &[(PublicKey, &s
 }
 
 async fn until(core: &Arc<Core>, what: &str, done: impl Fn(&Status) -> bool) -> Status {
-    for _ in 0..100 {
+    for _ in 0..300 {
         let s = core.trustr_status().await;
         if done(&s) {
             return s;
@@ -328,24 +329,31 @@ async fn a_request_outlives_a_restart() {
     assert_eq!(requests(&seed).await.len(), 1, "asked once");
 
     // Nobody answers: it says so, and there's nothing left to wait for.
+    core.set_trustr_service(Service { pickup: Duration::from_secs(3), ..service(&trustr, &url) });
     core.ask_trustr().await.unwrap();
     let s = until(&core, "no answer", |s| !s.error.is_empty()).await;
     assert!(s.error.contains("didn't pick up") && s.on && !s.waiting, "{s:?}");
     core.shutdown().await;
 }
 
-/// Everyone on one page, all ranked alike.
+/// Everyone ranked alike, five hundred a page.
 async fn answer_many(relay: &Client, k: &Keys, request: &Event, who: &[PublicKey]) {
     let name = request.tags.identifier().unwrap().to_string();
-    let mut tags = vec![
-        Tag::event(request.id),
-        Tag::identifier(&name),
-        Tag::parse(["v", &format!("total:{}", who.len())]).unwrap(),
-        Tag::parse(["v", "page:1", &serde_json::to_string(&[&name]).unwrap()]).unwrap(),
-    ];
-    tags.extend(who.iter().map(|p| Tag::parse(["p", &p.to_hex(), "0.5"]).unwrap()));
-    let e = EventBuilder::new(Kind::from(KIND_RESULT), "").tags(tags).finalize(k).unwrap();
-    relay.send_event(&e).await.unwrap();
+    let pages: Vec<&[PublicKey]> = who.chunks(500).collect();
+    let names: Vec<String> =
+        (0..pages.len()).map(|i| if i == 0 { name.clone() } else { format!("{name}:{}", i + 1) }).collect();
+    for (i, page) in pages.iter().enumerate() {
+        let mut tags = vec![
+            Tag::event(request.id),
+            Tag::identifier(&names[i]),
+            Tag::parse(["v", &format!("total:{}", who.len())]).unwrap(),
+            Tag::parse(["v", &format!("page:{}", i + 1), &serde_json::to_string(&names).unwrap()]).unwrap(),
+        ];
+        tags.extend(page.iter().map(|p| Tag::parse(["p", &p.to_hex(), "0.5"]).unwrap()));
+        let e = EventBuilder::new(Kind::from(KIND_RESULT), "").tags(tags).finalize(k).unwrap();
+        let sent = relay.send_event(&e).await.unwrap();
+        assert!(!sent.success.is_empty(), "{:?}", sent.failed);
+    }
 }
 
 /// A refresh can be called off, or come back suspiciously small, without
@@ -435,6 +443,39 @@ async fn a_ranking_and_its_schedule_survive() {
     known.push(r.id);
     assert_eq!(requests(&seed).await.len(), known.len());
     core.shutdown().await;
+}
+
+/// Turned off while the saved ranking is still being read (just after
+/// opening Nevermore or switching accounts): it doesn't come back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nak; run with --ignored"]
+async fn turned_off_while_loading_stays_off() {
+    let relay = common::start_relay();
+    let url = relay.url.clone();
+    let (me, trustr) = (Keys::generate(), Keys::generate());
+    let people: Vec<PublicKey> = (0..3000).map(|_| Keys::generate().public_key()).collect();
+    let seed = common::client(&url).await;
+    let dir = std::env::temp_dir().join(format!("nm-trustr-off-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let core = start(&dir, &url, Keyring::in_memory(), &trustr).await;
+    let (_bunker, link) = common::start_signer(&me, &url);
+    common::sign_in(&core, &link).await;
+    let mut known: Vec<EventId> = vec![];
+    for wait in [0, 2, 5, 10, 15, 20, 30, 40, 60, 80] {
+        core.ask_trustr().await.unwrap();
+        let r = next_request(&seed, &known).await;
+        known.push(r.id);
+        answer_many(&seed, &trustr, &r, &people).await;
+        say(&seed, &trustr, &r, "success", "Request 1: Completed successfully").await;
+        until(&core, "the ranking", |s| s.on && !s.working).await;
+        core.switch_account(&me.public_key()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        core.stop_trustr().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!core.trustr_status().await.on, "back after {wait} ms");
+    }
+    core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The ranking is there as soon as Nevermore opens: it doesn't wait for
@@ -530,7 +571,28 @@ async fn the_picture_follows_the_ranking() {
     let found: Vec<PublicKey> = core.find_in_web("corv", 6).await.iter().map(|p| p.pubkey).collect();
     assert_eq!(found, [c.public_key()]);
 
+    // What a refresh changes, once there is one to compare.
+    assert!(core.web_changes().await.is_none(), "the first ranking");
+    // Rankings are told apart by when they were made, in seconds.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    core.ask_trustr().await.unwrap();
+    let second = next_request(&seed, &[request.id]).await;
+    answer(&seed, &trustr, &second, &[(c.public_key(), "0.6"), (b.public_key(), "0.8")]).await;
+    say(&seed, &trustr, &second, "success", "Request 1: Completed successfully").await;
+    until(&core, "the second ranking", |s| s.at > sky.ranked_at.unwrap() && !s.working).await;
+    let check = |got: nm_core::changes::Changes| {
+        assert!(got.now > got.before);
+        assert_eq!(got.newcomers, [(b.public_key(), 80)]);
+        assert_eq!(got.gone, [(far.public_key(), 20)]);
+        assert_eq!(got.movers, [(c.public_key(), 90, 60)]);
+    };
+    check(core.web_changes().await.unwrap());
+    core.switch_account(&me.public_key()).await.unwrap();
+    until(&core, "the ranking from the store", |s| s.on).await;
+    check(core.web_changes().await.unwrap());
+
     core.stop_trustr().await.unwrap();
+    assert!(core.web_changes().await.is_none());
     assert_eq!(core.constellation(None).await.unwrap().further, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -171,6 +172,32 @@ private fun readStanding(json: String) = JSONObject(json).let {
     Standing(it.getString("pubkey"), it.getInt("ring"), it.getBoolean("muted"), it.getInt("flaggedBy"), it.getJSONArray("followers").strings().toSet(), it.getJSONArray("names").strings())
 }
 
+/** Someone the last refresh changed. -1: not ranked. */
+private class Changed(val pubkey: String, val name: String, val picture: String, val trusted: Boolean, val was: Int, val score: Int) {
+    val about get() = if (was < 0) "Score $score" else if (score < 0) "Score was $was" else "Score $was → $score"
+}
+
+/** What the last refresh changed: a heading and its people, three times at most. */
+private class Changes(val before: Long, val groups: List<Pair<String, List<Changed>>>)
+
+/** null: there's nothing to compare yet. */
+private fun readChanges(json: String): Changes? {
+    if (json == "null") return null
+    val o = JSONObject(json)
+    val lists = o.getJSONArray("lists")
+    val moved = o.getInt("moved")
+    val heads = listOf(o.getInt("joined") to "joined", o.getInt("left") to "left", moved to if (moved == 1) "score changed" else "scores changed")
+    return Changes(
+        o.getLong("before"),
+        heads.mapIndexedNotNull { i, (n, what) ->
+            val l = lists.getJSONArray(i)
+            if (n == 0) null else "${count(n)} $what" to List(l.length()) { j ->
+                l.getJSONObject(j).run { Changed(getString("pubkey"), getString("name"), optString("picture"), optBoolean("trusted"), getInt("was"), getInt("score")) }
+            }
+        },
+    )
+}
+
 private fun count(n: Int) = String.format(Locale.getDefault(), "%,d", n)
 
 private fun about(s: Star) = (if (s.score >= 0) "Score ${s.score}  ·  " else "") + when {
@@ -264,6 +291,8 @@ fun WebScreen() {
     var picked by remember { mutableStateOf("") }
     var standing by remember { mutableStateOf<Standing?>(null) }
     var listed by remember { mutableStateOf(false) }
+    var changes by remember { mutableStateOf<Changes?>(null) }
+    var comparing by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     var yaw by remember { mutableFloatStateOf(0.4f) }
@@ -300,11 +329,18 @@ fun WebScreen() {
             since += 2
         }
     }
+    // Again when it opens: names may have arrived since.
+    LaunchedEffect(trustr?.at, trustr?.on, comparing) {
+        if (trustr?.on != true) { changes = null; comparing = false; return@LaunchedEffect }
+        val json = session.core.webChanges()
+        changes = withContext(Dispatchers.Default) { runCatching { readChanges(json) }.getOrNull() }
+        if (changes == null) comparing = false
+    }
     LaunchedEffect(picked) {
         standing = null
         if (picked.isNotEmpty()) standing = runCatching { readStanding(session.core.webStanding(picked)) }.getOrNull()
     }
-    val turning = spin && !still && picked.isEmpty() && !listed && !sharing && !asking
+    val turning = spin && !still && picked.isEmpty() && !listed && !comparing && !sharing && !asking
     WhileShown(turning) {
         var last = 0L
         while (turning) withFrameNanos { now ->
@@ -312,18 +348,29 @@ fun WebScreen() {
             last = now
         }
     }
-    BackHandler(picked.isNotEmpty() || listed) { if (picked.isNotEmpty()) picked = "" else listed = false }
+    BackHandler(picked.isNotEmpty() || listed || comparing) { if (picked.isNotEmpty()) picked = "" else { listed = false; comparing = false } }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onClick = { session.back() })
             Text("Your web of trust", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            TextButton(onClick = { listed = !listed; picked = "" }) { Text(if (listed) "Picture" else "List") }
+            TextButton(onClick = {
+                val picture = listed || comparing
+                listed = !picture; comparing = false; picked = ""
+            }) { Text(if (listed || comparing) "Picture" else "List") }
             TextButton(enabled = sky.ready && sky.stars.isNotEmpty(), onClick = { sharing = true }) { Text("Share") }
         }
         HorizontalDivider()
         if (listed) {
             WebList(sky) { picked = it; listed = false }
+            return@Column
+        }
+        val compared = changes
+        if (comparing && compared != null) {
+            WebChanges(compared) {
+                // Someone who left may not be in the picture at all.
+                if (it.score < 0) session.open(Screen.Profile(it.pubkey)) else { picked = it.pubkey; comparing = false }
+            }
             return@Column
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -394,6 +441,7 @@ fun WebScreen() {
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (t != null && !t.working && !t.waiting) TextButton(onClick = { asking = true }) { Text(if (t.on) "Refresh now" else "Use TrustR") }
+                    if (changes != null) TextButton(onClick = { comparing = true }) { Text("What changed") }
                     if (!still) TextButton(onClick = {
                         spin = !spin
                         webPrefs(context).edit().putBoolean("webSpin", spin).apply()
@@ -420,10 +468,13 @@ fun WebScreen() {
 private fun counts(sky: Sky, first: String) = listOf(Triple(Skin.link, sky.rings[0], first), Triple(Skin.text, sky.rings[1], "they follow"), Triple(Skin.muted, sky.rings[2], "further out"))
 
 @Composable
-private fun Portrait(star: Star?, size: Int) {
+private fun Portrait(star: Star?, size: Int) = Portrait(star?.name ?: "?", star?.picture ?: "", star?.trusted == true, size)
+
+@Composable
+private fun Portrait(name: String, picture: String, trusted: Boolean, size: Int) {
     Box(Modifier.size(size.dp).clip(CircleShape).background(Skin.raised), contentAlignment = Alignment.Center) {
-        if (star != null && star.picture.isNotEmpty() && (star.trusted || Skin.strangerMedia)) AsyncImage(star.picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text((star?.name ?: "?").take(1).uppercase(), color = Skin.muted)
+        if (picture.isNotEmpty() && (trusted || Skin.strangerMedia)) AsyncImage(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Text(name.take(1).uppercase(), color = Skin.muted)
     }
 }
 
@@ -474,6 +525,29 @@ private fun WebList(sky: Sky, pick: (String) -> Unit) {
                 Column {
                     Text(s.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (s.flagged) Skin.danger else Skin.text)
                     Text(about(s), color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        item(key = "end") { Spacer(Modifier.navigationBarsPadding()) }
+    }
+}
+
+@Composable
+private fun WebChanges(changes: Changes, pick: (Changed) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "since") {
+            val day = DateFormat.getDateInstance().format(Date(changes.before * 1000))
+            Text("Since $day" + if (changes.groups.isEmpty()) ": nobody joined or left." else "", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        for ((head, people) in changes.groups) {
+            item(key = head) { Text(head, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+            items(people, key = { it.pubkey }) { p ->
+                Row(Modifier.fillMaxWidth().clickable { pick(p) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Portrait(p.name, p.picture, p.trusted, 36)
+                    Column {
+                        Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p.about, color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }

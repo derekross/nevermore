@@ -112,7 +112,7 @@ needs polish as you go; one combined list afterwards is all that's needed.
 - [ ] Assistant tools: trust_status, explain_item ("why is this collapsed?"), get_feed (your columns
   and what one shows), sample_feed (try a column first), discover_hashtags, discover_authors, and
   propose_zap (in the approval tray with any warning; limits apply; a failed zap is never retried).
-- [ ] TrustR (Settings › Safety & spam): Use TrustR asks first, then your signer; progress shows while
+- [ ] TrustR (Settings › Web of trust): Use TrustR asks first, then your signer; progress shows while
   you do other things; then "N people ranked on <date>". Strangers it ranks 5 or more aren't collapsed,
   and their profile chip says "from TrustR". Refresh keeps the old ranking until the new one is
   complete; a ranking over a week old is mentioned once. Closing Nevermore meanwhile loses nothing;
@@ -122,6 +122,9 @@ needs polish as you go; one combined list afterwards is all that's needed.
   launch or while Nevermore is open, a request goes to your signer without Nevermore's own question. A
   failed one is tried again a day later and keeps the ranking you have. A second device that's due uses
   the request the first one sent. Safety › signing log says "automatic refresh".
+- [ ] What changed: after a second TrustR ranking, "See my web of trust" › What changed lists who joined, who
+  left and whose score moved 5 or more, best known first. Click someone to see where they stand. The first
+  ranking has nothing to compare; Turn off forgets both.
 - [ ] Trust providers: "See what people you follow use" lists the NIP-85 rank providers in your
   follows' 10040 lists (most used first) with Use, which copies one into yours (their view of trust).
   They speak for strangers TrustR hasn't ranked. Remove works on private entries too, and leaves the

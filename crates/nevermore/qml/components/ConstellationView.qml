@@ -26,7 +26,7 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: view.still ? 0 : 110 } }
 
     Constellation { id: web; onSkyChanged: view.take() }
-    onOpened: { yaw = 0.4; pitch = 0.62; zoom = 1; listed = false; web.open(); stage.forceActiveFocus() }
+    onOpened: { yaw = 0.4; pitch = 0.62; zoom = 1; listed = false; changed = false; web.open(); stage.forceActiveFocus() }
     onClosed: { finder.text = ""; hovered = -1; picked = ""; web.close() }
 
     readonly property var trustr: Actions.trustrJson.length > 0 ? JSON.parse(Actions.trustrJson) : ({})
@@ -51,9 +51,13 @@ Popup {
     property int hovered: -1
     property string picked: ""
     property bool listed: false
+    /// Showing what the last refresh changed, and that (null: nothing to compare).
+    property bool changed: false
+    readonly property var changes: web.changesJson.length > 0 ? JSON.parse(web.changesJson) : null
+    onChangesChanged: if (!changes) changed = false
     readonly property var rings: !sky.ready ? [] : sky.rings[2] > 0 ? [0.35, 0.675, 0.97] : [0.35, 0.675]
     readonly property var pickedStar: { for (let i = 0; i < stars.length; i++) if (stars[i].pubkey === picked) return stars[i]; return null }
-    readonly property bool spinning: prefs.spin && !still && hovered < 0 && picked.length === 0 && !turning.pressed && !finder.activeFocus && !listed && !share.opened
+    readonly property bool spinning: prefs.spin && !still && hovered < 0 && picked.length === 0 && !turning.pressed && !finder.activeFocus && !listed && !changed && !share.opened
 
     function count(n) { return Number(n || 0).toLocaleString(Qt.locale(), "f", 0) }
     function ringName(s) {
@@ -87,6 +91,16 @@ Popup {
         glide = moved && !still ? 0 : 1
     }
     function eased() { const u = 1 - glide; return 1 - u * u * u }
+
+    /// The changes as rows: a heading ({ head }), then its people.
+    function changeRows() {
+        if (!changes) return []
+        const heads = [[changes.joined, " joined"], [changes.left, " left"], [changes.moved, changes.moved === 1 ? " score changed" : " scores changed"]]
+        const rows = []
+        heads.forEach((h, i) => { if (h[0] > 0) rows.push({ head: count(h[0]) + h[1] }, ...changes.lists[i]) })
+        return rows
+    }
+    function change(p) { return p.was < 0 ? "Score " + p.score : p.score < 0 ? "Score was " + p.was : "Score " + p.was + " → " + p.score }
 
     function pick(hex) {
         picked = hex
@@ -302,12 +316,12 @@ Popup {
                 background: Rectangle { color: Skin.surface; radius: Skin.pill > 0 ? 17 : 0; border.width: finder.activeFocus ? 2 : 1; border.color: finder.activeFocus ? Skin.link : Skin.line }
                 onTextEdited: findSoon.restart()
                 onAccepted: if (view.found.length > 0) choose(view.found[0].pubkey)
-                function choose(hex) { text = ""; web.find(""); view.listed = false; view.pick(hex); stage.forceActiveFocus() }
+                function choose(hex) { text = ""; web.find(""); view.listed = false; view.changed = false; view.pick(hex); stage.forceActiveFocus() }
                 Timer { id: findSoon; interval: 200; onTriggered: { finder.asked = finder.text.trim(); web.find(finder.asked) } }
                 property string asked: ""
             }
             SmallButton { text: "List"; on: view.listed; Accessible.checkable: true; Accessible.checked: on
-                onClicked: { view.listed = !view.listed; if (view.listed) view.pick("") } }
+                onClicked: { view.listed = !view.listed; view.changed = false; if (view.listed) view.pick("") } }
             SmallButton { text: "Share"; enabled: view.sky.ready && view.stars.length > 0; onClicked: share.show() }
             SmallButton { visible: !view.still; text: view.prefs.spin ? "Stop turning" : "Turn slowly"; implicitWidth: 110; onClicked: view.prefs.spin = !view.prefs.spin }
             IconButton { iconPath: Icons.close; label: "Close"; onClicked: view.close() }
@@ -343,7 +357,7 @@ Popup {
         // The person you clicked, or the list of everyone drawn.
         Panel {
             id: sidePanel
-            visible: view.picked.length > 0 || view.listed
+            visible: view.picked.length > 0 || view.listed || view.changed
             anchors.right: parent.right; anchors.rightMargin: 24
             y: 74
             width: 300
@@ -415,6 +429,44 @@ Popup {
                     background: Rectangle { color: parent.hovered || parent.visualFocus ? Skin.surfaceRaised : "transparent" }
                 }
             }
+
+            // What the last refresh changed.
+            ColumnLayout {
+                visible: view.changed && view.picked.length === 0
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 4
+                Quiet { Layout.margins: 10; Layout.bottomMargin: 0; Layout.fillWidth: true
+                    text: !view.changes ? "" : "Since " + new Date(view.changes.before * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                        + (changeList.count === 0 ? ": nobody joined or left." : "") }
+                ListView {
+                    id: changeList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    ScrollBar.vertical: ScrollBar {}
+                    Accessible.role: Accessible.List
+                    Accessible.name: "What changed"
+                    model: view.changed ? view.changeRows() : []
+                    delegate: ItemDelegate {
+                        id: row
+                        required property var modelData
+                        readonly property bool heading: modelData.head !== undefined
+                        width: ListView.view.width
+                        height: heading ? 40 : 46
+                        enabled: !heading
+                        text: heading ? modelData.head : modelData.name + ", " + view.change(modelData)
+                        // Someone who left may not be in the picture at all.
+                        onClicked: { if (modelData.score >= 0) view.pick(modelData.pubkey); else { const hex = modelData.pubkey; view.close(); view.openProfile(hex) } }
+                        contentItem: Column {
+                            topPadding: row.heading ? 8 : 0
+                            Text { width: parent.width; textFormat: Text.PlainText; text: row.heading ? row.modelData.head : row.modelData.name; elide: Text.ElideRight; color: Skin.text; font.family: Skin.bodyFont; font.pixelSize: row.heading ? 14 : 13; font.weight: row.heading ? Font.DemiBold : Font.Normal }
+                            Quiet { visible: !row.heading; width: parent.width; text: row.heading ? "" : view.change(row.modelData); elide: Text.ElideRight; wrapMode: Text.NoWrap; font.pixelSize: 11 }
+                        }
+                        background: Rectangle { color: !row.heading && (row.hovered || row.visualFocus) ? Skin.surfaceRaised : "transparent" }
+                    }
+                }
+            }
         }
 
         // TrustR: how a refresh is going, or an offer to use it.
@@ -436,11 +488,22 @@ Popup {
                 text: view.trustr.on === true ? "Ranked by TrustR on " + new Date((view.trustr.at || 0) * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + "."
                     : "This is from your own follows. TrustR can rank people beyond them. Your request and ranking are public."
             }
-            SmallButton {
-                visible: view.trustr.working !== true && view.trustr.waiting !== true
-                text: view.trustr.on === true ? "Refresh now" : "Use TrustR"
-                implicitWidth: 110
-                onClicked: Actions.askTrustr()
+            RowLayout {
+                spacing: 8
+                SmallButton {
+                    visible: view.trustr.working !== true && view.trustr.waiting !== true
+                    text: view.trustr.on === true ? "Refresh now" : "Use TrustR"
+                    implicitWidth: 110
+                    onClicked: Actions.askTrustr()
+                }
+                SmallButton {
+                    visible: view.trustr.on === true && view.changes !== null
+                    text: "What changed"
+                    implicitWidth: 120
+                    on: view.changed
+                    Accessible.checkable: true; Accessible.checked: on
+                    onClicked: { view.changed = !view.changed; view.listed = false; view.pick("") }
+                }
             }
         }
     }

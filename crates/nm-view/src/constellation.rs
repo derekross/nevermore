@@ -78,6 +78,33 @@ pub async fn standing(core: &Arc<Core>, pk: &PublicKey) -> Result<Value, String>
     }))
 }
 
+/// What the last refresh changed, or null: {before, now (unix seconds),
+/// joined, left, moved (how many), lists: [[person], [person], [person]] in
+/// that order}. A person is {pubkey, name, picture, shape, trusted, score,
+/// was} (-1: not ranked).
+pub async fn changes(core: &Arc<Core>) -> Value {
+    let Some(c) = core.web_changes().await else { return Value::Null };
+    let joined = c.newcomers.iter().map(|(p, r)| (*p, -1, i32::from(*r)));
+    let left = c.gone.iter().map(|(p, r)| (*p, i32::from(*r), -1));
+    let moved = c.movers.iter().map(|(p, old, new)| (*p, i32::from(*old), i32::from(*new)));
+    let lists: [Vec<_>; 3] = [joined.collect(), left.collect(), moved.collect()];
+    let who: Vec<PublicKey> = lists.iter().flatten().map(|(p, ..)| *p).collect();
+    let who = people(core, &who).await;
+    let trusted = core.media_trusted().await;
+    let lists = lists.map(|l| {
+        l.into_iter()
+            .map(|(p, was, score)| {
+                let mut v = person(&who, &p);
+                v["trusted"] = json!(trusted.contains(&p));
+                v["score"] = json!(score);
+                v["was"] = json!(was);
+                v
+            })
+            .collect::<Vec<_>>()
+    });
+    json!({ "before": c.before, "now": c.now, "joined": c.joined, "left": c.left, "moved": c.moved, "lists": lists })
+}
+
 /// People in your web with a name like this: [{pubkey, name}].
 pub async fn find(core: &Arc<Core>, name: &str) -> Value {
     let found = core.find_in_web(name, 6).await;

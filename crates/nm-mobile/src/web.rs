@@ -19,6 +19,11 @@ impl Mobile {
         nm_view::constellation::standing(&self.core, &pk).await.map(|v| v.to_string()).map_err(MobileError::Failed)
     }
 
+    /// What the last refresh changed, or "null".
+    pub async fn web_changes(&self) -> String {
+        nm_view::constellation::changes(&self.core).await.to_string()
+    }
+
     /// Published rankings a column can show.
     pub async fn published_rankings(&self) -> String {
         nm_view::published::list(&self.core).await.to_string()

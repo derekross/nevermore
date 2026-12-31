@@ -17,6 +17,8 @@ pub mod qobject {
         #[qproperty(QString, person_json, cxx_name = "personJson", READ, NOTIFY = person_changed)]
         /// People found by name.
         #[qproperty(QString, found_json, cxx_name = "foundJson", READ, NOTIFY = found_changed)]
+        /// What the last refresh changed (`nm_view::constellation::changes`), or "".
+        #[qproperty(QString, changes_json, cxx_name = "changesJson", READ, NOTIFY = changes_changed)]
         type Constellation = super::ConstellationRust;
 
         #[qsignal]
@@ -28,6 +30,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "foundChanged"]
         fn found_changed(self: Pin<&mut Constellation>);
+        #[qsignal]
+        #[cxx_name = "changesChanged"]
+        fn changes_changed(self: Pin<&mut Constellation>);
 
         /// Show the picture, and keep it current until `close`.
         #[qinvokable]
@@ -65,6 +70,7 @@ pub struct ConstellationRust {
     sky_json: QString,
     person_json: QString,
     found_json: QString,
+    changes_json: QString,
     shown: bool,
     selected: Option<PublicKey>,
     /// Someone who is drawn though they weren't picked: the last one looked up.
@@ -95,6 +101,7 @@ impl cxx_qt::Initialize for qobject::Constellation {
                         // Nothing of the last account's stays.
                         this.as_mut().rust_mut().include = None;
                         this.as_mut().set_sky(QString::default());
+                        this.as_mut().set_changes(QString::default());
                         this.as_mut().select(&QString::default());
                         this.as_mut().find(&QString::default());
                     }
@@ -118,6 +125,13 @@ impl qobject::Constellation {
         }
     }
 
+    fn set_changes(mut self: Pin<&mut Self>, json: QString) {
+        if self.changes_json != json {
+            self.as_mut().rust_mut().changes_json = json;
+            self.changes_changed();
+        }
+    }
+
     fn load(mut self: Pin<&mut Self>) {
         let Some(core) = app::core() else { return };
         self.as_mut().rust_mut().sky_run += 1;
@@ -129,12 +143,17 @@ impl qobject::Constellation {
             for wait in [0, 3, 8, 15] {
                 tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                 let json = view::sky(&core, include).await.to_string();
-                let unnamed = json.contains("\"name\":\"npub1");
+                let changes = match view::changes(&core).await {
+                    v if v.is_null() => String::new(),
+                    v => v.to_string(),
+                };
+                let unnamed = [&json, &changes].iter().any(|j| j.contains("\"name\":\"npub1"));
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                let ok = qt.queue(move |this| {
+                let ok = qt.queue(move |mut this| {
                     let current = this.shown && this.sky_run == run;
                     if current {
-                        this.set_sky(QString::from(json.as_str()));
+                        this.as_mut().set_sky(QString::from(json.as_str()));
+                        this.set_changes(QString::from(changes.as_str()));
                     }
                     let _ = tx.send(current);
                 });

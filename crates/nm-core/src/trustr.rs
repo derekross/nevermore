@@ -182,6 +182,9 @@ pub(crate) struct Shared {
     /// The last try you called off yourself: its request isn't waited for
     /// again (one interrupted by switching accounts is).
     cancelled: AtomicU64,
+    /// How often TrustR was turned off. Read before loading or saving a
+    /// ranking and again when it's put to use: one from before that stays out.
+    off: AtomicU64,
     /// The app is back on screen: see whether a refresh is due.
     pub(crate) back: Arc<tokio::sync::Notify>,
     now: std::sync::Mutex<Now>,
@@ -612,7 +615,14 @@ impl Core {
         let me = self.account().await.ok_or(CoreError::SignedOut)?;
         self.trustr_call_off();
         self.trust.write().await.trustr = None;
-        self.forget_trustr(&me).await?;
+        let forgotten = self.forget_trustr(&me).await;
+        {
+            // Again: the saved one may have been loading until it was deleted.
+            let mut t = self.trust.write().await;
+            self.trustr.off.fetch_add(1, Ordering::SeqCst);
+            t.trustr = None;
+        }
+        forgotten?;
         let _ = self.events.send(CoreEvent::TrustUpdated);
         let _ = self.events.send(CoreEvent::TrustrChanged);
         Ok(())
@@ -762,6 +772,7 @@ impl Core {
     pub(crate) async fn forget_trustr(&self, who: &PublicKey) -> Result<(), CoreError> {
         self.store.delete_value(SCOPE, &auto_key(who)).await.map_err(trouble)?;
         self.store.delete_value(SCOPE, &pending_key(who)).await.map_err(trouble)?;
+        self.store.delete_value(SCOPE, &before_key(who)).await.map_err(trouble)?;
         self.store.delete_value(SCOPE, &who.to_hex()).await.map_err(trouble)
     }
 
@@ -793,14 +804,21 @@ impl Core {
         }
     }
 
-    /// This account's saved ranking, back in use. It needs nothing but the
-    /// store, so it's there as soon as you're signed in.
     /// An account's ranking: the one in use, or its saved one.
     pub(crate) async fn ranking_of(&self, me: &PublicKey) -> Option<Ranking> {
         if let Some(r) = self.trust.read().await.trustr.as_ref().filter(|r| r.owner == *me) {
             return Some(r.clone());
         }
-        let json = self.store.value(SCOPE, &me.to_hex()).await.ok()??;
+        self.saved_ranking(me, &me.to_hex()).await
+    }
+
+    /// The one before that, kept to show what a refresh changed.
+    pub(crate) async fn ranking_before(&self, me: &PublicKey) -> Option<Ranking> {
+        self.saved_ranking(me, &before_key(me)).await
+    }
+
+    async fn saved_ranking(&self, me: &PublicKey, key: &str) -> Option<Ranking> {
+        let json = self.store.value(SCOPE, key).await.ok()??;
         let me = *me;
         tokio::task::spawn_blocking(move || {
             let saved: Saved = serde_json::from_str(&json).ok()?;
@@ -811,11 +829,14 @@ impl Core {
         .ok()?
     }
 
+    /// This account's saved ranking, back in use. It needs nothing but the
+    /// store, so it's there as soon as you're signed in.
     pub(crate) async fn recall_trustr(self: &Arc<Self>) {
         let Some(me) = self.account().await else { return };
         if self.trust.read().await.trustr.as_ref().is_some_and(|r| r.owner == me) {
             return;
         }
+        let off = self.trustr.off.load(Ordering::SeqCst);
         let Some(ranking) = self.ranking_of(&me).await else { return };
         {
             // Holding the signer still: the account can't change in between.
@@ -825,7 +846,7 @@ impl Core {
             }
             let mut t = self.trust.write().await;
             // One that finished in the meantime is newer.
-            if t.trustr.as_ref().is_some_and(|r| r.owner == me) {
+            if t.trustr.as_ref().is_some_and(|r| r.owner == me) || self.trustr.off.load(Ordering::SeqCst) != off {
                 return;
             }
             t.trustr = Some(ranking);
@@ -1116,10 +1137,12 @@ impl Core {
     /// Put a complete ranking to use, saved first.
     async fn keep_trustr(&self, run: u64, ranking: Ranking) -> Result<(), CoreError> {
         let me = ranking.owner;
+        let off = self.trustr.off.load(Ordering::SeqCst);
         let json = ranking.to_json().map_err(trouble)?;
         if !self.trustr_current(run, &me).await {
             return Ok(());
         }
+        let before = self.ranking_of(&me).await.filter(|r| r.at < ranking.at);
         self.store.set_value(SCOPE, &me.to_hex(), &json).await.map_err(trouble)?;
         // Turned off or signed out while it was being written: not kept.
         // (Only switched to another account: it's there for next time.)
@@ -1136,6 +1159,12 @@ impl Core {
             return Ok(());
         }
         let _ = self.store.delete_value(SCOPE, &pending_key(&me)).await;
+        // Without it there's only no comparison.
+        if let Some(json) = before.and_then(|r| r.to_json().ok())
+            && let Err(e) = self.store.set_value(SCOPE, &before_key(&me), &json).await
+        {
+            tracing::warn!("couldn't keep the ranking before this one: {e}");
+        }
         {
             // Holding the signer still, as when loading one.
             let signer = self.signer.read().await;
@@ -1143,6 +1172,11 @@ impl Core {
                 return Ok(());
             }
             let mut t = self.trust.write().await;
+            if self.trustr.off.load(Ordering::SeqCst) != off {
+                drop(t);
+                let _ = self.store.delete_value(SCOPE, &before_key(&me)).await;
+                return Ok(());
+            }
             let [both, ours, theirs, differ] = compare(&ranking.ranks, &t.provider_ranks, 5);
             tracing::info!(
                 "TrustR ranked {} people; next to the NIP-85 ranks known this session: {both} in both, {ours} only in TrustR, {theirs} only in NIP-85, {differ} on different sides of the cutoff",
@@ -1224,6 +1258,10 @@ fn is_announcement(e: &Event, service: &Service) -> bool {
 
 fn auto_key(who: &PublicKey) -> String {
     format!("{}:auto", who.to_hex())
+}
+
+fn before_key(who: &PublicKey) -> String {
+    format!("before:{}", who.to_hex())
 }
 
 fn pending_key(who: &PublicKey) -> String {
