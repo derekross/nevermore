@@ -344,6 +344,7 @@ Item {
                 Layout.preferredHeight: Math.min(120, Math.max(38, box.implicitHeight))
                 TextArea {
                     id: box
+                    cursorDelegate: Caret { textArea: box }
                     placeholderText: "Write a message (Enter sends, Shift+Enter for a new line)"
                     placeholderTextColor: Skin.textMuted
                     color: Skin.text

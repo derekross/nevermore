@@ -1213,6 +1213,7 @@ Popup {
                         Quiet { visible: !(wiz.acct && wiz.acct.claim); text: "A normal note from your new key naming " + (wiz.acct && wiz.acct.name ? wiz.acct.name : "your old key") + ". Everyone can read it; it's what friends vouch for." }
                         TextArea {
                             id: claimText
+                            cursorDelegate: Caret { textArea: claimText }
                             visible: !(wiz.acct && wiz.acct.claim)
                             Layout.fillWidth: true
                             Layout.preferredHeight: 84

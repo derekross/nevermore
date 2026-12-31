@@ -67,6 +67,7 @@ Popup {
                         Text { textFormat: Text.PlainText; text: modelData.label; color: Skin.textMuted; font.family: Skin.bodyFont; font.pixelSize: 13 }
                         TextArea {
                             id: field
+                            cursorDelegate: Caret { textArea: field }
                             Layout.fillWidth: true
                             Layout.preferredHeight: modelData.multi ? 100 : 38
                             wrapMode: modelData.multi ? TextEdit.Wrap : TextEdit.NoWrap

@@ -375,6 +375,7 @@ Popup {
             Layout.rightMargin: 20
             TextArea {
                 id: editor
+                cursorDelegate: Caret { textArea: editor }
                 enabled: !composer.sending
                 wrapMode: TextEdit.Wrap
                 placeholderText: composer.replyTo ? "Write your reply"

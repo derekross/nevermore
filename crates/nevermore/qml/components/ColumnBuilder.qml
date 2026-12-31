@@ -327,6 +327,8 @@ Popup {
                                 text: on ? "People you don't follow yet." : "People you don't follow yet. Turn on TrustR first, in Settings › Web of trust."
                             }
                             TextArea {
+                                id: peopleBox
+                                cursorDelegate: Caret { textArea: peopleBox }
                                 visible: !srcBox.src.raw && srcBox.src.who === "people"
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 64
