@@ -8,6 +8,7 @@ use nm_core::nostr_sdk::prelude::*;
 use nm_core::{Core, FeedKind};
 use nm_view::column::{Sink, Update};
 use nm_view::content::{self, Seg};
+use nm_view::notices::{Did, Filter, Group, Notices};
 use nm_view::rows::{self, Row};
 use nm_view::state::Rows;
 
@@ -117,6 +118,62 @@ pub struct Counts {
     pub reposted: bool,
 }
 
+/// What one person did with a note of yours.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Doer {
+    pub pubkey: String,
+    pub name: String,
+    pub avatar: String,
+    /// Their picture loads without asking.
+    pub autoload: bool,
+    /// Their reaction ("" for none), and its picture if it's a custom emoji.
+    pub face: String,
+    pub image: String,
+    pub reposted: bool,
+    pub zapped: bool,
+    pub sats: u64,
+    /// What they wrote with the zap.
+    pub words: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Tally {
+    pub face: String,
+    pub image: String,
+    pub count: u32,
+}
+
+/// Notifications: everything people did with one note in a day.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NoticeCard {
+    /// "Edgar and 9 others"
+    pub who: String,
+    /// "liked and zapped your note"
+    pub did: String,
+    pub sats: u64,
+    pub faces: Vec<Tally>,
+    /// Everyone once, newest first, the first few.
+    pub people: Vec<Doer>,
+    /// How many things were done (a like and a zap are two).
+    pub count: u32,
+}
+
+/// Notifications: the last 24 hours by sort, and what's picked.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NoticeBar {
+    /// all, replies, mentions, reactions, zaps or tagged.
+    pub filter: String,
+    pub replies: u32,
+    pub mentions: u32,
+    pub reactions: u32,
+    pub zaps: u32,
+    pub sats: u64,
+    pub tagged: u32,
+    /// The key of the first row you had already seen, when there are newer
+    /// ones above it ("" when not).
+    pub earlier: String,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct NoteRow {
     /// Unique in the column (a repost and its original differ).
@@ -165,6 +222,8 @@ pub struct NoteRow {
     /// beside the note's pictures.
     pub link_plays: bool,
     pub counts: Option<Counts>,
+    /// Notifications: a card of likes, reposts and zaps, about `context`.
+    pub group: Option<NoticeCard>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -174,6 +233,8 @@ pub struct Snapshot {
     pub rows: Vec<NoteRow>,
     /// Scrolling back found nothing older.
     pub older_done: bool,
+    /// The Notifications column's own (none for other columns).
+    pub notices: Option<NoticeBar>,
 }
 
 fn inner(state: &Rows, id: &EventId, found: &Option<(PublicKey, String)>) -> Inner {
@@ -213,6 +274,55 @@ fn pieces(state: &Rows, segs: &[Seg]) -> Vec<Piece> {
         out.pop();
     }
     out
+}
+
+/// Faces on a card before it's opened up; people listed in one that is.
+const SHOWN_FACES: usize = 8;
+const LISTED: usize = 300;
+
+fn doers(state: &Rows, g: &Group, all: bool) -> Vec<Doer> {
+    let mut once = std::collections::HashSet::new();
+    g.doings
+        .iter()
+        .filter(|d| all || once.insert(d.who))
+        .take(if all { LISTED } else { SHOWN_FACES })
+        .map(|d| {
+            let (mut face, mut image, mut sats, mut words) = (String::new(), String::new(), 0, String::new());
+            match &d.did {
+                Did::Reacted { face: f, image: i } => (face, image) = (f.clone(), i.clone().unwrap_or_default()),
+                Did::Reposted => {}
+                Did::Zapped { sats: s, words: w } => (sats, words) = (*s, w.clone()),
+            }
+            Doer {
+                pubkey: d.who.to_hex(),
+                name: state.name(&d.who),
+                avatar: state.picture(&d.who).unwrap_or_default().to_string(),
+                autoload: state.trusts(&d.who),
+                reposted: d.did == Did::Reposted,
+                zapped: matches!(d.did, Did::Zapped { .. }),
+                face,
+                image,
+                sats,
+                words,
+            }
+        })
+        .collect()
+}
+
+fn notice_card(state: &Rows, g: &Group) -> NoticeCard {
+    let h = g.headline(|pk| state.name(pk));
+    NoticeCard {
+        who: h.who,
+        did: h.did,
+        sats: h.sats,
+        faces: h
+            .faces
+            .into_iter()
+            .map(|(face, image, count)| Tally { face, image: image.unwrap_or_default(), count })
+            .collect(),
+        people: doers(state, g, false),
+        count: g.doings.len() as u32,
+    }
 }
 
 fn note_row(state: &Rows, r: &Row) -> NoteRow {
@@ -278,6 +388,7 @@ fn note_row(state: &Rows, r: &Row) -> NoteRow {
             mine_image: mine_image(e),
             reposted: e.reposted,
         }),
+        group: r.group.as_ref().map(|g| notice_card(state, g)),
     }
 }
 
@@ -297,9 +408,29 @@ pub trait ColumnListener: Send + Sync {
     fn changed(&self);
 }
 
+/// A column's rows, and the Notifications column's grouping of them.
+struct Held {
+    rows: Rows,
+    notices: Option<Notices>,
+    /// Whose notifications these are.
+    account: Option<PublicKey>,
+}
+
+impl Held {
+    fn take(&mut self, update: Update) {
+        if let Update::Seen { me, .. } = &update {
+            self.account = Some(*me);
+        }
+        match self.notices.as_mut() {
+            Some(n) => n.apply(update).into_iter().for_each(|u| self.rows.apply(u)),
+            None => self.rows.apply(update),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct ColumnSink {
-    state: Arc<Mutex<Rows>>,
+    state: Arc<Mutex<Held>>,
     listener: Arc<dyn ColumnListener>,
     closed: Arc<AtomicBool>,
 }
@@ -315,7 +446,7 @@ impl Sink for ColumnSink {
         {
             let mut state = self.state.lock().unwrap();
             for update in batch {
-                state.apply(update);
+                state.take(update);
             }
         }
         self.listener.changed();
@@ -326,7 +457,9 @@ impl Sink for ColumnSink {
 /// A column that is open: the same engine the desktop's columns run.
 #[derive(uniffi::Object)]
 pub struct OpenColumn {
-    state: Arc<Mutex<Rows>>,
+    core: Arc<Core>,
+    state: Arc<Mutex<Held>>,
+    listener: Arc<dyn ColumnListener>,
     closed: Arc<AtomicBool>,
     older: tokio::sync::mpsc::UnboundedSender<Timestamp>,
     stats: tokio::sync::mpsc::UnboundedSender<(EventId, bool)>,
@@ -337,17 +470,21 @@ impl OpenColumn {
         core: Arc<Core>,
         feed: &str,
         listener: Arc<dyn ColumnListener>,
+        utc_offset: i64,
     ) -> Result<Arc<Self>, MobileError> {
         let (pinned, key) = nm_core::decks::split_account(feed);
         let kind = FeedKind::parse(key).ok_or_else(|| MobileError::Failed("Unknown feed".into()))?;
-        let state = Arc::new(Mutex::new(Rows::new(kind.ascending())));
+        let mut rows = Rows::new(kind.ascending());
+        let notices = (kind == FeedKind::Notifications).then(|| Notices::new(utc_offset));
+        rows.keep_all = notices.is_some();
+        let state = Arc::new(Mutex::new(Held { rows, notices, account: None }));
         let closed = Arc::new(AtomicBool::new(false));
-        let sink = ColumnSink { state: state.clone(), listener, closed: closed.clone() };
+        let sink = ColumnSink { state: state.clone(), listener: listener.clone(), closed: closed.clone() };
         let (older, older_rx) = tokio::sync::mpsc::unbounded_channel();
         let (stats, stats_rx) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(nm_view::column::stats(core.clone(), sink.clone(), stats_rx));
-        tokio::spawn(nm_view::column::feed(core, kind, pinned, sink, older_rx));
-        Ok(Arc::new(Self { state, closed, older, stats }))
+        tokio::spawn(nm_view::column::feed(core.clone(), kind, pinned, sink, older_rx));
+        Ok(Arc::new(Self { core, state, listener, closed, older, stats }))
     }
 }
 
@@ -355,22 +492,40 @@ impl OpenColumn {
 impl OpenColumn {
     /// The column as it is now.
     pub fn snapshot(&self) -> Snapshot {
-        let state = self.state.lock().unwrap();
+        let mut held = self.state.lock().unwrap();
+        let notices = held.notices.as_mut().map(|n| {
+            let (c, earlier) = (n.counts(), n.divider());
+            NoticeBar {
+                filter: n.filter().key().to_string(),
+                replies: c.replies,
+                mentions: c.mentions,
+                reactions: c.reactions,
+                zaps: c.zaps,
+                sats: c.sats,
+                tagged: c.tagged,
+                earlier: earlier.map(|id| id.to_hex()).unwrap_or_default(),
+            }
+        });
+        let state = &held.rows;
         Snapshot {
+            notices,
             loading: state.loading,
             status: state.status.clone(),
-            rows: state.rows().iter().map(|r| note_row(&state, r)).collect(),
+            rows: state.rows().iter().map(|r| note_row(state, r)).collect(),
             older_done: state.older_done,
         }
     }
 
     /// The reader reached the end: bring the page before the oldest row.
     pub fn load_older(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut held = self.state.lock().unwrap();
+        // (Cards and a filter hide how far back the rows really go.)
+        let oldest = held.notices.as_ref().map_or_else(|| held.rows.oldest(), |n| n.oldest());
+        let state = &mut held.rows;
         if state.older_busy || state.older_done {
             return;
         }
-        if let Some(oldest) = state.oldest()
+        if let Some(oldest) = oldest
             && self.older.send(oldest).is_ok()
         {
             state.older_busy = true;
@@ -384,9 +539,48 @@ impl OpenColumn {
         }
     }
 
+    /// Notifications: show one sort (all, replies, mentions, reactions,
+    /// zaps, tagged).
+    pub fn filter_notices(&self, key: String) {
+        {
+            let mut held = self.state.lock().unwrap();
+            let held = &mut *held;
+            let Some(n) = held.notices.as_mut() else { return };
+            for u in n.set_filter(Filter::parse(&key)) {
+                held.rows.apply(u);
+            }
+        }
+        self.listener.changed();
+    }
+
+    /// Notifications: everyone on a card (by its row's key).
+    pub fn notice_people(&self, key: String) -> Vec<Doer> {
+        let held = self.state.lock().unwrap();
+        let row = held.rows.rows().iter().find(|r| r.id.to_hex() == key);
+        row.and_then(|r| r.group.as_ref()).map(|g| doers(&held.rows, g, true)).unwrap_or_default()
+    }
+
     /// Stop following the column. Its tasks end at their next update.
     pub fn stop(&self) {
         self.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl OpenColumn {
+    /// Notifications: you've looked at what's here.
+    pub async fn looked(&self) {
+        let now = Timestamp::now();
+        let account = {
+            let mut held = self.state.lock().unwrap();
+            if let Some(n) = held.notices.as_mut() {
+                n.looked(now);
+            }
+            held.account
+        };
+        if let Some(me) = account {
+            self.core.mark_notices_seen(&me, now).await;
+        }
     }
 }
 

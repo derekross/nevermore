@@ -139,7 +139,7 @@ private fun InnerCard(inner: Inner) {
  * reply (conversation order). "Your note" when it's yours.
  */
 @Composable
-private fun ContextNote(inner: Inner) {
+fun ContextNote(inner: Inner) {
     val session = LocalSession.current
     val bar = Skin.line
     Column(

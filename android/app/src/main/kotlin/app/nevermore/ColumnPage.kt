@@ -62,7 +62,7 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
                     override fun changed() {
                         changed.trySend(Unit)
                     }
-                })
+                }, java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000L)
                 column = opened
                 _snapshot.value = opened.snapshot()
                 // The core reports changes in bursts (a page of notes, then
@@ -72,7 +72,7 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
                     _snapshot.value = kept(_snapshot.value, opened.snapshot())
                 }
             } catch (e: Exception) {
-                _snapshot.value = Snapshot(false, e.said("Couldn't open this column"), emptyList(), true)
+                _snapshot.value = Snapshot(false, e.said("Couldn't open this column"), emptyList(), true, null)
             }
         }
     }
@@ -99,14 +99,20 @@ class LiveColumn(private val scope: CoroutineScope, core: Mobile, feed: String) 
             }
         }
         // Nothing at all changed: nothing is told.
-        if (!changed && old.loading == new.loading && old.status == new.status && old.olderDone == new.olderDone) return old
-        return Snapshot(new.loading, new.status, rows, new.olderDone)
+        if (!changed && old.loading == new.loading && old.status == new.status && old.olderDone == new.olderDone && old.notices == new.notices) return old
+        return Snapshot(new.loading, new.status, rows, new.olderDone, new.notices)
     }
 
     // Off the main thread: it waits for the column's lock, which the core
     // holds while it takes in a page of notes.
     fun loadOlder() { scope.launch { column?.loadOlder() } }
     fun wantCounts(id: String, fresh: Boolean = false) = column?.wantCounts(id, fresh)
+    /** Notifications: show one sort. */
+    fun filter(key: String) { scope.launch { column?.filterNotices(key) } }
+    /** Notifications: everyone on a card. */
+    suspend fun people(key: String) = kotlinx.coroutines.withContext(Dispatchers.Default) { column?.noticePeople(key) ?: emptyList() }
+    /** Notifications: you've looked. */
+    fun looked() { scope.launch { runCatching { column?.looked() } } }
     fun close() {
         column?.stop()
         changed.close()
@@ -130,11 +136,11 @@ class OpenColumns(private val core: Mobile) {
 }
 
 @Composable
-fun ColumnPage(open: OpenColumns, column: Column, top: Dp = 0.dp) = ColumnPage(open.of(column), top = top)
+fun ColumnPage(open: OpenColumns, column: Column, top: Dp = 0.dp, inView: Boolean = true) = ColumnPage(open.of(column), top = top, inView = inView)
 
-/** A column's rows. `header` scrolls away with them (a profile's top); `top` is room left for a bar over them. */
+/** A column's rows. `header` scrolls away with them (a profile's top); `top` is room left for a bar over them; `inView`: it's the one on screen. */
 @Composable
-fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showContext: Boolean = true, top: Dp = 0.dp) {
+fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showContext: Boolean = true, top: Dp = 0.dp, inView: Boolean = true) {
     val snapshot by live.snapshot.collectAsState()
     val rows = snapshot?.rows ?: emptyList()
     val list = live.list
@@ -147,6 +153,24 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
         }
     }
     LaunchedEffect(nearEnd, rows.size) { if (nearEnd && rows.isNotEmpty()) live.loadOlder() }
+
+    val notices = snapshot?.notices
+    if (notices != null) {
+        // A sort with little in it doesn't fill the screen: look back a few pages.
+        LaunchedEffect(notices.filter) {
+            repeat(10) {
+                delay(800)
+                if (live.snapshot.value?.olderDone != false || !nearEnd) return@LaunchedEffect
+                live.loadOlder()
+            }
+        }
+        // Seen once it's been on screen for a moment, and again as you scroll.
+        if (inView) WhileShown(live) {
+            delay(1500)
+            live.looked()
+            androidx.compose.runtime.snapshotFlow { list.isScrollInProgress }.collect { if (!it) live.looked() }
+        }
+    }
 
     // At the very top, new notes should show. Left alone, the list holds on
     // to the note that was first and the new ones land out of sight above it.
@@ -185,7 +209,14 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
     ) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = top)) {
         if (header != null) item(key = "header") { header() }
+        if (notices != null) item(key = "sorts") { NoticeBarRow(notices) { live.filter(it) } }
         items(rows, key = { it.key }) { row ->
+            if (row.key == notices?.earlier) EarlierLine()
+            row.group?.let { card ->
+                NoticeCardView(row, card) { live.people(row.key) }
+                HorizontalDivider()
+                return@items
+            }
             LaunchedEffect(row.id) { if (row.id.isNotEmpty()) live.wantCounts(row.id) }
             NoteCard(row, showContext, refresh = { live.wantCounts(row.id, fresh = true) })
             HorizontalDivider()

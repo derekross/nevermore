@@ -182,13 +182,32 @@ impl Mobile {
 
     /// Open a column (a `Column.feed`). `listener.changed()` is called
     /// whenever its rows change; read them with `OpenColumn.snapshot()`.
+    /// `utc_offset`:
+    /// seconds east of UTC, so a day of notifications is one of yours.
     /// (Async so it runs on the core's runtime, where the column's tasks live.)
     pub async fn open_column(
         &self,
         feed: String,
         listener: Arc<dyn ColumnListener>,
+        utc_offset: i64,
     ) -> Result<Arc<OpenColumn>, MobileError> {
-        OpenColumn::open(self.core.clone(), &feed, listener)
+        OpenColumn::open(self.core.clone(), &feed, listener, utc_offset)
+    }
+
+    /// Notifications since you last looked (stops at 100). From this phone's
+    /// store: instant.
+    pub async fn unread_notices(&self) -> u32 {
+        self.core.unread_notices().await as u32
+    }
+
+    /// The same, after asking the relays what's new: nothing else brings
+    /// notifications in while their column is closed.
+    pub async fn check_unread_notices(&self) -> u32 {
+        if let Some(me) = self.core.account().await {
+            let since = self.core.notices_seen(&me).await;
+            self.core.news_since(since, std::time::Duration::from_secs(8)).await;
+        }
+        self.core.unread_notices().await as u32
     }
 }
 

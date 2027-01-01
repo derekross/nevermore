@@ -133,7 +133,7 @@ fun DeckScreen() {
             HorizontalPager(pager, Modifier.fillMaxSize().nestedScroll(pull).nestedScroll(bar), key = { deck.columns[it].id }) { page ->
                 val column = deck.columns[page]
                 // Dashboard columns show a summary of something, not a feed.
-                if (column.feed.startsWith("widget:")) WidgetPage(column.feed.removePrefix("widget:"), room) else ColumnPage(open, column, room)
+                if (column.feed.startsWith("widget:")) WidgetPage(column.feed.removePrefix("widget:"), room) else ColumnPage(open, column, room, inView = pager.settledPage == page && session.stack.isEmpty())
             }
             // A surface, so taps on it don't reach the notes underneath.
             Surface(

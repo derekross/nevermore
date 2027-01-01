@@ -113,6 +113,12 @@ fun Menu() {
                 color = Skin.link, style = MaterialTheme.typography.labelLarge,
             )
             HorizontalDivider(Modifier.padding(top = 10.dp), color = Skin.line)
+            var unread by remember { mutableStateOf(0u) }
+            LaunchedEffect(session.drawer.targetValue) {
+                if (session.drawer.targetValue != androidx.compose.material3.DrawerValue.Open) return@LaunchedEffect
+                // What's here already, at once; then what the relays have.
+                runCatching { unread = session.core.unreadNotices(); unread = session.core.checkUnreadNotices() }
+            }
             for ((label, screen) in listOf(
                 "Search" to Screen.Search,
                 "Messages" to Screen.Messages,
@@ -120,11 +126,17 @@ fun Menu() {
                 "Bookmarks" to Screen.Feed("Bookmarks", "bookmarks"),
                 "Drafts" to Screen.Drafts,
             )) {
-                Text(
-                    label,
+                Row(
                     Modifier.fillMaxWidth().clickable { close(); session.open(screen) }.padding(horizontal = 20.dp, vertical = 14.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (label == "Notifications" && unread > 0u) Text(
+                        if (unread > 99u) "99+" else "$unread",
+                        Modifier.clip(CircleShape).background(Skin.accent).padding(horizontal = 9.dp, vertical = 2.dp),
+                        color = Skin.onAccent, style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
 
             Spacer(Modifier.weight(1f))
