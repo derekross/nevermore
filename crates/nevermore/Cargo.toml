@@ -25,6 +25,10 @@ zeroize = "1"
 qrcode = { version = "0.15", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Desktop notifications (already here for the system keyring).
+zbus = "5.19"
+
 [build-dependencies]
 cxx-qt-build = { workspace = true, features = ["link_qt_object_files"] }
 qt-build-utils.workspace = true

@@ -287,18 +287,21 @@ impl Core {
     }
 }
 
+/// The kinds that notify you when they tag you.
+pub(crate) const NOTIFICATION_KINDS: [Kind; 8] = [
+    Kind::TextNote,
+    Kind::Comment,
+    Kind::Custom(KIND_VOICE_REPLY),
+    Kind::Reaction,
+    Kind::Repost,
+    Kind::GenericRepost,
+    Kind::ZapReceipt,
+    // Someone asks you to vouch for their new key.
+    Kind::Custom(crate::migration::KIND_ATTESTATION_REQUEST),
+];
+
 pub(crate) fn notification_filter(account: PublicKey) -> Filter {
-    Filter::new().pubkey(account).kinds([
-        Kind::TextNote,
-        Kind::Comment,
-        Kind::from(KIND_VOICE_REPLY),
-        Kind::Reaction,
-        Kind::Repost,
-        Kind::GenericRepost,
-        Kind::ZapReceipt,
-        // Someone asks you to vouch for their new key.
-        Kind::from(crate::migration::KIND_ATTESTATION_REQUEST),
-    ])
+    Filter::new().pubkey(account).kinds(NOTIFICATION_KINDS)
 }
 
 pub const KIND_VOICE: u16 = 1222;

@@ -32,6 +32,7 @@ pub mod feedspec;
 mod gate;
 pub mod gifs;
 pub mod highlights;
+pub mod inbox;
 pub mod invoice;
 pub mod links;
 mod lists;

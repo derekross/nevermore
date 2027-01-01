@@ -504,6 +504,24 @@ Window {
             root.requestActivate()
         }
     }
+    // Alerts on the desktop, while this window isn't the one you're using.
+    Binding { target: root; property: "lookingHere"; value: Qt.application.state === Qt.ApplicationActive }
+    property bool lookingHere: false
+    onLookingHereChanged: Alerts.looking(lookingHere)
+    Connections {
+        target: Session
+        function onChanged() { if (Session.state === "signedIn") Alerts.start() }
+    }
+    Connections {
+        target: Alerts
+        function onArrived() { Actions.checkNotifications() }
+        function onClicked(link) {
+            root.openLink(link)
+            if (root.visibility === Window.Minimized) root.showNormal()
+            root.raise()
+            root.requestActivate()
+        }
+    }
     function openWaitingLink() {
         if (linkWaiting.length === 0 || Session.state !== "signedIn") return
         const link = linkWaiting

@@ -184,6 +184,7 @@ fn main() {
             "src/decks.rs",
             "src/links.rs",
             "src/open_link.rs",
+            "src/alerts.rs",
             "src/article.rs",
             "src/messages.rs",
             "src/poll.rs",

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use nostr_sdk::prelude::*;
 
-use crate::feeds::{KIND_VOICE_REPLY, notification_filter};
+use crate::feeds::{KIND_VOICE_REPLY, NOTIFICATION_KINDS, notification_filter};
 use crate::{Core, FeedKind, is_reply, reply_parent};
 
 /// The sort of thing that happened.
@@ -230,6 +230,11 @@ pub struct Notice {
 }
 
 impl Core {
+    /// Is it of a kind that notifies the signed-in account?
+    pub fn is_notification(&self, e: &Event) -> bool {
+        NOTIFICATION_KINDS.iter().any(|k| k.as_u16() == e.kind.as_u16())
+    }
+
     /// Each event with its sort, going by the notes already here.
     pub async fn sort_notices(&self, me: &PublicKey, events: &[Event]) -> Vec<Sorted> {
         let authors = self.authors_of(events).await;

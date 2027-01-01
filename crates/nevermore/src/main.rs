@@ -9,6 +9,7 @@
 use nm_view::{content, kinds, markdown, rows};
 
 mod actions;
+mod alerts;
 mod app;
 mod article;
 mod assistant;

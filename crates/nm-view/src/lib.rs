@@ -3,6 +3,7 @@
 //! for kinds beyond notes ([`kinds`]). Pure functions over events; the
 //! desktop (Qt) and Android (Compose) apps only draw the results.
 
+pub mod alerts;
 pub mod column;
 pub mod constellation;
 pub mod content;

@@ -30,7 +30,8 @@ Popup {
     readonly property var tabs: [
         { key: "appearance", label: "Appearance" },
         { key: "account", label: "Account & sync" },
-        { key: "posting", label: "Posting & alerts" },
+        { key: "posting", label: "Posting" },
+        { key: "notifications", label: "Notifications" },
         { key: "media", label: "Media" },
         { key: "relays", label: "Relays" },
         { key: "wallet", label: "Wallet" },
@@ -956,9 +957,9 @@ Popup {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12
-                    visible: settings.tab === "posting"
+                    visible: settings.tab === "notifications"
                     // ---- Notifications
-                    SectionTitle { text: "Notifications" }
+                    SectionTitle { text: "Who" }
                     RowLayout {
                         spacing: 8
                         Repeater {
@@ -980,6 +981,28 @@ Popup {
                         }
                     }
                     Quiet { text: "Collapses notifications from people outside your network." }
+
+                    SectionTitle { text: "Desktop alerts" }
+                    Quiet { visible: !Alerts.available; text: "Only on Linux for now." }
+                    Repeater {
+                        model: Alerts.available ? [ { key: "messages", label: "Messages" }, { key: "replies", label: "Replies" }, { key: "mentions", label: "Mentions" },
+                                 { key: "zaps", label: "Zaps" }, { key: "reactions", label: "Reactions" }, { key: "reposts", label: "Reposts" },
+                                 { key: "text", label: "Show message text" } ] : []
+                        Toggle {
+                            required property var modelData
+                            Layout.topMargin: modelData.key === "text" ? 10 : 0
+                            text: modelData.label
+                            checked: JSON.parse(Alerts.settings)[modelData.key] === true
+                            onToggled: Alerts.set(modelData.key, checked)
+                        }
+                    }
+                    Quiet { visible: Alerts.available; text: "While Nevermore is open in the background." }
+
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    visible: settings.tab === "posting"
 
                     // ---- Spell check
                     SectionTitle { text: "Spell check" }
