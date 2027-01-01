@@ -76,7 +76,15 @@ fun Shell() {
     val asked by Engine.asked.collectAsState()
     LaunchedEffect(asked) {
         asked?.let {
-            if ((session.stack.lastOrNull() as? Screen.Thread)?.id != it) session.open(Screen.Thread(it))
+            if (it.startsWith("dm:")) {
+                val id = it.drop(3)
+                val chat = if (id.isEmpty()) null else runCatching { session.core.conversations() }.getOrNull()?.find { c -> c.id == id }
+                val top = session.stack.lastOrNull()?.screen
+                when {
+                    chat == null -> if (top !is Screen.Messages) session.open(Screen.Messages)
+                    (top as? Screen.Chat)?.id != id -> session.open(Screen.Chat(id, title(chat)))
+                }
+            } else if ((session.stack.lastOrNull()?.screen as? Screen.Thread)?.id != it) session.open(Screen.Thread(it))
             scope.launch { session.drawer.close() }
             // Last: clearing it ends this effect.
             Engine.asked.value = null

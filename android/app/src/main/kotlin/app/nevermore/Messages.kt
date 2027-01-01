@@ -195,7 +195,7 @@ private fun Face(who: Who?, size: Int = 44) {
     }
 }
 
-private fun title(chat: Chat) = chat.people.joinToString(", ") { it.name }.ifEmpty { "Notes to yourself" }
+internal fun title(chat: Chat) = chat.people.joinToString(", ") { it.name }.ifEmpty { "Notes to yourself" }
 
 /**
  * Your private conversations. Opening this fetches your messages; your
@@ -285,6 +285,7 @@ fun ChatScreen(id: String, name: String) {
     var error by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     WhileShown(id) {
+        NotifyWorker.clearConversation(context, id)
         while (true) {
             val now = runCatching { session.core.messages(id, 300u) }.getOrNull()
             if (now != null && now.size != messages.size) {

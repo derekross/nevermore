@@ -58,7 +58,7 @@ object Engine {
     /** The phone has no network: what's on screen is what was saved. */
     val offline = kotlinx.coroutines.flow.MutableStateFlow(false)
 
-    /** A notification was tapped: the note to open, until a screen takes it. */
+    /** A notification was tapped: the note to open, or "dm:" and a conversation, until a screen takes it. */
     val asked = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     /** A Nostr link was opened from another app, until a screen takes it (see LinkActivity). */

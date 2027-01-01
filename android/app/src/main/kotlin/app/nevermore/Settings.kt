@@ -159,7 +159,8 @@ fun SettingsScreen(page: String) {
     when (page) {
         "appearance", "look" -> AppearancePage()
         "account", "accounts" -> AccountPage()
-        "posting", "notify" -> PostingPage()
+        "posting" -> PostingPage()
+        "notify", "notifications" -> NotificationsPage()
         "media" -> MediaPage()
         "relays" -> RelaysPage()
         "wallet" -> WalletPage()
@@ -172,7 +173,8 @@ fun SettingsScreen(page: String) {
         else -> Page("Settings") {
             Go("Appearance", "Skin, interface size, accent colour and profile tabs.", "appearance")
             Go("Account & sync", "Your accounts, and syncing decks and settings between devices.", "account")
-            Go("Posting & alerts", "Client tag, proof of work, reactions and notifications.", "posting")
+            Go("Posting", "Client tag, proof of work and reactions.", "posting")
+            Go("Notifications", "Who and what you hear about.", "notifications")
             Go("Media", "What plays and loads by itself, the picture cache and media servers.", "media")
             Go("Relays", "Your relay lists, relay sign-in and the proxy.", "relays")
             Go("Wallet", "The wallet that pays your zaps, and its limits.", "wallet")
@@ -276,7 +278,7 @@ private fun AccountPage() {
 private fun PostingPage() {
     val session = LocalSession.current
     val context = LocalContext.current
-    Page("Posting & alerts") {
+    Page("Posting") {
         val prefs = session.prefs
         if (prefs == null) { Hint("Loading…"); return@Page }
         Heading("Posting")
@@ -332,32 +334,57 @@ private fun PostingPage() {
                 dismissButton = { TextButton(onClick = { editing = -1 }) { Text("Cancel") } },
             )
         }
+    }
+}
 
-        Heading("Notifications")
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotificationsPage() {
+    val session = LocalSession.current
+    val context = LocalContext.current
+    Page("Notifications") {
+        val prefs = session.prefs
+        if (prefs == null) { Hint("Loading…"); return@Page }
+        Heading("Who")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Choice("From everyone", !prefs.networkNotifications) { session.setPrefs { it.copy(networkNotifications = false) } }
             Choice("Only from my network", prefs.networkNotifications) { session.setPrefs { it.copy(networkNotifications = true) } }
         }
         Hint("Collapses notifications from people outside your network.")
+
+        Heading("On this phone")
         val store = remember { context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE) }
         var notify by remember { mutableStateOf(store.getBoolean("on", true)) }
-        Toggle("Notify me on this phone", "Checked about every 15 minutes while the app is closed. Nothing stays connected in between. Tap a notification to open that note.", notify) {
+        Toggle("Notify me on this phone", "Checks about every 15 minutes.", notify) {
             notify = it
             store.edit().putBoolean("on", it).apply()
             if (it) NotifyWorker.schedule(context.applicationContext) else NotifyWorker.pause(context.applicationContext)
         }
         if (notify) {
+            var instant by remember { mutableStateOf(store.getBoolean("instant", false)) }
+            Toggle("Instant", "Stays connected and uses more battery.", instant) {
+                instant = it
+                store.edit().putBoolean("instant", it).apply()
+                if (it) AlertService.startIfWanted(context.applicationContext) else AlertService.stop(context.applicationContext)
+            }
+            var saving by remember { mutableStateOf(false) }
+            val power = remember { context.getSystemService(android.os.PowerManager::class.java) }
+            WhileShown(Unit) { saving = !power.isIgnoringBatteryOptimizations(context.packageName) }
+            if (instant && saving) {
+                Hint("Late while the phone sleeps, unless Nevermore's battery use is unrestricted.")
+                OutlinedButton(onClick = { context.openAppSettings() }) { Text("Open the phone's settings") }
+            }
             for ((sort, name) in NotifyWorker.sorts) {
-                var wanted by remember(sort) { mutableStateOf(store.getBoolean("sort:$sort", true)) }
+                var wanted by remember(sort) { mutableStateOf(NotifyWorker.wants(context, sort)) }
                 Toggle(name, "", wanted) {
                     wanted = it
                     store.edit().putBoolean("sort:$sort", it).apply()
                 }
             }
-            Hint("Sound and vibration for each of these are in Android's settings for Nevermore.")
+            Hint("Sounds are in Android's settings for Nevermore.")
         }
         if (notify && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            Hint("Android isn't letting Nevermore show notifications. Allow them in the phone's settings for this app.")
+            Hint("Android isn't letting Nevermore show notifications.")
             OutlinedButton(onClick = { context.openAppSettings() }) { Text("Open the phone's settings") }
         }
     }

@@ -155,6 +155,7 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
     LaunchedEffect(nearEnd, rows.size) { if (nearEnd && rows.isNotEmpty()) live.loadOlder() }
 
     val notices = snapshot?.notices
+    val context = androidx.compose.ui.platform.LocalContext.current
     if (notices != null) {
         // A sort with little in it doesn't fill the screen: look back a few pages.
         LaunchedEffect(notices.filter) {
@@ -168,6 +169,7 @@ fun ColumnPage(live: LiveColumn, header: (@Composable () -> Unit)? = null, showC
         if (inView) WhileShown(live) {
             delay(1500)
             live.looked()
+            NotifyWorker.clearNews(context)
             androidx.compose.runtime.snapshotFlow { list.isScrollInProgress }.collect { if (!it) live.looked() }
         }
     }

@@ -39,7 +39,10 @@ class SignerApp(private val context: Context) : PhoneSigner {
     private var screen: Screen? = null
 
     /** The activity on screen, through which the signer app is opened. */
-    class Screen(activity: ComponentActivity) {
+    class Screen(private val activity: ComponentActivity) {
+        /** Android opens another app only from an app you can see. */
+        val showing get() = activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+
         @Volatile
         var waiting: CompletableFuture<ActivityResult>? = null
         val launcher = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -137,6 +140,9 @@ class SignerApp(private val context: Context) : PhoneSigner {
                 if (result != null || event != null) return@withLock (result ?: "") to event
             }
         }
+        // A message that arrives while you're elsewhere waits until you're
+        // back, rather than holding up everything for minutes.
+        if (type.endsWith("decrypt") && screen?.showing != true) fail("Open Nevermore to read this with your signer app")
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:$payload")).apply {
             `package` = signer
             putExtra("type", type)

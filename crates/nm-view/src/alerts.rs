@@ -94,7 +94,8 @@ async fn remember(core: &Core, me: &PublicKey, mut before: Vec<String>, new: imp
 /// east of UTC.
 pub async fn for_news(core: &Arc<Core>, fresh: &[Event], since: Timestamp, offset: i64, wants: Wants) -> Vec<Alert> {
     let Some(me) = core.account().await else { return Vec::new() };
-    let since = since.max(core.notices_seen(&me).await);
+    let seen = core.notices_seen(&me).await;
+    let since = since.max(seen);
     let fresh: Vec<Event> = fresh
         .iter()
         .filter(|e| e.created_at > since && is_news(e, &me) && e.tags.public_keys().any(|p| p == me))
@@ -117,7 +118,7 @@ pub async fn for_news(core: &Arc<Core>, fresh: &[Event], since: Timestamp, offse
     remember(core, &me, before, new.iter().map(|id| id.to_hex())).await;
 
     // With everything else since you last looked, so a card is whole.
-    let mut all = core.stored_notifications(me, since).await;
+    let mut all = core.stored_notifications(me, seen).await;
     let have: HashSet<EventId> = all.iter().map(|e| e.id).collect();
     all.extend(fresh.into_iter().filter(|e| !have.contains(&e.id)));
     let rows: Vec<Row> = judged_rows(core, &FeedKind::Notifications, None, &all)
@@ -126,7 +127,7 @@ pub async fn for_news(core: &Arc<Core>, fresh: &[Event], since: Timestamp, offse
         .filter(|r| r.hidden.is_none() && r.notice.as_ref().is_some_and(|n| wants.takes(n.sort)))
         .collect();
     let mut cards = Notices::new(offset);
-    cards.apply(Update::Seen { me, at: since });
+    cards.apply(Update::Seen { me, at: seen });
     let cards: Vec<Row> = cards
         .apply(Update::Rows(rows))
         .into_iter()

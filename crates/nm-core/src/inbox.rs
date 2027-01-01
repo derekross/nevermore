@@ -172,9 +172,11 @@ impl Core {
         let mut batch: Vec<Event> = Vec::new();
         let stopped = stop.notified();
         tokio::pin!(stopped);
+        let mut look = tokio::time::interval(Duration::from_secs(30));
         loop {
             tokio::select! {
                 _ = &mut stopped => break,
+                _ = look.tick() => if self.account().await != Some(me) { break },
                 n = events.next() => match n {
                     Some(ClientNotification::Event { event, .. }) => batch.push(*event),
                     Some(ClientNotification::Shutdown) | None => break,

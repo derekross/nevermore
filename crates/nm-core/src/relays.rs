@@ -408,6 +408,21 @@ impl Core {
         tokio::spawn(async move { core.refresh_signer().await });
     }
 
+    /// Wake for one job in the background, a check or a reply from the
+    /// shade: true once a relay is connected and the signer can be reached
+    /// again. (`wake` doesn't wait for the signer, and what was signed in
+    /// that moment went into its dead connection.)
+    pub async fn wake_for_work(self: &Arc<Self>, within: Duration) -> bool {
+        if self.resting() || self.away.load(std::sync::atomic::Ordering::Relaxed) {
+            let rested = std::mem::take(&mut *self.rested.lock().expect("not poisoned"));
+            self.bring_back(true, &rested).await;
+            self.refresh_signer().await;
+        } else {
+            self.nudge().await;
+        }
+        self.connected_within(within).await
+    }
+
     /// A bunker is reached over relay connections of its own, which die in
     /// the same sleep and which nothing above remakes: the first thing
     /// signed after waking went into a dead connection and waited (a post

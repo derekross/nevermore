@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = answered,
                             title = { Text("Notifications?") },
-                            text = { Text("Nevermore can tell you about replies, mentions, zaps and messages. It checks about every 15 minutes, so they aren't instant. You choose which kinds in Settings › Posting & alerts.") },
+                            text = { Text("Nevermore can tell you about replies, mentions, zaps and messages. You choose which in Settings › Notifications.") },
                             confirmButton = { androidx.compose.material3.TextButton(onClick = { answered(); askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Turn on") } },
                             dismissButton = { androidx.compose.material3.TextButton(onClick = answered) { Text("Not now") } },
                         )
@@ -137,7 +137,9 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(NotifyWorker.OPEN)
         // From one of our own notifications, not another app's intent.
         if (intent.getStringExtra("token") != Engine.token(this)) return
-        if (id.length == 64 && id.all { it in "0123456789abcdef" }) Engine.asked.value = id
+        val note = id.length == 64 && id.all { it in "0123456789abcdef" }
+        val messages = id.startsWith("dm:") && id.drop(3).all { it in "0123456789abcdef," }
+        if (note || messages) Engine.asked.value = id
     }
 
     /** Wi-Fi to mobile data and back: the old connections are dead, so make new ones. */

@@ -152,7 +152,7 @@ fun AnswerBox(id: String) {
 }
 
 /** Reactions beyond a like. */
-/** The reactions you start with (yours are in Settings › Posting & alerts). */
+/** The reactions you start with (yours are in Settings › Posting). */
 val REACTIONS = listOf("❤️", "🤙", "🔥", "😂", "🫂", "👀")
 
 @OptIn(ExperimentalLayoutApi::class)

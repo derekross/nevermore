@@ -23,12 +23,7 @@ import uniffi.nm_mobile.Extras
  */
 class NotifyActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val card = intent.getBundleExtra(CARD)?.let { b ->
-            NotifyWorker.Companion.Card(
-                b.getString("id") ?: return@let null, b.getString("who") ?: "", b.getString("said") ?: "",
-                b.getString("sort") ?: "mention", b.getString("open") ?: return@let null, b.getLong("at"),
-            )
-        }
+        val card = intent.getBundleExtra(CARD)?.let { NotifyWorker.Companion.Card.from(it) }
         when (intent.action) {
             READ_ALL -> NotifyWorker.clearAll(context)
             READ -> card?.let { NotifyWorker.clear(context, it.number) }
@@ -64,11 +59,8 @@ class NotifyActions : BroadcastReceiver() {
             val intent = Intent(context, NotifyActions::class.java).setAction(action)
             if (card != null) {
                 // Each its own, or Android would hand every button the same notification.
-                intent.setData(Uri.parse("nevermore://notice/${card.id}"))
-                intent.putExtra(CARD, android.os.Bundle().apply {
-                    putString("id", card.id); putString("who", card.who); putString("said", card.said)
-                    putString("sort", card.sort); putString("open", card.open); putLong("at", card.at)
-                })
+                intent.setData(Uri.parse("nevermore://notice/${card.key}"))
+                intent.putExtra(CARD, card.bundle())
             }
             // Android writes what was typed into the reply's intent, so that one
             // must be changeable: said outright from Android 12, and simply not
@@ -96,9 +88,14 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         try {
             val core = Engine.core(context)
             if (core.account() == null && core.restoreSessionQuietly() == null) throw IllegalStateException("signed out")
-            // Relays that dropped while the app was away are tried again first.
-            runCatching { core.nudge() }
-            val sent = core.reply(card.id, text, emptyList(), Extras(null, emptyList(), -1))
+            // The relays and the signer, whose connections died while the app was away.
+            runCatching { core.wakeForWork() }
+            if (card.message) {
+                core.sendMessage(card.answer, text)
+                replied(context, card, text)
+                return Result.success()
+            }
+            val sent = core.reply(card.answer, text, emptyList(), Extras(null, emptyList(), -1))
             // Signed and saved by now. No relay took it: the app has been in the
             // background and its connections may be dead without knowing it.
             // Connect afresh and send it again, a few times.
@@ -111,10 +108,8 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 out = runCatching { core.broadcast(sent.id) }.getOrNull()?.substringBefore(' ')?.toIntOrNull()?.let { it > 0 } == true
             }
             if (out) {
-                // Not taken away by us: Android keeps a notification you've just
-                // answered on show if the app removes it. It says what you sent,
-                // then goes by itself.
-                NotifyWorker.post(context, card, "You replied: $text", quiet = true, leaveAfter = 6_000)
+                replied(context, card, text)
+                return Result.success()
             } else {
                 NotifyWorker.post(
                     context, card,
@@ -123,11 +118,24 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 )
             }
         } catch (e: Exception) {
+            if (BuildConfig.DEBUG) android.util.Log.w("nevermore", "reply from the shade: $e")
             // Your words aren't lost: they're shown, and Reply is still there.
             NotifyWorker.post(context, card, "Your reply wasn't sent: “$text”. Tap to open Nevermore and send it there.", quiet = true)
         }
         // It connected to send; off screen, it disconnects again.
         Engine.restIfAway()
         return Result.success()
+    }
+
+    /**
+     * Not taken away by us: Android keeps a notification you've just
+     * answered on show if the app removes it. It says what you sent, then
+     * goes by itself; the heading over it goes too if it was the last.
+     */
+    private suspend fun replied(context: Context, card: NotifyWorker.Companion.Card, text: String) {
+        NotifyWorker.post(context, card, "You replied: $text", quiet = true, leaveAfter = 6_000)
+        Engine.restIfAway()
+        delay(7_000)
+        NotifyWorker.clear(context, card.number)
     }
 }

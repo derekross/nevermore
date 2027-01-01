@@ -300,7 +300,7 @@ fun NoteCard(row: NoteRow, showContext: Boolean = true, refresh: () -> Unit = {}
                         // Hold for other reactions.
                         Act(Glyph.heart, "Like", short(likes.coerceAtLeast(0).toUInt()), isLiked, true, onLong = { reacting = true }, emoji = emoji, picture = picture, done = "liked") {
                             val like = !isLiked
-                            // A tap sends your first reaction (Settings › Posting & alerts).
+                            // A tap sends your first reaction (Settings › Posting).
                             val first = session.prefs?.reactions?.firstOrNull() ?: "+"
                             liked = if (like) first else ""
                             failed = ""

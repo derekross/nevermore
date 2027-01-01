@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Instant alerts, if you turn them on: a few connections stay open. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- To find a signer app on the phone (NIP-55, e.g. Amber). -->
     <queries>
         <intent>
@@ -76,6 +79,18 @@
         </provider>
         <!-- The "Reply" and "Mark as read" buttons on a notification. -->
         <receiver android:name=".NotifyActions" android:exported="false" />
+        <service android:name=".AlertService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Nostr has no push service: when you turn on instant alerts, the app keeps a connection to your relays to hear about messages and replies as they arrive." />
+        </service>
+        <!-- Instant alerts carry on after a restart or an update. -->
+        <receiver android:name=".AlertStart" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service android:name=".RoomService" android:exported="false"
             android:foregroundServiceType="mediaPlayback|microphone" />
     </application>
