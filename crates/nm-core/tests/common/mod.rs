@@ -24,8 +24,27 @@ pub fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
+/// Each test keeps its data in `nm-<name>-<process id>`, and /tmp is often
+/// memory: take away what runs that are over left behind.
+fn tidy() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if !std::path::Path::new("/proc/self").exists() {
+            return;
+        }
+        for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some((_, process)) = name.strip_prefix("nm-").and_then(|n| n.rsplit_once('-')) else { continue };
+            if process.parse::<u32>().is_ok() && !std::path::Path::new("/proc").join(process).exists() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    });
+}
+
 #[allow(clippy::zombie_processes)] // reaped in Relay::drop
 pub fn start_relay() -> Relay {
+    tidy();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_test_writer()

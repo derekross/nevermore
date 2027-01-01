@@ -29,6 +29,14 @@ dirs = "7"
 # Release builds: thin link-time optimisation across the crates, and no
 # debug info in the binary. Panics still unwind (an abort would turn any
 # task's panic into the whole app exiting across the Qt boundary).
+# Development builds and tests keep file and line numbers for a crash, not
+# everything a debugger could show: each of the forty test programs was
+# 360 MB with it, and linking many at once ran a 30 GB computer out of memory.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 strip = "debuginfo"

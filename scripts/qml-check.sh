@@ -37,6 +37,7 @@ fi
 
 echo "== offscreen launch"
 out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
 QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout 120 \
   "$bin" --ephemeral --relays=ws://127.0.0.1:1 --screenshot="$out/smoke.png" >"$out/log" 2>&1 || {
   cat "$out/log"; exit 1; }
