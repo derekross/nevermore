@@ -25,7 +25,7 @@ Item {
         spacing: 4
         Repeater {
             model: [ { key: "all", label: "All" }, { key: "replies", label: "Replies" }, { key: "mentions", label: "Mentions" },
-                     { key: "reactions", label: "Reactions" }, { key: "zaps", label: "Zaps" }, { key: "tagged", label: "Tagged" } ]
+                     { key: "reactions", label: "Reactions" }, { key: "zaps", label: "Zaps" } ]
             Chip {
                 id: chip
                 required property var modelData
@@ -36,7 +36,7 @@ Item {
                 text: modelData.label + (modelData.key === "zaps" && bar.n.sats > 0 ? " ⚡" + bar.brief(bar.n.sats) : count > 0 ? " " + bar.brief(count) : "")
                 ToolTip.visible: hovered && modelData.key !== "all"
                 ToolTip.delay: 500
-                ToolTip.text: modelData.key === "tagged" ? "Posts that only tag you" : "Last 24 hours"
+                ToolTip.text: "Last 24 hours"
                 onClicked: bar.pick(modelData.key)
             }
         }

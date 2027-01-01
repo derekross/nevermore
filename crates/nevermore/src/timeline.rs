@@ -44,7 +44,7 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "noticesChanged"]
         fn notices_changed(self: Pin<&mut Timeline>);
-        /// Notifications: show one sort (all, replies, mentions, reactions, zaps, tagged).
+        /// Notifications: show one sort (all, replies, mentions, reactions, zaps).
         #[qinvokable]
         #[cxx_name = "filterNotices"]
         fn filter_notices(self: Pin<&mut Timeline>, key: &QString);
@@ -844,7 +844,7 @@ impl qobject::Timeline {
             let counts = serde_json::json!({
                 "filter": n.filter().key(),
                 "replies": c.replies, "mentions": c.mentions, "reactions": c.reactions,
-                "zaps": c.zaps, "sats": c.sats, "tagged": c.tagged,
+                "zaps": c.zaps, "sats": c.sats,
             });
             (counts.to_string(), n.divider().map(|id| id.to_hex()).unwrap_or_default())
         };

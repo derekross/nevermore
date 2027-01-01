@@ -21,13 +21,11 @@ pub enum Filter {
     #[default]
     All,
     Replies,
-    /// Mentions and quotes.
+    /// Mentions, quotes, and posts that only tag you.
     Mentions,
     /// Likes and reposts.
     Reactions,
     Zaps,
-    /// What only tags you. Shown nowhere else.
-    Tagged,
 }
 
 impl Filter {
@@ -37,7 +35,6 @@ impl Filter {
             "mentions" => Self::Mentions,
             "reactions" => Self::Reactions,
             "zaps" => Self::Zaps,
-            "tagged" => Self::Tagged,
             _ => Self::All,
         }
     }
@@ -49,19 +46,27 @@ impl Filter {
             Self::Mentions => "mentions",
             Self::Reactions => "reactions",
             Self::Zaps => "zaps",
-            Self::Tagged => "tagged",
         }
     }
 
-    fn takes(self, sort: Sort) -> bool {
-        match self {
-            Self::All => sort != Sort::Tagged,
-            Self::Replies => sort == Sort::Reply,
-            Self::Mentions => matches!(sort, Sort::Mention | Sort::Quote | Sort::Vouch),
-            Self::Reactions => matches!(sort, Sort::Reaction | Sort::Repost),
-            Self::Zaps => sort == Sort::Zap,
-            Self::Tagged => sort == Sort::Tagged,
+    /// Which one a row is under. What only tags you is a mention, and a like
+    /// or zap of someone else's note that tags you is still a like or a zap.
+    fn of(r: &Row) -> Self {
+        match r.notice.as_ref().map_or(Sort::Mention, |n| n.sort) {
+            Sort::Reply => Self::Replies,
+            Sort::Mention | Sort::Quote | Sort::Vouch => Self::Mentions,
+            Sort::Reaction | Sort::Repost => Self::Reactions,
+            Sort::Zap => Self::Zaps,
+            Sort::Tagged => match doing(r).map(|d| d.did) {
+                None => Self::Mentions,
+                Some(Did::Zapped { .. }) => Self::Zaps,
+                Some(_) => Self::Reactions,
+            },
         }
+    }
+
+    fn takes(self, r: &Row) -> bool {
+        self == Self::All || self == Self::of(r)
     }
 }
 
@@ -73,7 +78,6 @@ pub struct Counts {
     pub reactions: u32,
     pub zaps: u32,
     pub sats: u64,
-    pub tagged: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -366,7 +370,7 @@ impl Notices {
         let mut groups: HashMap<EventId, Vec<&Row>> = HashMap::new();
         for r in self.rows.values() {
             let sort = r.notice.as_ref().map_or(Sort::Mention, |n| n.sort);
-            if !self.filter.takes(sort) {
+            if !self.filter.takes(r) {
                 continue;
             }
             if doing(r).is_none() {
@@ -459,14 +463,16 @@ impl Notices {
         let since = Timestamp::now().as_secs().saturating_sub(DAY as u64);
         let mut c = Counts::default();
         for r in self.rows.values().filter(|r| r.hidden.is_none() && r.created_at.as_secs() >= since) {
-            match r.notice.as_ref().map(|n| n.sort) {
-                Some(Sort::Reply) => c.replies += 1,
-                Some(Sort::Reaction | Sort::Repost) => c.reactions += 1,
-                Some(Sort::Zap) => {
+            match Filter::of(r) {
+                Filter::Replies => c.replies += 1,
+                Filter::Reactions => c.reactions += 1,
+                Filter::Zaps => {
                     c.zaps += 1;
-                    c.sats = c.sats.saturating_add(r.zap.as_ref().map_or(0, |(sats, _)| *sats));
+                    // (Not the sats of a zap to someone else.)
+                    if r.notice.as_ref().is_some_and(|n| n.sort == Sort::Zap) {
+                        c.sats = c.sats.saturating_add(r.zap.as_ref().map_or(0, |(sats, _)| *sats));
+                    }
                 }
-                Some(Sort::Tagged) => c.tagged += 1,
                 _ => c.mentions += 1,
             }
         }
@@ -585,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_picks_a_sort_and_tagged_stays_apart() {
+    fn the_filter_picks_a_sort_and_tagged_is_a_mention() {
         let w = World::new();
         let k = Keys::generate();
         let me = w.me.public_key().to_hex();
@@ -597,8 +603,10 @@ mod tests {
             w.does(&k, Kind::Reaction, "+", NOON),
         ]));
         let shown = |l: &List| l.rows.rows().len();
-        assert_eq!(shown(&list), 2);
-        for (filter, n) in [(Filter::Replies, 1), (Filter::Zaps, 0), (Filter::Tagged, 1), (Filter::All, 2)] {
+        assert_eq!(shown(&list), 3);
+        for (filter, n) in
+            [(Filter::Replies, 1), (Filter::Zaps, 0), (Filter::Mentions, 1), (Filter::Reactions, 1), (Filter::All, 3)]
+        {
             list.filter(filter);
             assert_eq!(shown(&list), n, "{filter:?}");
         }
@@ -629,7 +637,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_to_someone_else_moves_out_once_its_parent_is_here() {
+    fn a_reply_to_someone_else_turns_into_a_mention_once_its_parent_is_here() {
         let w = World::new();
         let (k, other) = (Keys::generate(), Keys::generate());
         let parent = event(&other, Kind::TextNote, "theirs", 900, &[]);
@@ -637,10 +645,11 @@ mod tests {
         let e = event(&k, Kind::TextNote, "no, you", NOON, &[["e", &parent.id.to_hex()], ["p", &me]]);
         let mut list = List::new(0);
         list.apply(Update::Rows(vec![w.row(&e)]));
-        assert_eq!(list.rows.rows().len(), 1, "unsure: shown");
+        list.filter(Filter::Replies);
+        assert_eq!(list.rows.rows().len(), 1, "unsure: a reply");
         list.apply(Update::Quotes([(parent.id, (other.public_key(), "theirs".to_string()))].into()));
         assert!(list.rows.rows().is_empty());
-        list.filter(Filter::Tagged);
+        list.filter(Filter::Mentions);
         assert_eq!(list.rows.rows().len(), 1);
     }
 

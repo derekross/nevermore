@@ -161,14 +161,13 @@ pub struct NoticeCard {
 /// Notifications: the last 24 hours by sort, and what's picked.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct NoticeBar {
-    /// all, replies, mentions, reactions, zaps or tagged.
+    /// all, replies, mentions, reactions or zaps.
     pub filter: String,
     pub replies: u32,
     pub mentions: u32,
     pub reactions: u32,
     pub zaps: u32,
     pub sats: u64,
-    pub tagged: u32,
     /// The key of the first row you had already seen, when there are newer
     /// ones above it ("" when not).
     pub earlier: String,
@@ -502,7 +501,6 @@ impl OpenColumn {
                 reactions: c.reactions,
                 zaps: c.zaps,
                 sats: c.sats,
-                tagged: c.tagged,
                 earlier: earlier.map(|id| id.to_hex()).unwrap_or_default(),
             }
         });
@@ -540,7 +538,7 @@ impl OpenColumn {
     }
 
     /// Notifications: show one sort (all, replies, mentions, reactions,
-    /// zaps, tagged).
+    /// zaps).
     pub fn filter_notices(&self, key: String) {
         {
             let mut held = self.state.lock().unwrap();

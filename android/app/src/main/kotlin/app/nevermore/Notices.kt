@@ -75,7 +75,6 @@ fun NoticeBarRow(bar: NoticeBar, pick: (String) -> Unit) {
         Triple("mentions", "Mentions", count(bar.mentions)),
         Triple("reactions", "Reactions", count(bar.reactions)),
         Triple("zaps", "Zaps", if (bar.sats > 0uL) " ⚡${brief(bar.sats.toLong())}" else count(bar.zaps)),
-        Triple("tagged", "Tagged", count(bar.tagged)),
     )
     Row(
         Modifier.fillMaxWidth().nestedScroll(ownSwipe).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
