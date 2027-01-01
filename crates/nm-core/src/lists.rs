@@ -106,6 +106,12 @@ impl Mutes {
         {
             return true;
         }
+        // A zap is its sender's doing, not the wallet service's.
+        if let Some(request) = crate::notices::zap_request(e)
+            && self.hides(&request)
+        {
+            return true;
+        }
         if !self.words.is_empty() {
             let text = e.content.to_lowercase();
             if self.words.iter().any(|w| !w.is_empty() && text.contains(w.as_str())) {

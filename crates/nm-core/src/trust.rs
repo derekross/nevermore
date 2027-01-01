@@ -248,13 +248,15 @@ impl Core {
         if policy.network_rule && !network_only {
             policy.min_rank = 0;
         }
+        // A zap is judged by who sent it, not the wallet service that signed.
+        let who = crate::notices::actor(event);
         let nspam_flag = self.nspam_flag(event).await;
         let mut t = self.trust.write().await;
         // A compromised key's posts from after the compromise: collapsed with
         // a warning, even if you follow it.
-        if let Some(since) = t.compromised.get(&event.pubkey)
+        if let Some(since) = t.compromised.get(&who)
             && since.is_none_or(|s| event.created_at >= s)
-            && !matches!(t.graph.score(&event.pubkey).hop, nm_trust::wot::Hop::Me)
+            && !matches!(t.graph.score(&who).hop, nm_trust::wot::Hop::Me)
         {
             return Verdict::Collapse(nm_trust::verdict::Reason::Compromised);
         }
@@ -263,18 +265,18 @@ impl Core {
             policy.min_rank = 0;
         }
         t.duplicates.observe(event);
-        let mut score = t.graph.score(&event.pubkey);
+        let mut score = t.graph.score(&who);
         // Outside your follows your graph knows little: TrustR's rank, or
         // else your NIP-85 providers', counts there (if it's higher).
-        let _ = Core::provider_rank(&mut t, &event.pubkey);
-        score.rank = t.card(&event.pubkey).rank;
+        let _ = Core::provider_rank(&mut t, &who);
+        score.rank = t.card(&who).rank;
         let facts = Facts {
             event,
             score,
-            safelisted: t.safelist.contains(&event.pubkey),
+            safelisted: t.safelist.contains(&who),
             muted: t.mutes.hides(event),
             // (Nor a flooder: people you follow are exempt, once they're known.)
-            flooding: t.ready && t.duplicates.is_flooding(&event.pubkey),
+            flooding: t.ready && t.duplicates.is_flooding(&who),
             parent_created_at,
             nspam_flag,
             pow_pass,
@@ -284,10 +286,10 @@ impl Core {
         if let Verdict::Collapse(reason) = &v
             && !matches!(reason, nm_trust::verdict::Reason::Compromised)
         {
-            if t.filtered.len() > 500 && !t.filtered.contains_key(&event.pubkey) {
+            if t.filtered.len() > 500 && !t.filtered.contains_key(&who) {
                 t.filtered.clear();
             }
-            let entry = t.filtered.entry(event.pubkey).or_insert_with(|| (reason.describe(), 0));
+            let entry = t.filtered.entry(who).or_insert_with(|| (reason.describe(), 0));
             entry.0 = reason.describe();
             entry.1 += 1;
         }

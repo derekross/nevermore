@@ -577,6 +577,12 @@ async fn json_capped<T: serde::de::DeserializeOwned>(r: reqwest::Response) -> Re
 static PROVIDERS: std::sync::LazyLock<tokio::sync::Mutex<std::collections::HashMap<PublicKey, Option<PublicKey>>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// Lightning servers that didn't answer, and when: not asked again for a
+/// minute, or every look at the bell would wait for each of them.
+static UNREACHED: std::sync::LazyLock<tokio::sync::Mutex<std::collections::HashMap<PublicKey, std::time::Instant>>> =
+    std::sync::LazyLock::new(Default::default);
+const ASK_AGAIN: Duration = Duration::from_secs(60);
+
 async fn remember_provider(recipient: PublicKey, key: Option<PublicKey>) {
     let mut known = PROVIDERS.lock().await;
     if known.len() >= 5_000 {
@@ -667,8 +673,17 @@ impl Core {
             PROVIDERS.lock().await.insert(*recipient, None);
             return Ok(None);
         }
+        if UNREACHED.lock().await.get(recipient).is_some_and(|at| at.elapsed() < ASK_AGAIN) {
+            return Err(());
+        }
         let http = crate::network::http_abroad().timeout(Duration::from_secs(5)).build().map_err(|_| ())?;
-        let params: PayParams = json_capped(http.get(endpoint).send().await.map_err(|_| ())?).await.map_err(|_| ())?;
+        let answer = async { json_capped::<PayParams>(http.get(endpoint).send().await.ok()?).await.ok() }.await;
+        let Some(params) = answer else {
+            let mut unreached = UNREACHED.lock().await;
+            unreached.retain(|_, at| at.elapsed() < ASK_AGAIN);
+            unreached.insert(*recipient, std::time::Instant::now());
+            return Err(());
+        };
         let key =
             params.allows_nostr.then_some(params.nostr_pubkey).flatten().and_then(|k| PublicKey::from_hex(&k).ok());
         remember_provider(*recipient, key).await;

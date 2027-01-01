@@ -287,7 +287,7 @@ impl Core {
     }
 }
 
-fn notification_filter(account: PublicKey) -> Filter {
+pub(crate) fn notification_filter(account: PublicKey) -> Filter {
     Filter::new().pubkey(account).kinds([
         Kind::TextNote,
         Kind::Comment,
@@ -548,26 +548,6 @@ impl Core {
     }
 
     /// Open a feed: build its filters and start the relay subscription.
-    /// How many notifications arrived after `since` (from the local store:
-    /// instant). Your own events, muted people and anything the column would
-    /// collapse don't count. Stops counting at 100.
-    pub async fn unread_notifications(&self, since: Timestamp) -> usize {
-        let Some(me) = self.account().await else { return 0 };
-        let filter = notification_filter(me).since(since + 1u64).limit(300);
-        let events = self.store.query(filter).await.unwrap_or_default();
-        let policy = FeedKind::Notifications.policy();
-        let mut n = 0;
-        for e in events.iter().filter(|e| e.pubkey != me) {
-            if matches!(self.judge(e, policy, None).await, nm_trust::verdict::Verdict::Show) {
-                n += 1;
-                if n >= 100 {
-                    break;
-                }
-            }
-        }
-        n
-    }
-
     pub async fn open_feed(self: &Arc<Self>, kind: FeedKind) -> Result<Feed, CoreError> {
         self.open_feed_as(kind, None).await
     }

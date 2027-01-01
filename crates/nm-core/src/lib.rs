@@ -43,6 +43,7 @@ pub mod nests;
 pub mod network;
 pub mod nip85;
 pub mod note_drafts;
+pub mod notices;
 pub mod polls;
 pub mod pow;
 mod prefs;
