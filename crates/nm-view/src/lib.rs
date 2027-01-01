@@ -9,6 +9,7 @@ pub mod content;
 pub mod emoji;
 pub mod kinds;
 pub mod markdown;
+pub mod notices;
 pub mod published;
 pub mod rows;
 pub mod state;

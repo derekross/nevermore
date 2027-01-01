@@ -133,6 +133,8 @@ Item {
                 Component { id: timelineComponent; Timeline {} }
 
                 title: detail.titleFor(spec)
+                notices: spec === "notifications"
+                onLooked: if (timeline) { timeline.looked(); Actions.checkNotifications() }
                 active: true
                 focusId: spec.startsWith("thread:") ? spec.slice(7) : ""
                 model: isGallery ? null : timeline

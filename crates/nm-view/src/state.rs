@@ -32,6 +32,8 @@ pub struct Rows {
     pub older_busy: bool,
     /// Nothing older was found last time: stop asking.
     pub older_done: bool,
+    /// What's kept is decided elsewhere (`notices`): don't trim here.
+    pub keep_all: bool,
 }
 
 impl Rows {
@@ -97,6 +99,15 @@ impl Rows {
                 self.older_busy = false;
                 self.older_done = added == 0;
             }
+            Update::OlderEnd { done } => {
+                self.older_busy = false;
+                self.older_done = done;
+            }
+            Update::Replace(rows) => {
+                self.remove(&rows.iter().map(|r| r.id).collect());
+                self.merge(rows);
+            }
+            Update::Seen { .. } => {}
             Update::Remove(ids) => self.remove(&ids),
             Update::Rejudge(verdicts) => {
                 for row in &mut self.rows {
@@ -144,7 +155,7 @@ impl Rows {
             } else {
                 self.rows.sort_by_key(|r| std::cmp::Reverse(key(r)));
             }
-            if self.rows.len() > MOST_ROWS && !self.ascending && !self.older_busy {
+            if self.rows.len() > MOST_ROWS && !self.keep_all && !self.ascending && !self.older_busy {
                 for row in self.rows.drain(KEEP_ROWS..) {
                     self.ids.remove(&row.id);
                     self.stats.remove(&row.target());

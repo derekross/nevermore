@@ -50,7 +50,7 @@ impl Mobile {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let wait = Duration::from_secs(u64::from(wait_secs.clamp(3, 60)));
         let fresh: Vec<Event> = core.notifications_since(Timestamp::from(since), wait).await;
-        let rows = nm_view::column::judged_rows(core, &kind, &fresh).await;
+        let rows = nm_view::column::judged_rows(core, &kind, None, &fresh).await;
         let authors: Vec<PublicKey> = rows.iter().map(|r| r.author).collect();
         let profiles = core.ensure_profiles(&authors).await;
         let name = |pk: &PublicKey| {

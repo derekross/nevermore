@@ -112,11 +112,15 @@ pub mod qobject {
         fn voice_level_changed(self: Pin<&mut Actions>);
         /// Watch the microphone's level (for the recording meter). Samples
         /// never leave this computer; only a loudness number reaches the UI.
-        /// Count notifications newer than `since` (unix seconds) into
-        /// unreadNotifications. Reads the local store only.
+        /// Count what's new since you last looked into unreadNotifications.
+        /// Reads the local store only.
         #[qinvokable]
         #[cxx_name = "checkNotifications"]
-        fn check_notifications(self: Pin<&mut Actions>, since: i64);
+        fn check_notifications(self: Pin<&mut Actions>);
+        /// You've looked at your notifications (the active account's).
+        #[qinvokable]
+        #[cxx_name = "sawNotifications"]
+        fn saw_notifications(self: Pin<&mut Actions>);
         #[qinvokable]
         #[cxx_name = "startVoiceLevel"]
         fn start_voice_level(self: Pin<&mut Actions>);
@@ -785,12 +789,22 @@ impl qobject::Actions {
         self.run("Event posted", false, move |core, _| async move { core.create_calendar_event(&draft).await });
     }
 
-    pub fn check_notifications(self: Pin<&mut Self>, since: i64) {
+    pub fn check_notifications(self: Pin<&mut Self>) {
+        self.count_notifications(false);
+    }
+
+    pub fn saw_notifications(self: Pin<&mut Self>) {
+        self.count_notifications(true);
+    }
+
+    fn count_notifications(self: Pin<&mut Self>, saw: bool) {
         let Some(core) = app::core() else { return };
         let qt = self.qt_thread();
         app::spawn(async move {
-            let n = core.unread_notifications(nm_core::nostr_sdk::prelude::Timestamp::from(since.max(0) as u64)).await
-                as i32;
+            if saw && let Some(me) = core.account().await {
+                core.mark_notices_seen(&me, nm_core::nostr_sdk::prelude::Timestamp::now()).await;
+            }
+            let n = core.unread_notices().await as i32;
             let _ = qt.queue(move |mut this| {
                 if this.unread_notifications != n {
                     this.as_mut().rust_mut().unread_notifications = n;

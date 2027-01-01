@@ -87,6 +87,11 @@ fn from_the_future(e: &Event) -> bool {
     e.created_at.as_secs() > Timestamp::now().as_secs() + CLOCK_SLACK
 }
 
+/// Could this be news to them: not their own doing, nor dated in the future?
+pub fn is_news(e: &Event, me: &PublicKey) -> bool {
+    e.pubkey != *me && !from_the_future(e)
+}
+
 /// The signed request inside a zap receipt (who zapped, and their words).
 pub fn zap_request(receipt: &Event) -> Option<Event> {
     if receipt.kind != Kind::ZapReceipt {
@@ -243,8 +248,7 @@ impl Core {
     pub async fn news_among(&self, me: &PublicKey, events: Vec<Event>) -> Vec<Notice> {
         let policy = FeedKind::Notifications.policy();
         let mutes = self.mutes().await;
-        let events: Vec<Event> =
-            events.into_iter().filter(|e| e.pubkey != *me && !from_the_future(e) && !mutes.hides(e)).collect();
+        let events: Vec<Event> = events.into_iter().filter(|e| is_news(e, me) && !mutes.hides(e)).collect();
         let parents: Vec<EventId> = events.iter().filter_map(|e| reply_parent(e).map(|p| p.id)).collect();
         let posted: HashMap<EventId, Timestamp> =
             self.stored(&parents).await.into_iter().map(|e| (e.id, e.created_at)).collect();

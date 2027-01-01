@@ -55,6 +55,13 @@ FocusScope {
     /// What `body` made, once it's loaded (null until then).
     readonly property alias bodyItem: bodyLoader.item
 
+    /// The Notifications column: a bar that picks the sort, cards you can
+    /// open up (by key, as cards move), and a line under what's new.
+    property bool notices: false
+    property var openCards: ({})
+    /// You've looked at what's here.
+    signal looked()
+
     signal replyRequested(var note)
     signal linkActivated(string link)
     /// It shows people TrustR trusts, and TrustR is off.
@@ -63,7 +70,7 @@ FocusScope {
     // The selected note, for keyboard actions: { id, author, content } or null.
     function currentNote() {
         const item = list.currentItem
-        return item && item.eventId.length > 0 ? { id: item.eventId, author: item.author, content: item.content, pubkey: item.pubkey } : null
+        return item && !item.isGroup && item.eventId.length > 0 ? { id: item.eventId, author: item.author, content: item.content, pubkey: item.pubkey } : null
     }
     /// React to (or take back the reaction on) the selected note; true if it could.
     function reactToCurrent() {
@@ -143,6 +150,8 @@ FocusScope {
             running: column.Window.window && column.Window.window.arg && column.Window.window.arg("scroll").length > 0
             onTriggered: list.contentY = list.originY + parseInt(column.Window.window.arg("scroll"))
         }
+        // Test hook (--opencards=1): every notification card opened up.
+        readonly property bool allOpen: column.notices && !!column.Window.window && !!column.Window.window.arg && column.Window.window.arg("opencards").length > 0
         Binding {
             when: bannerLoader.item !== null && bannerLoader.item.compact !== undefined
             target: bannerLoader.item
@@ -157,6 +166,23 @@ FocusScope {
         }
 
         Loader {
+            id: noticeBar
+            active: column.notices
+            visible: active
+            anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom; topMargin: 1 }
+            height: active && item ? item.implicitHeight : 0
+            sourceComponent: Component { NoticeBar { feed: list.model; onPicked: { list.positionViewAtBeginning(); fillUp.left = 10 } } }
+        }
+        // A sort with little in it doesn't fill the column, and what can't
+        // scroll never asks for more: look back a few pages.
+        Timer {
+            id: fillUp
+            property int left: 10
+            interval: 800; repeat: true
+            running: column.notices && column.showing && left > 0 && list.contentHeight < list.height
+            onTriggered: { left--; if (list.model && list.model.loadOlder) list.model.loadOlder() }
+        }
+        Loader {
             id: bodyLoader
             anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom; bottom: parent.bottom; topMargin: 1 }
             sourceComponent: column.body
@@ -165,7 +191,7 @@ FocusScope {
         ListView {
             id: list
             visible: column.body === null
-            anchors { left: parent.left; right: parent.right; top: bannerLoader.bottom; bottom: parent.bottom
+            anchors { left: parent.left; right: parent.right; top: noticeBar.active ? noticeBar.bottom : bannerLoader.bottom; bottom: parent.bottom
                       topMargin: 1; leftMargin: frame.border.width; rightMargin: frame.border.width; bottomMargin: frame.border.width }
             clip: true
             reuseItems: true
@@ -174,6 +200,7 @@ FocusScope {
             highlightMoveDuration: 120
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            onMovementEnded: if (column.notices) column.looked()
             // Two screens from the bottom: fetch the page before (it's
             // ignored while one is loading or once the feed runs out).
             onContentYChanged: {
@@ -209,6 +236,11 @@ FocusScope {
                 stats: model.stats
                 reactionImage: model.reactionImage
                 feed: list.model
+                group: model.group
+                rowKey: model.rowKey
+                opened: column.openCards[model.rowKey] === true || frame.allOpen
+                onOpenToggled: { const o = Object.assign({}, column.openCards); o[rowKey] = !opened; column.openCards = o }
+                earlier: column.notices && !!list.model && list.model.divider === model.rowKey
                 showContext: column.focusId.length === 0
                 focused: column.focusId.length > 0 && index === column.focusIndex
                 threadAbove: column.focusIndex > 0 && index > 0 && index <= column.focusIndex
@@ -220,7 +252,7 @@ FocusScope {
                 html: model.html
                 images: model.images
                 autoload: model.autoload
-                onLinkActivated: (link) => column.linkActivated(link)
+                onLinkActivated: (link) => { if (column.notices) column.looked(); column.linkActivated(link) }
                 onReplyRequested: column.replyRequested({ id: eventId, author: author, content: content, pubkey: pubkey })
                 width: ListView.view.width
                 current: column.active && ListView.isCurrentItem

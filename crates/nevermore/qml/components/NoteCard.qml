@@ -60,11 +60,23 @@ Item {
     property bool threadAbove: false
     property bool threadBelow: false
 
-    readonly property int headerHeight: repostedBy.length > 0 ? 22 : 0
+    /// Notifications: several likes, reposts and zaps of one note (JSON, ""
+    /// for a note of its own), its key in the list, and whether it's opened up.
+    property string group: ""
+    property string rowKey: ""
+    property bool opened: false
+    readonly property bool isGroup: group.length > 0
+    signal openToggled()
+    /// Everything from here down you had already seen: a line over it.
+    property bool earlier: false
+    readonly property int lineHeight: earlier ? 26 : 0
+
+    readonly property int headerHeight: (repostedBy.length > 0 ? 22 : 0) + lineHeight
     // Reply, boost, like, zap: on anything posted (notes, highlights,
     // pictures, polls…), not on activity rows (likes, bare reposts, zaps).
     readonly property bool hasActions: eventId.length > 0 && (action === "" || [6, 7, 16, 9735].indexOf(kind) < 0)
-    implicitHeight: collapsed ? collapsedRow.implicitHeight + 20
+    implicitHeight: collapsed ? collapsedRow.implicitHeight + 20 + lineHeight
+                              : isGroup ? (groupLoader.item ? groupLoader.item.implicitHeight : 0) + lineHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
                               : Math.max(body.implicitHeight, 44) + headerHeight + (Skin.chrome === "floatingRail" ? 28 : 32)
 
     /// The column's model (a Timeline): asked for this note's counts.
@@ -116,6 +128,7 @@ Item {
         // Opens the thread; taps on links and buttons are handled by them first.
         // Articles open in the reader; everything else in its thread.
         onTapped: {
+            if (card.isGroup) { card.openToggled(); return }
             if (card.eventId.length === 0) return
             // Streams and rooms open their own view.
             const info = card.kindCard.length > 0 ? JSON.parse(card.kindCard) : null
@@ -124,9 +137,17 @@ Item {
         }
     }
 
+    Row {
+        visible: card.earlier
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 16; rightMargin: 16; topMargin: 6 }
+        spacing: 8
+        Text { id: earlierText; textFormat: Text.PlainText; text: "Earlier"; color: Skin.accent; font.family: Skin.bodyFont; font.pixelSize: 12 }
+        Rectangle { width: parent.width - earlierText.width - 8; height: 1; color: Skin.accent; opacity: 0.6; anchors.verticalCenter: earlierText.verticalCenter }
+    }
     Rectangle {
         anchors.fill: parent
         anchors.margins: Skin.chrome === "floatingRail" ? 6 : 0
+        anchors.topMargin: card.lineHeight + (Skin.chrome === "floatingRail" ? 6 : 0)
         radius: Skin.chrome === "floatingRail" ? 16 : 0
         color: card.current ? Skin.surfaceRaised
              : Skin.chrome === "floatingRail" ? Qt.rgba(1, 1, 1, 0.05) : "transparent"
@@ -143,7 +164,7 @@ Item {
     RowLayout {
         id: collapsedRow
         visible: card.collapsed
-        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 12 }
+        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; verticalCenterOffset: card.lineHeight / 2; leftMargin: 16; rightMargin: 12 }
         spacing: 8
         Text {
             Layout.fillWidth: true
@@ -174,7 +195,7 @@ Item {
     // "↻ Name reposted" above the original note.
     Text {
         visible: card.repostedBy.length > 0 && !card.collapsed
-        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 66; rightMargin: 16; topMargin: 10 }
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 66; rightMargin: 16; topMargin: 10 + card.lineHeight }
         text: "↻  " + card.repostedBy + " reposted"
         textFormat: Text.PlainText
         elide: Text.ElideRight
@@ -207,7 +228,7 @@ Item {
     Repeater {
         model: [card.pubkey]
         Avatar {
-            visible: !card.collapsed
+            visible: !card.collapsed && !card.isGroup
             x: 16
             y: 16 + card.headerHeight
             size: 40
@@ -219,9 +240,28 @@ Item {
         }
     }
 
+    Loader {
+        id: groupLoader
+        active: card.isGroup
+        visible: !card.collapsed
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16; topMargin: card.lineHeight + 16 }
+        sourceComponent: Component {
+            NoticeCard {
+                group: card.group
+                rowKey: card.rowKey
+                feed: card.feed
+                age: card.age
+                context: card.context
+                open: card.opened
+                onLinkActivated: (link) => card.linkActivated(link)
+                onToggled: card.openToggled()
+            }
+        }
+    }
+
     ColumnLayout {
         id: body
-        visible: !card.collapsed
+        visible: !card.collapsed && !card.isGroup
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16; leftMargin: 66; topMargin: 16 + card.headerHeight }
         spacing: 6
 

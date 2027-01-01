@@ -75,7 +75,7 @@ Window {
             if (Session.state === "signedIn" && root.arg("dashboard").length > 0) dashboardHookTimer.start()
             // Test hook: open a custom column spec (JSON) in the detail column.
             if (Session.state === "signedIn" && root.arg("spec").length > 0) detail.stack = ["spec:" + root.arg("spec")]
-            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|assistant$|drafts$)/.test(root.arg("open"))) root.openLink(root.arg("open"))
+            if (Session.state === "signedIn" && /^((profile|thread|article|search|dm|live|assistant):|bookmarks$|messages$|notifications$|assistant$|drafts$)/.test(root.arg("open"))) root.openLink(root.arg("open"))
             // Test hook: --open=compose with --type=… then --closeafter=ms closes
             // the composer (keeping a draft); --open=drafts lists them.
             if (Session.state === "signedIn" && root.arg("closeafter").length > 0) { closeAfter.interval = parseInt(root.arg("closeafter")); closeAfter.start() }
@@ -88,8 +88,10 @@ Window {
     readonly property var deckList: Decks.decksJson.length > 0 ? JSON.parse(Decks.decksJson) : []
     // Notifications: the bell jumps to your Notifications column if the deck
     // has one, else opens them in the side panel. Either way they're seen.
-    Settings { id: seenStore; category: "notifications"; property real seenAt: 0 }
-    function markNotificationsSeen() { seenStore.seenAt = Math.floor(Date.now() / 1000); Actions.checkNotifications(seenStore.seenAt) }
+    function markNotificationsSeen() {
+        for (const k in timelines) if (k.endsWith("|notifications") && k.indexOf("|as:") < 0) timelines[k].looked()
+        Actions.sawNotifications()
+    }
     function showNotifications() {
         let at = -1
         for (let i = 0; i < deckModel.count; i++) if (deckModel.get(i).key === "notifications") { at = i; break }
@@ -100,11 +102,7 @@ Window {
     Timer {
         interval: 20000; repeat: true; triggeredOnStart: true
         running: Session.state === "signedIn"
-        onTriggered: {
-            // First run ever: start counting from now, not from the beginning.
-            if (seenStore.seenAt === 0) seenStore.seenAt = Math.floor(Date.now() / 1000)
-            Actions.checkNotifications(seenStore.seenAt)
-        }
+        onTriggered: Actions.checkNotifications()
     }
     // Columns' timelines outlive the deck view: switching decks only swaps
     // which columns are shown, so a deck you come back to is already loaded
@@ -394,6 +392,8 @@ Window {
                     }
                     onReplyRequested: (note) => composer.replyToNote(note)
                     onLinkActivated: (link) => root.openLink(link)
+                    notices: key === "notifications" || key.endsWith("|notifications")
+                    onLooked: { model.looked(); Actions.checkNotifications() }
                     needsTrustr: account.length === 0 && key.indexOf('"$trustr"') >= 0 && root.trustrOff
                     onOpenTrust: { settingsPanel.it().tab = "trust"; settingsPanel.open() }
                     titleActions: Component {
@@ -517,7 +517,7 @@ Window {
         if (link.startsWith("assistant:")) { lenore.ask(link.slice(10)); return }
         if (link.startsWith("nostr:") || link.startsWith("hashtag:")
             || link.startsWith("profile:") || link.startsWith("thread:") || link.startsWith("article:") || link.startsWith("search:") || link.startsWith("dm:") || link.startsWith("live:") || link.startsWith("assistant")
-            || link === "bookmarks" || link === "messages" || link === "drafts") detail.open(link)
+            || link === "bookmarks" || link === "messages" || link === "drafts" || link === "notifications") detail.open(link)
         // njump and live stream pages open here too; others in your browser.
         else if (link.startsWith("https://") || link.startsWith("http://")) detail.open(link)
     }

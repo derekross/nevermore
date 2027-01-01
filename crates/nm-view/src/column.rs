@@ -32,6 +32,18 @@ pub enum Update {
     Rows(Vec<Row>),
     /// The page asked for by scrolling back (empty: there's nothing older).
     Older(Vec<Row>),
+    /// That page was the last (`done`), or there may be more: sent in place
+    /// of `Older` where a page's rows aren't shown one for one.
+    OlderEnd {
+        done: bool,
+    },
+    /// Rows already shown that changed; one with a new time moves.
+    Replace(Vec<Row>),
+    /// Notifications: whose they are, and when they last looked.
+    Seen {
+        me: PublicKey,
+        at: Timestamp,
+    },
     /// Rows to drop (muted, or no longer fitting the column).
     Remove(HashSet<EventId>),
     /// New collapse reasons after the web of trust changed.
@@ -82,7 +94,7 @@ pub async fn feed<S: Sink>(
     // (Finding the notes above it can take a while, if someone lost one.)
     if let FeedKind::Thread(id) = &kind {
         let stored = core.stored_thread(*id).await;
-        let rows = judged_rows(&core, &kind, &stored).await;
+        let rows = judged_rows(&core, &kind, pinned, &stored).await;
         if !rows.is_empty() {
             let (rows, names, wants) = paint_prep(&core, rows).await;
             let trusted = core.media_trusted().await;
@@ -152,6 +164,15 @@ async fn follow<S: Sink>(
         }
     };
 
+    if kind == FeedKind::Notifications
+        && let Some(me) = match pinned {
+            Some(pk) => Some(pk),
+            None => core.account().await,
+        }
+    {
+        sink.send(vec![Update::Seen { me, at: core.notices_seen(&me).await }]);
+    }
+
     // Paint from the store right away: the first screenful, then the
     // rest of the page. Profiles stored from here on reach the live
     // loop below (it subscribed before this read), so names fill in
@@ -167,7 +188,7 @@ async fn follow<S: Sink>(
         }
         None => core.media_trusted().await,
     };
-    let first = judged_rows(&core, &kind, &page).await;
+    let first = judged_rows(&core, &kind, pinned, &page).await;
     // What's shown (and what rows are about), to look up deletions
     // of, and to drop when they're deleted.
     let mut shown: HashSet<EventId> = HashSet::new();
@@ -213,7 +234,7 @@ async fn follow<S: Sink>(
         }
     }
     if !rest.is_empty() {
-        let rows = judged_rows(&core, &kind, &rest).await;
+        let rows = judged_rows(&core, &kind, pinned, &rest).await;
         track(&rows, &mut shown, &mut lookups);
         let (rows, names, wants) = paint_prep(&core, rows).await;
         sink.send(vec![Update::Names(names), Update::Rows(rows)]);
@@ -248,7 +269,7 @@ async fn follow<S: Sink>(
                     core.fetch_older(&feed, until).await;
                     page = core.feed_page(&feed, Some(until), OLDER_PAGE).await;
                 }
-                let rows = judged_rows(&core, &kind, &page).await;
+                let rows = judged_rows(&core, &kind, pinned, &page).await;
                 track(&rows, &mut shown, &mut lookups);
                 watched.add(std::mem::take(&mut lookups));
                 let (rows, names, wants) = paint_prep(&core, rows).await;
@@ -337,7 +358,7 @@ async fn follow<S: Sink>(
         }
         let profiles: Vec<Event> = batch.iter().filter(|e| e.kind == Kind::Metadata).cloned().collect();
         let matching: Vec<Event> = batch.iter().filter(|e| feed.matches(e)).cloned().collect();
-        let fresh: Vec<Row> = judged_rows(&core, &kind, &matching).await;
+        let fresh: Vec<Row> = judged_rows(&core, &kind, pinned, &matching).await;
         if !fresh.is_empty() {
             track(&fresh, &mut shown, &mut lookups);
             watched.add(std::mem::take(&mut lookups));
@@ -408,8 +429,24 @@ impl Around {
 
 /// Rows for events, judged by the trust layer for this column. Muted authors
 /// are dropped; collapsed ones carry their reason.
-pub async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, events: &[Event]) -> Vec<Row> {
+/// `pinned`: the account it's for, if not the active one.
+pub async fn judged_rows(
+    core: &std::sync::Arc<nm_core::Core>,
+    kind: &FeedKind,
+    pinned: Option<PublicKey>,
+    events: &[Event],
+) -> Vec<Row> {
     let policy = kind.policy();
+    // Notifications: only what's news to the account, and which sort it is.
+    let me = match (kind, pinned) {
+        (FeedKind::Notifications, Some(pk)) => Some(pk),
+        (FeedKind::Notifications, None) => core.account().await,
+        _ => None,
+    };
+    let mut sorts: HashMap<EventId, nm_core::notices::Sorted> = match &me {
+        Some(me) => events.iter().map(|e| e.id).zip(core.sort_notices(me, events).await).collect(),
+        None => HashMap::new(),
+    };
     // Filters that need counts or trust, and the rank for sorted columns.
     let ranks = match kind {
         FeedKind::Spec(spec) => Some(core.arrange(spec, events).await),
@@ -419,6 +456,9 @@ pub async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, 
     let around = Around::of(core, policy, events).await;
     let mut out = Vec::with_capacity(events.len());
     for e in events {
+        if me.is_some_and(|me| !nm_core::notices::is_news(e, &me)) {
+            continue;
+        }
         let rank = match &ranks {
             Some(ranks) => match ranks.get(&e.id) {
                 Some(rank) => *rank,
@@ -438,6 +478,7 @@ pub async fn judged_rows(core: &std::sync::Arc<nm_core::Core>, kind: &FeedKind, 
         };
         r.rank = rank;
         r.hidden = hidden;
+        r.notice = sorts.remove(&e.id);
         out.push(r);
     }
     out
@@ -458,7 +499,9 @@ async fn verdict_for(
     if original.is_some_and(|o| mutes.hides(o)) {
         return None;
     }
-    let mut hidden = match core.judge(original.unwrap_or(e), policy, parent_at).await {
+    // (In Notifications it's the reposter who's judged: the note is yours.)
+    let shown = original.filter(|_| !policy.network_rule).unwrap_or(e);
+    let mut hidden = match core.judge(shown, policy, parent_at).await {
         Verdict::Hide => return None,
         Verdict::Show => None,
         Verdict::Collapse(reason) => Some(reason.describe()),

@@ -30,11 +30,31 @@ pub mod qobject {
         #[qml_element]
         #[qproperty(bool, loading, READ, NOTIFY = status_changed)]
         #[qproperty(QString, status, READ, NOTIFY = status_changed)]
+        /// Notifications: the last 24 hours by sort, as JSON ("" elsewhere).
+        #[qproperty(QString, notice_counts, cxx_name = "noticeCounts", READ, NOTIFY = notices_changed)]
+        /// Notifications: the `rowKey` of the first row you had already
+        /// seen, when there are newer ones above it.
+        #[qproperty(QString, divider, READ, NOTIFY = notices_changed)]
         type Timeline = super::TimelineRust;
 
         #[qsignal]
         #[cxx_name = "statusChanged"]
         fn status_changed(self: Pin<&mut Timeline>);
+
+        #[qsignal]
+        #[cxx_name = "noticesChanged"]
+        fn notices_changed(self: Pin<&mut Timeline>);
+        /// Notifications: show one sort (all, replies, mentions, reactions, zaps, tagged).
+        #[qinvokable]
+        #[cxx_name = "filterNotices"]
+        fn filter_notices(self: Pin<&mut Timeline>, key: &QString);
+        /// Notifications: you've looked at what's here.
+        #[qinvokable]
+        fn looked(self: Pin<&mut Timeline>);
+        /// Notifications: a card (by `rowKey`) with everyone on it, as JSON.
+        #[qinvokable]
+        #[cxx_name = "groupPeople"]
+        fn group_people(self: &Timeline, key: &QString) -> QString;
 
         /// Start the feed: "following", "notifications" or "articles".
         #[qinvokable]
@@ -151,6 +171,10 @@ const ROLE_INVOICES: i32 = 0x0118;
 const ROLE_ARTICLES: i32 = 0x0119;
 /// For each of `videos`, its width / height where the note states it (0 where it doesn't), comma-separated.
 const ROLE_VIDEO_SHAPES: i32 = 0x011a;
+/// The row's own id (two cards can be about one note).
+const ROLE_ROW_KEY: i32 = 0x011b;
+/// Notifications: a card of likes, reposts and zaps (see `group_json`), or "".
+const ROLE_GROUP: i32 = 0x011c;
 
 pub struct TimelineRust {
     loading: bool,
@@ -177,6 +201,12 @@ pub struct TimelineRust {
     /// Counts by note (the original, for reposts), as JSON for QML.
     stats: HashMap<EventId, String>,
     stats_tx: Option<tokio::sync::mpsc::UnboundedSender<(EventId, bool)>>,
+    /// The Notifications column's grouping and filter.
+    notices: Option<nm_view::notices::Notices>,
+    notice_counts: QString,
+    divider: QString,
+    /// Whose notifications these are.
+    account: Option<PublicKey>,
 }
 
 impl Default for TimelineRust {
@@ -198,6 +228,10 @@ impl Default for TimelineRust {
             older_at: None,
             stats: HashMap::new(),
             stats_tx: None,
+            notices: None,
+            notice_counts: QString::default(),
+            divider: QString::default(),
+            account: None,
         }
     }
 }
@@ -260,6 +294,7 @@ impl qobject::Timeline {
         const READING_BACK: std::time::Duration = std::time::Duration::from_secs(30 * 60);
         if self.rows.len() <= MOST_ROWS
             || self.ascending
+            || self.notices.is_some()
             || self.older_busy
             || self.older_at.is_some_and(|at| at.elapsed() < READING_BACK)
         {
@@ -284,9 +319,11 @@ impl qobject::Timeline {
             return;
         }
         // Ranked columns aren't in time order: page back from the oldest row.
-        let (Some(tx), Some(oldest)) = (self.older_tx.clone(), self.rows.iter().map(|r| r.created_at).min()) else {
-            return;
+        let oldest = match &self.notices {
+            Some(n) => n.oldest(),
+            None => self.rows.iter().map(|r| r.created_at).min(),
         };
+        let (Some(tx), Some(oldest)) = (self.older_tx.clone(), oldest) else { return };
         if tx.send(oldest).is_ok() {
             let mut r = self.as_mut().rust_mut();
             r.older_busy = true;
@@ -338,6 +375,7 @@ impl qobject::Timeline {
             .filter(|(_, r)| {
                 std::iter::once(&r.author)
                     .chain(r.articles.iter().map(|(at, _)| &at.public_key))
+                    .chain(r.group.iter().flat_map(|g| g.doings.iter().map(|d| &d.who)))
                     .any(|pk| trusted.contains(pk) != self.trusted.contains(pk))
             })
             .map(|(i, _)| i as i32)
@@ -346,6 +384,7 @@ impl qobject::Timeline {
         let mut roles = QVector::<i32>::default();
         roles.append(ROLE_AUTOLOAD);
         roles.append(ROLE_ARTICLES);
+        roles.append(ROLE_GROUP);
         for i in changed {
             let idx = self.index(i, 0, &QModelIndex::default());
             self.as_mut().data_changed(&idx, &idx, &roles);
@@ -501,6 +540,7 @@ impl qobject::Timeline {
                     // profile that arrived, whoever's it was.)
                     || r.context.as_ref().is_some_and(|c| c.found.as_ref().is_some_and(|(pk, _)| who.contains_key(pk)))
                     || r.reply_to.is_some_and(|pk| names.contains_key(&pk))
+                    || r.group.as_ref().is_some_and(|g| g.has(|pk| who.contains_key(pk)))
             })
             .map(|(i, _)| i as i32)
             .collect();
@@ -514,6 +554,7 @@ impl qobject::Timeline {
         roles.append(ROLE_REPLY_TO);
         roles.append(ROLE_AVATAR);
         roles.append(ROLE_REPOSTED_BY);
+        roles.append(ROLE_GROUP);
         // Neighbouring rows go out as one change.
         let mut runs: Vec<(i32, i32)> = Vec::new();
         for i in touched {
@@ -580,6 +621,10 @@ impl qobject::Timeline {
             let mut r = self.as_mut().rust_mut();
             r.started = true;
             r.ascending = kind.ascending();
+            if kind == FeedKind::Notifications {
+                let offset = cxx_qt_lib::QDateTime::current_date_time().offset_from_utc() as i64;
+                r.notices = Some(nm_view::notices::Notices::new(offset));
+            }
         }
         let (older_tx, older_rx) = tokio::sync::mpsc::unbounded_channel::<Timestamp>();
         self.as_mut().rust_mut().older_tx = Some(older_tx);
@@ -675,6 +720,11 @@ impl qobject::Timeline {
                 }
                 None => s(""),
             },
+            ROLE_ROW_KEY => s(&r.id.to_hex()),
+            ROLE_GROUP => match &r.group {
+                Some(g) => s(&self.group_json(g, SHOWN_FACES).to_string()),
+                None => s(""),
+            },
             ROLE_ARTICLES if r.articles.is_empty() => s("[]"),
             ROLE_ARTICLES => {
                 let name = |pk: &PublicKey| self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk));
@@ -738,6 +788,8 @@ impl qobject::Timeline {
         roles.insert(ROLE_SHAPE, QByteArray::from("shape"));
         roles.insert(ROLE_REPOSTED_BY, QByteArray::from("repostedBy"));
         roles.insert(ROLE_INVOICES, QByteArray::from("invoices"));
+        roles.insert(ROLE_ROW_KEY, QByteArray::from("rowKey"));
+        roles.insert(ROLE_GROUP, QByteArray::from("group"));
         roles
     }
 
@@ -754,17 +806,148 @@ impl nm_view::column::Sink for QtSink {
     fn send(&self, batch: Vec<Update>) -> bool {
         self.0
             .queue(move |mut this| {
-                for update in batch {
-                    this.as_mut().apply(update);
-                }
+                this.as_mut().take_batch(batch);
             })
             .is_ok()
     }
 }
 
+/// Faces on a card before it's opened up.
+const SHOWN_FACES: usize = 8;
+/// People listed in one that is (a note can have thousands of likes).
+const LISTED: usize = 300;
+
 impl qobject::Timeline {
-    fn apply(self: Pin<&mut Self>, update: Update) {
+    /// Notifications go through the grouping first.
+    fn take_batch(mut self: Pin<&mut Self>, batch: Vec<Update>) {
+        for update in batch {
+            if let Update::Seen { me, .. } = &update {
+                self.as_mut().rust_mut().account = Some(*me);
+            }
+            let grouped = match self.as_mut().rust_mut().notices.as_mut() {
+                Some(n) => n.apply(update),
+                None => vec![update],
+            };
+            for u in grouped {
+                self.as_mut().apply(u);
+            }
+        }
+        self.notices_moved();
+    }
+
+    /// Counts and the line between new and old, when they changed.
+    fn notices_moved(mut self: Pin<&mut Self>) {
+        let (counts, divider) = {
+            let mut r = self.as_mut().rust_mut();
+            let Some(n) = r.notices.as_mut() else { return };
+            let c = n.counts();
+            let counts = serde_json::json!({
+                "filter": n.filter().key(),
+                "replies": c.replies, "mentions": c.mentions, "reactions": c.reactions,
+                "zaps": c.zaps, "sats": c.sats, "tagged": c.tagged,
+            });
+            (counts.to_string(), n.divider().map(|id| id.to_hex()).unwrap_or_default())
+        };
+        let (counts, divider) = (QString::from(&counts), QString::from(&divider));
+        if counts != self.notice_counts || divider != self.divider {
+            let mut r = self.as_mut().rust_mut();
+            r.notice_counts = counts;
+            r.divider = divider;
+            self.notices_changed();
+        }
+    }
+
+    pub fn filter_notices(mut self: Pin<&mut Self>, key: &QString) {
+        let filter = nm_view::notices::Filter::parse(&key.to_string());
+        let updates = match self.as_mut().rust_mut().notices.as_mut() {
+            Some(n) => n.set_filter(filter),
+            None => return,
+        };
+        for u in updates {
+            self.as_mut().apply(u);
+        }
+        self.notices_moved();
+    }
+
+    pub fn looked(mut self: Pin<&mut Self>) {
+        let now = Timestamp::now();
+        if let Some(n) = self.as_mut().rust_mut().notices.as_mut() {
+            n.looked(now);
+        }
+        let (Some(core), Some(me)) = (app::core(), self.account) else { return };
+        app::spawn(async move { core.mark_notices_seen(&me, now).await });
+        self.notices_moved();
+    }
+
+    pub fn group_people(&self, key: &QString) -> QString {
+        let key = key.to_string();
+        let group = self.rows.iter().find(|r| r.id.to_hex() == key).and_then(|r| r.group.as_ref());
+        QString::from(&group.map(|g| self.group_json(g, LISTED).to_string()).unwrap_or_default())
+    }
+
+    /// A card for QML: {who, did, sats, faces: [[face, image, n]], count,
+    /// people: [{pubkey, name, avatar, shape, load, face, image, reposted, sats, words, age}]}.
+    /// `people` has everyone once, then, opened up, everything they did.
+    fn group_json(&self, g: &nm_view::notices::Group, most: usize) -> serde_json::Value {
+        use nm_view::notices::Did;
+        let name = |pk: &PublicKey| self.names.get(pk).cloned().unwrap_or_else(|| short_npub(pk));
+        let h = g.headline(name);
+        let now = Timestamp::now();
+        let mut once = HashSet::new();
+        let people: Vec<serde_json::Value> = g
+            .doings
+            .iter()
+            .filter(|d| most > SHOWN_FACES || once.insert(d.who))
+            .take(most)
+            .map(|d| {
+                let (face, image, sats, words) = match &d.did {
+                    Did::Reacted { face, image } => (face.as_str(), image.as_deref().unwrap_or(""), 0, ""),
+                    Did::Reposted => ("", "", 0, ""),
+                    Did::Zapped { sats, words } => ("", "", *sats, words.as_str()),
+                };
+                serde_json::json!({
+                    "pubkey": d.who.to_hex(), "name": name(&d.who),
+                    "avatar": self.pictures.get(&d.who).map(String::as_str).unwrap_or(""),
+                    "shape": self.shapes.get(&d.who).map(String::as_str).unwrap_or(""),
+                    "load": self.trusted.contains(&d.who),
+                    "face": face, "image": image, "sats": sats, "words": words,
+                    "reposted": d.did == Did::Reposted, "zapped": matches!(d.did, Did::Zapped { .. }),
+                    "age": age(d.at, now),
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "who": h.who, "did": h.did, "sats": h.sats, "faces": h.faces,
+            "count": g.doings.len(), "everyone": g.people().len(), "people": people,
+        })
+    }
+
+    /// Rows that changed: in place, or moved if their time did.
+    fn replace(mut self: Pin<&mut Self>, rows: Vec<Row>) {
+        let mut moved = Vec::new();
+        for row in rows {
+            match self.rows.iter().position(|r| r.id == row.id) {
+                Some(i) if self.rows[i].created_at == row.created_at => {
+                    self.as_mut().rust_mut().rows[i] = row;
+                    let idx = self.index(i as i32, 0, &QModelIndex::default());
+                    self.as_mut().data_changed(&idx, &idx, &Default::default());
+                }
+                _ => moved.push(row),
+            }
+        }
+        self.as_mut().remove_rows(&moved.iter().map(|r| r.id).collect());
+        self.merge(moved);
+    }
+
+    fn apply(mut self: Pin<&mut Self>, update: Update) {
         match update {
+            Update::Seen { .. } => {}
+            Update::Replace(rows) => self.replace(rows),
+            Update::OlderEnd { done } => {
+                let mut r = self.as_mut().rust_mut();
+                r.older_busy = false;
+                r.older_done = done;
+            }
             Update::Restart => self.restart(),
             Update::Status { loading, text } => self.set_status(loading, &text),
             Update::Trusted(trusted) => self.set_trusted(trusted),

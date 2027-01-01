@@ -33,6 +33,8 @@ const QML: &[&str] = &[
     "qml/components/NoteCard.qml",
     "qml/components/PeopleList.qml",
     "qml/components/Notice.qml",
+    "qml/components/NoticeBar.qml",
+    "qml/components/NoticeCard.qml",
     "qml/components/Rail.qml",
     "qml/components/SendIndicator.qml",
     "qml/components/ProgressRing.qml",

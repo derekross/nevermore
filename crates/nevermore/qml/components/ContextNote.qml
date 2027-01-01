@@ -21,7 +21,7 @@ Item {
         color: hover.hovered ? Skin.accent : Skin.lineActive
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: ctx.open("thread:" + ctx.note.id) }
+    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: ctx.open("thread:" + ctx.note.id) }
 
     ColumnLayout {
         id: col

@@ -45,6 +45,15 @@ pub struct Row {
     pub shapes: Vec<(String, f32)>,
     /// A reaction with a custom emoji (NIP-30): its image URL.
     pub reaction_image: Option<String>,
+    /// A reaction's face ("❤️" for a plain like).
+    pub face: Option<String>,
+    /// A zap's sats, and the zapper's words with it.
+    pub zap: Option<(u64, String)>,
+    /// In the Notifications column: which sort it is.
+    pub notice: Option<nm_core::notices::Sorted>,
+    /// In the Notifications column: a card of several likes, reposts and
+    /// zaps (see `notices`).
+    pub group: Option<crate::notices::Group>,
     /// Columns sorted by engagement or trust: higher shows first (0 for
     /// newest-first columns, which sort by time alone).
     pub rank: i64,
@@ -102,6 +111,10 @@ impl Row {
         filled.subject = Some(original.id);
         filled.hidden = self.hidden.take();
         filled.rank = self.rank;
+        filled.notice = self.notice.take();
+        if let Some(n) = &mut filled.notice {
+            n.settle(&original.id, &original.pubkey);
+        }
         *self = filled;
     }
 
@@ -117,6 +130,12 @@ impl Row {
                 *slot = Some(v.clone());
                 hit = true;
             }
+        }
+        // Whose note it turned out to be can change which sort this is.
+        if let Some(n) = &mut self.notice
+            && let Some((id, (author, _))) = n.waits_for().and_then(|id| Some((id, found.get(&id)?)))
+        {
+            hit |= n.settle(&id, author);
         }
         hit
     }
@@ -179,6 +198,10 @@ pub fn repost_row(repost: &Event, original: Option<&Event>) -> Row {
             media: Default::default(),
             shapes: Vec::new(),
             reaction_image: None,
+            face: None,
+            zap: None,
+            notice: None,
+            group: None,
             rank: 0,
         },
     };
@@ -323,6 +346,11 @@ fn kind_label(kind: u16) -> Option<&'static str> {
     })
 }
 
+/// A row with nothing in it yet.
+pub fn empty(id: EventId, author: PublicKey, created_at: Timestamp) -> Row {
+    Row { action: String::new(), text: String::new(), ..deleted_placeholder(id, author, created_at) }
+}
+
 /// A note its author deleted, kept in a thread so the replies under it
 /// still make sense. No content, no actions, nothing to open.
 pub fn deleted_placeholder(id: EventId, author: PublicKey, created_at: Timestamp) -> Row {
@@ -347,6 +375,10 @@ pub fn deleted_placeholder(id: EventId, author: PublicKey, created_at: Timestamp
         media: Default::default(),
         shapes: Vec::new(),
         reaction_image: None,
+        face: None,
+        zap: None,
+        notice: None,
+        group: None,
         rank: 0,
     }
 }
@@ -441,6 +473,17 @@ pub fn row(event: &Event) -> Row {
         media,
         shapes: crate::kinds::imeta_shapes(event),
         reaction_image: if event.kind == Kind::Reaction { reaction_image(event) } else { None },
+        face: (event.kind == Kind::Reaction).then(|| match event.content.trim() {
+            "" | "+" => crate::notices::LIKE.to_string(),
+            "-" => "👎".to_string(),
+            other => preview(other, 16),
+        }),
+        zap: (event.kind == Kind::ZapReceipt).then(|| {
+            let words = nm_core::notices::zap_request(event).map(|r| preview(&r.content, 280)).unwrap_or_default();
+            (zap_sats(event).unwrap_or(0), words)
+        }),
+        notice: None,
+        group: None,
         rank: 0,
     }
 }
