@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,17 +36,20 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import uniffi.nm_mobile.Doer
 import uniffi.nm_mobile.NoteRow
@@ -76,21 +80,55 @@ fun NoticeBarRow(bar: NoticeBar, pick: (String) -> Unit) {
         Triple("reactions", "Reactions", count(bar.reactions)),
         Triple("zaps", "Zaps", if (bar.sats > 0uL) " ⚡${brief(bar.sats.toLong())}" else count(bar.zaps)),
     )
-    Row(
-        Modifier.fillMaxWidth().nestedScroll(ownSwipe).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for ((key, label, number) in sorts) {
-            val on = bar.filter == key
-            // The tap area is taller than the chip drawn in it.
-            Box(
-                Modifier.selectable(on, role = Role.Tab) { pick(if (on) "all" else key) }.padding(vertical = 7.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .background(if (on) Skin.accent else Skin.bg)
-                    .border(1.dp, if (on) Skin.accent else Skin.line, MaterialTheme.shapes.small)
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
-            ) { Text(label + number, color = if (on) Skin.onAccent else Skin.text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+    val base = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val fit = remember(sorts, maxWidth, base, density) {
+            // A little to spare, for rounding.
+            val room = with(density) { (maxWidth - 28.dp - 4.dp * (sorts.size - 1) - 5.dp).toPx() }
+            fun pad(size: Int, numbers: Boolean): Dp {
+                val text = sorts.sumOf { (_, label, number) ->
+                    measurer.measure(if (numbers) label + number else label, base.copy(fontSize = size.sp), maxLines = 1).size.width
+                }
+                return with(density) { ((room - text) / (sorts.size * 2)).toDp() }.coerceAtMost(11.dp)
+            }
+            NoticeFit.choices.firstNotNullOfOrNull { (size, numbers) -> pad(size, numbers).takeIf { it >= 4.dp }?.let { NoticeFit(size, numbers, it, false) } }
+                ?: NoticeFit(12, true, 8.dp, true)
         }
+        Row(
+            Modifier.fillMaxWidth().then(if (fit.swipes) Modifier.nestedScroll(ownSwipe).horizontalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for ((key, label, number) in sorts) {
+                val on = bar.filter == key
+                // The tap area is taller than the chip drawn in it.
+                Box(
+                    Modifier.selectable(on, role = Role.Tab) { pick(if (on) "all" else key) }.padding(vertical = 7.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(if (on) Skin.accent else Skin.bg)
+                        .border(1.dp, if (on) Skin.accent else Skin.line, MaterialTheme.shapes.small)
+                        .padding(horizontal = fit.pad, vertical = 8.dp),
+                ) {
+                    Text(
+                        if (fit.numbers) label + number else label,
+                        Modifier.semantics { contentDescription = label + number },
+                        color = if (on) Skin.onAccent else Skin.text, style = base.copy(fontSize = fit.size.sp), maxLines = 1, softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * How the sorts fit on one row: smaller text first, then no numbers. Only when
+ * even that is too wide (very large system text) does the row swipe.
+ */
+private class NoticeFit(val size: Int, val numbers: Boolean, val pad: Dp, val swipes: Boolean) {
+    companion object {
+        val choices = listOf(15 to true, 14 to true, 13 to true, 12 to true, 11 to true, 13 to false, 12 to false, 11 to false)
     }
 }
 
