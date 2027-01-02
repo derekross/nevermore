@@ -5,6 +5,7 @@ import app.nevermore
 // A small checkable choice.
 Button {
     id: chip
+    property int textSize: 12
     checkable: true
     padding: 0
     leftPadding: 12
@@ -14,7 +15,7 @@ Button {
         text: chip.text
         color: chip.checked ? Skin.onAccent : Skin.text
         font.family: Skin.bodyFont
-        font.pixelSize: 12
+        font.pixelSize: chip.textSize
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }
